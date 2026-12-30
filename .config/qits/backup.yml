@@ -1,0 +1,8 @@
+databases: true
+files:
+  data:
+    copies:
+      daily: 7
+  git-cache:
+    backup: false
+    reason: internal git mirror cache rebuilt from githost

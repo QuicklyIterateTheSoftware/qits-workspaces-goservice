@@ -110,6 +110,7 @@ func environment(t *testing.T) (*testkit.Idp, *otlp) {
 		"QITS_CI_URL":                     "http://127.0.0.1:1",
 		"QITS_EVENTS_URL":                 "http://127.0.0.1:1",
 		"QITS_WORKSPACES_DATA_DIR":        t.TempDir(),
+		"QITS_WORKSPACES_GIT_CACHE_DIR":   t.TempDir(),
 	} {
 		t.Setenv(k, v)
 	}
@@ -170,11 +171,25 @@ func call(t *testing.T, method, url, bearer string) (int, string) {
 func TestRunServesAndStops(t *testing.T) {
 	idp, sink := environment(t)
 	// A transcript an earlier version stored: its numbers are counted beside the running service.
-	agent := filepath.Join(os.Getenv("QITS_WORKSPACES_DATA_DIR"), "transcripts", repositoryID)
-	if err := errors.Join(os.MkdirAll(agent, 0o750), os.WriteFile(filepath.Join(agent, "s-1.jsonl"), []byte("{}\n"), 0o640)); err != nil {
+	// Any legacy mirrors/ or worktrees/ left under the data dir are removed on startup without touching transcripts (qits-6000).
+	dataDir := os.Getenv("QITS_WORKSPACES_DATA_DIR")
+	agent := filepath.Join(dataDir, "transcripts", repositoryID)
+	legacyMirror := filepath.Join(dataDir, "mirrors", "legacy.git")
+	legacyWorktree := filepath.Join(dataDir, "worktrees", "legacy")
+	if err := errors.Join(
+		os.MkdirAll(agent, 0o750),
+		os.WriteFile(filepath.Join(agent, "s-1.jsonl"), []byte("{}\n"), 0o640),
+		os.MkdirAll(legacyMirror, 0o750),
+		os.MkdirAll(legacyWorktree, 0o750),
+	); err != nil {
 		t.Fatal(err)
 	}
 	url, stop := serve(t)
+	for _, legacy := range []string{filepath.Join(dataDir, "mirrors"), filepath.Join(dataDir, "worktrees")} {
+		if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+			t.Fatalf("expected legacy %s to be removed on startup, err = %v", legacy, err)
+		}
+	}
 	for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if _, err := os.Stat(filepath.Join(agent, ".s-1.numbers")); err == nil {
 			break

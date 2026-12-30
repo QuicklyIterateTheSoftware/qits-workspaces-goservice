@@ -31,8 +31,8 @@ var lifecycleSettings = []string{
 	"QITS_WORKSPACES_MEMORY_LIMIT", "QITS_WORKSPACES_MEMORY_SWAP_LIMIT", "QITS_WORKSPACES_CPUS",
 	"QITS_WORKSPACES_PIDS_LIMIT", "QITS_WORKSPACES_OOM_SCORE_ADJ", "QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL",
 	"QITS_WORKSPACES_PROVISION_CONNECT_TIMEOUT", "QITS_WORKSPACES_ADHOC_REPORT_GRACE", "QITS_WORKSPACES_LATE_DAEMON_GRACE",
-	// The git host and the mirrors (qits-3347).
-	"QITS_GITHOST_URL", "QITS_WORKSPACES_DATA_DIR", "QITS_GIT_AUTHOR_NAME", "QITS_GIT_AUTHOR_EMAIL",
+	// The git host and the mirrors (qits-3347, split cache in qits-6000).
+	"QITS_GITHOST_URL", "QITS_WORKSPACES_DATA_DIR", "QITS_WORKSPACES_GIT_CACHE_DIR", "QITS_GIT_AUTHOR_NAME", "QITS_GIT_AUTHOR_EMAIL",
 	"QITS_WORKSPACES_GIT_NETWORK_TIMEOUT", "QITS_WORKSPACES_GIT_MIRROR_FRESHNESS",
 	// nodes-control (qits-5341).
 	"QITS_WORKSPACES_NODES_URL", "QITS_WORKSPACES_CONTAINER_MEMORY_MB", "QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB", "QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB", "QITS_WORKSPACES_NODE_VOLUMES",
@@ -48,18 +48,22 @@ func TestGitDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Git{HostURL: "https://githost.qits.example.test", DataDir: DefaultDataDir, AuthorName: "qits",
+	want := Git{HostURL: "https://githost.qits.example.test", CacheDir: DefaultGitCacheDir, DataDir: DefaultDataDir, AuthorName: "qits",
 		AuthorEmail: "qits@local", NetworkTimeout: 120 * time.Second, Freshness: 5 * time.Second}
 	if c.Git != want {
 		t.Fatalf("defaults: %+v", c.Git)
 	}
 	t.Setenv("QITS_GITHOST_URL", "http://githost.internal:8080/")
 	t.Setenv("QITS_WORKSPACES_DATA_DIR", "/srv/workspaces")
+	t.Setenv("QITS_WORKSPACES_GIT_CACHE_DIR", "/srv/git-cache")
 	if c, err = Load(); err != nil {
 		t.Fatal(err)
 	}
-	if c.Git.HostURL != "http://githost.internal:8080" || c.Git.DataDir != "/srv/workspaces" {
+	if c.Git.HostURL != "http://githost.internal:8080" || c.Git.CacheDir != "/srv/git-cache" || c.Git.DataDir != "/srv/workspaces" {
 		t.Fatalf("settings: %+v", c.Git)
+	}
+	if c.Sessions.TranscriptRoot != "/srv/workspaces/transcripts" {
+		t.Fatalf("transcript root should stay under data dir: %q", c.Sessions.TranscriptRoot)
 	}
 }
 

@@ -71,11 +71,12 @@ RUN microdnf install -y --nodocs --setopt=install_weak_deps=0 git-core \
 
 COPY --from=build --chown=1001:root /out/qits-workspaces-goservice /work/qits-workspaces-goservice
 
-# The service's volume: the transcript store (qits-3345) and the git mirrors (qits-3347). Writable by
-# the service's user, as in the Java image.
-RUN mkdir -p /data && chown -R 1001:root /data && chmod -R 775 /data
+# The service's volumes: /data for the transcript store (qits-3345) and /git-cache for the
+# internal git mirrors and worktrees cache (qits-3347, split in qits-6000). Writable by the
+# service's user, as in the Java image.
+RUN mkdir -p /data /git-cache && chown -R 1001:root /data /git-cache && chmod -R 775 /data /git-cache
 
-ENV HOME=/tmp QITS_WORKSPACES_DATA_DIR=/data/workspaces
+ENV HOME=/tmp QITS_WORKSPACES_DATA_DIR=/data/workspaces QITS_WORKSPACES_GIT_CACHE_DIR=/git-cache
 # 443: TLS of its own when the deployer hands over a certificate (`tls: wildcard`, qits-3260).
 # uid 1001 binds it: Docker sets net.ipv4.ip_unprivileged_port_start=0 in a container.
 EXPOSE 8080 443
