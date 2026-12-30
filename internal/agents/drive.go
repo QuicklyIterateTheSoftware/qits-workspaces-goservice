@@ -55,18 +55,13 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 			return
 		}
 		if !s.daemonLive(w.ID) {
-			why := "Workspace " + itoa(w.ID) + " failed to start again; the agent's worktree is there, so " +
-				"it waits for that workspace, which is started again while the agent has a turn to hear."
-			if lifecycle.ImageNotPulled(*w) {
-				why = "The image of workspace " + itoa(w.ID) + " could not be pulled; the agent's worktree is there, so " +
-					"it waits for that workspace, which is started again by itself, after pauses of up to 30 minutes."
-			}
-			s.recordRefusal(ctx, w.ID, a, why)
+			s.sayDown(ctx, a, *w)
 			s.startSlotForTurn(ctx, a, *w)
 			return
 		}
 	}
 	if !s.daemonLive(w.ID) {
+		s.sayDown(ctx, a, *w)
 		s.startSlotForTurn(ctx, a, *w)
 		return
 	}
@@ -86,6 +81,44 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 		return
 	}
 	s.say(ctx, fresh, w.ID)
+}
+
+// byItself is what an agent's text says of a slot that is started again for it without anybody asking.
+const byItself = "started again by itself"
+
+// sayDown says on an agent that ran in the slot, which is down, whether that is started again for it. A slot that
+// just stopped is told of only when the text from before is no longer true.
+func (s *Service) sayDown(ctx context.Context, a store.AgentWorktree, w store.Workspace) {
+	if isAdhoc(a) || !mayHoldWorktree(a, w.ID) {
+		return
+	}
+	n := itoa(w.ID)
+	failed := w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String()
+	stopped := w.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() && w.LeaseID == nil && w.QueuedAt == nil
+	goesOn := lifecycle.DownByFailure(w) && (alwaysPlaced(a) || retried(a, w))
+	const waits = "; the agent's worktree is there, so it waits for that workspace, which is "
+	pace := ", after pauses of up to 30 minutes."
+	if !alwaysPlaced(a) {
+		pace = ", after pauses of up to 30 minutes, unless somebody else holds its item."
+	}
+	switch {
+	case goesOn && lifecycle.ImageNotPulled(w):
+		s.recordRefusal(ctx, w.ID, a, "The image of workspace "+n+" could not be pulled"+waits+byItself+pace)
+	case goesOn:
+		s.recordRefusal(ctx, w.ID, a, "Workspace "+n+" did not start"+waits+byItself+pace)
+	case failed:
+		s.recordRefusal(ctx, w.ID, a, "Workspace "+n+" failed to start again"+waits+"started again while the agent has a turn to hear.")
+	case stopped && !alwaysPlaced(a) && strings.Contains(deref(a.StartRefusal), byItself):
+		// Said, not cleared: an agent without a text is nudged, and the nudge would start what somebody stopped.
+		s.recordRefusal(ctx, w.ID, a, "Workspace "+n+" is stopped"+waits+"started again once the agent has a turn to hear.")
+	}
+}
+
+// retried: the agent ran, and its slot is started again after a failure though it has nothing to hear, since nobody else
+// would do it (qits-5949). Not once its item is closed: the clean-up starts the slot of a finished agent.
+func retried(a store.AgentWorktree, w store.Workspace) bool {
+	return a.State == apigen.AgentStateActive.String() && a.RunState == apigen.AgentRunStateRunning.String() &&
+		sameInt(a.WorkspaceID, &w.ID) && !isClosed(a.EntityStatus) && lifecycle.DownByFailure(w)
 }
 
 // tellFacts tells the placed agent's daemon its item's facts, and whether that took them. A daemon types a new title as
@@ -685,9 +718,9 @@ func (s *Service) parked(ctx context.Context, a store.AgentWorktree) bool {
 // hear there, is started under the per-slot backoff (qits-2265). A stopped
 // slot's agent with nothing to hear stays RUNNING and lease-less until a turn
 // arrives (qits-4237), unless it never ran (startForFirst); a standing agent
-// (qits-4213) and a project agent restart their slot regardless. So does an
-// ACTIVE agent whose slot is FAILED only since its image could not be pulled:
-// nobody else would try again (qits-5925).
+// (qits-4213) and a project agent restart their slot regardless. So does a
+// dispatched agent whose slot is down by a failure (retried), unless somebody
+// else holds its item by now.
 func (s *Service) startSlotForTurn(ctx context.Context, a store.AgentWorktree, w store.Workspace) {
 	stopped := w.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() && w.LeaseID == nil
 	if isAdhoc(a) || (!stopped && w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String()) || s.awaitsLateDaemon(w) {
@@ -698,14 +731,15 @@ func (s *Service) startSlotForTurn(ctx context.Context, a store.AgentWorktree, w
 		fresh.RunState != apigen.AgentRunStateRunning.String() {
 		return
 	}
-	if fresh.PendingText == nil && !alwaysPlaced(fresh) {
+	retry := fresh.PendingText == nil && !alwaysPlaced(fresh)
+	if retry {
 		// FAILED, only one whose start could not be read comes here: the others were queued again.
 		if awaitsFirstStart(fresh) {
 			s.startForFirst(ctx, fresh, w)
 			return
 		}
-		if fresh.State != apigen.AgentStateActive.String() || !lifecycle.ImageNotPulled(w) {
-			return // the clean-up starts the slot of a finished agent
+		if !retried(fresh, w) {
+			return
 		}
 	}
 	if fresh.ProvisionFailures > 0 && firstStartOpen(fresh) && s.firstStartPauses(fresh.ID) {
@@ -714,8 +748,17 @@ func (s *Service) startSlotForTurn(ctx context.Context, a store.AgentWorktree, w
 	if !s.askSlotStart(w.ID) {
 		return
 	}
-	s.log().Info("an agent has a turn to hear, a start to make or an image to wait for in a workspace with no daemon: starting it",
-		"agent", a.ID, "workspace", w.ID, "runtime", w.RuntimeStatus)
+	if retry && s.heldByAnother(ctx, a.ID) { // asked at the pace of the starts
+		s.log().Info("an agent's workspace is down by a failure and is not started again: somebody else holds its item", "agent", a.ID,
+			"work", a.Item(), "workspace", w.ID)
+		return
+	}
+	s.log().Info("an agent has a turn to hear, a start to make or a failed start to try again in a workspace with no daemon: starting it",
+		"agent", a.ID, "workspace", w.ID, "runtime", w.RuntimeStatus, "reason", deref(w.RuntimeError))
+	if retry {
+		s.submitStart(slotStart{rowID: w.ID, retryFor: &fresh.ID})
+		return
+	}
 	s.submitSlotStart(w.ID)
 }
 
@@ -855,6 +898,7 @@ func (s *Service) askSlotStart(rowID int64) bool {
 		next = again(asked, now)
 	}
 	s.slotStarts[rowID] = next
+	delete(s.cameUp, rowID) // a daemon that was there before this start says nothing of it
 	return true
 }
 
@@ -864,9 +908,9 @@ func (s *Service) askSlotStart(rowID int64) bool {
 // ran is STOPPED when somebody stopped the slot, and a stop by itself counts as a
 // failed start of it (qits-5463). A standing or a
 // project agent's slot is restarted by the scheduler, which resumes its session
-// (qits-4213, qits-4237). The pause before the next start ends when somebody stopped it. One
-// that ended by itself keeps the pause it has: its daemon ended that when it
-// connected, so only a workspace that never came up has one (qits-5440).
+// (qits-4213, qits-4237). The pause before the next start ends when somebody
+// stopped it, and when it had come up. One that ended before its daemon connected, or
+// whose row says that its start failed, keeps the pause (qits-5440, qits-5949).
 func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryID, by, reason string) {
 	live, err := s.q.ListLiveAgentsByWorkspace(ctx, rowID)
 	if err != nil {
@@ -899,7 +943,7 @@ func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryI
 		s.log().Info("an agent stays RUNNING in its stopped workspace until a turn or its first start restarts it", "agent", a.ID, "workspace", rowID,
 			"standing", alwaysPlaced(a), "reason", reason)
 	}
-	if by != "" {
+	if by != "" || cameUp && !s.downByFailure(ctx, rowID) {
 		s.mu.Lock()
 		delete(s.slotStarts, rowID)
 		s.mu.Unlock()
@@ -908,6 +952,11 @@ func (s *Service) containerStopped(ctx context.Context, rowID int64, repositoryI
 		s.changed(repositoryID, &rowID, TopicAgents)
 	}
 	s.Kick()
+}
+
+func (s *Service) downByFailure(ctx context.Context, rowID int64) bool {
+	w, err := s.workspace(ctx, rowID)
+	return err == nil && w != nil && lifecycle.DownByFailure(*w)
 }
 
 var _ = uuid.Nil

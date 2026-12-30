@@ -604,7 +604,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	current, err := s.requireActive(ctx, row.ID)
 	if err != nil {
 		if _, closed := AsRefusal(err); !closed {
-			s.noteNoStart(ctx, row, tokenID, "the workspace could not be read: "+err.Error())
+			s.noteNoStart(ctx, row, tokenID, workspaceUnread+err.Error())
 		}
 		return "", err
 	}
@@ -613,7 +613,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	}
 	repo, err := s.requireRepositoryWithProject(ctx, current.Repository().Key())
 	if err != nil {
-		return s.failUnplaceable(ctx, row, tokenID, "the lease spec could not be composed: "+err.Error(), nil, narrate)
+		return s.failUnplaceable(ctx, row, tokenID, specUncomposed+err.Error(), nil, narrate)
 	}
 	// The daemon clones by the project's UUID and compares projects by it, and the session volume is named by one.
 	if !row.Adhoc && parseUUID(repo.ProjectID) == nil {
@@ -715,7 +715,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 			s.log().Warn("could not end a lease nobody holds; the reconcile will", "lease", l.ID, "error", err)
 		}
 		if err != nil {
-			s.noteNoStart(ctx, row, tokenID, "the workspace's lease could not be written: "+err.Error())
+			s.noteNoStart(ctx, row, tokenID, leaseUnwritten+err.Error())
 		}
 		if process != nil {
 			process.CompleteNoOp(segQueued, "The workspace is not stopped any more — nothing to start.")
@@ -791,7 +791,7 @@ func (s *Service) leaveAlone(row store.Workspace, found startFound, why string, 
 // is this start's token, "" before it has one. A row that is not this start's
 // any more is left alone.
 func (s *Service) failUnplaceable(ctx context.Context, row store.Workspace, tokenID, why string, process *Process, narrate bool) (string, error) {
-	found, err := s.endStart(ctx, row.ID, tokenID, why, true)
+	found, err := s.endStart(ctx, row, tokenID, why, true)
 	if err == nil && found != startOurs {
 		return s.leaveAlone(row, found, why, process, narrate)
 	}
@@ -816,33 +816,34 @@ func (s *Service) failUnplaceable(ctx context.Context, row store.Workspace, toke
 // caller is told, and the row says why too, since another start may have ended
 // trusting in this one.
 func (s *Service) noteNoStart(ctx context.Context, row store.Workspace, tokenID, why string) {
-	if _, err := s.endStart(ctx, row.ID, tokenID, why, false); err != nil {
+	if _, err := s.endStart(ctx, row, tokenID, why, false); err != nil {
 		s.log().Warn("could not write why a workspace did not start; the sweep will", "workspace", row.ID, "reason", why, "error", err)
 	}
 }
 
 // endStart takes the token of a start that got no lease off its row and writes
 // why, FAILED when fail says so, in one transaction and only while the row is
-// that start's. A caller that went away does not stop it; a start cut short
-// that way is no failure of the workspace, so it is not written FAILED.
-func (s *Service) endStart(ctx context.Context, rowID int64, tokenID, why string, fail bool) (startFound, error) {
+// that start's: read is the row as the start read it. A caller that went away
+// does not stop it; a start cut short that way is no failure of the workspace,
+// so it is not written FAILED.
+func (s *Service) endStart(ctx context.Context, read store.Workspace, tokenID, why string, fail bool) (startFound, error) {
 	to := ""
 	if fail {
 		to = apigen.WorkspaceRuntimeStatusFailed.String()
 	}
-	return s.endStartTo(ctx, rowID, tokenID, why, to)
+	return s.endStartTo(ctx, read, tokenID, why, to)
 }
 
 // endStartTo is endStart that writes the row's runtime status to, FAILED or STOPPED, or keeps it
 // with "". A row written STOPPED takes why as its runtime error whatever it read before, and a start
 // that waited goes on waiting (qits-5432). A start on nodes-control that the end of this process cut
 // short waits from now on, so the next process goes on with it.
-func (s *Service) endStartTo(ctx context.Context, rowID int64, tokenID, why, to string) (startFound, error) {
-	return s.endStartWaiting(ctx, rowID, tokenID, why, to, false)
+func (s *Service) endStartTo(ctx context.Context, read store.Workspace, tokenID, why, to string) (startFound, error) {
+	return s.endStartWaiting(ctx, read, tokenID, why, to, false)
 }
 
 // endStartWaiting is endStartTo after which the start waits, with wait, whether it did before or not (allotments.go).
-func (s *Service) endStartWaiting(ctx context.Context, rowID int64, tokenID, why, to string, wait bool) (startFound, error) {
+func (s *Service) endStartWaiting(ctx context.Context, read store.Workspace, tokenID, why, to string, wait bool) (startFound, error) {
 	cut := ctx.Err() != nil
 	if cut {
 		to = ""
@@ -854,7 +855,7 @@ func (s *Service) endStartWaiting(ctx context.Context, rowID int64, tokenID, why
 	var row store.Workspace
 	var was string
 	err := s.tx(ctx, func(q *store.Queries) error {
-		w, err := q.LockWorkspace(ctx, rowID)
+		w, err := q.LockWorkspace(ctx, read.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -864,7 +865,7 @@ func (s *Service) endStartWaiting(ctx context.Context, rowID int64, tokenID, why
 		if w.Status != apigen.WorkspaceStatusActive.String() {
 			return nil
 		}
-		if tokenID == "" && startHolds(w) || tokenID != "" && (w.LeaseID != nil || deref(w.CommissionedTokenID) != tokenID ||
+		if tokenID == "" && (startHolds(w) || stoppedMeanwhile(read, w)) || tokenID != "" && (w.LeaseID != nil || deref(w.CommissionedTokenID) != tokenID ||
 			placedOnNodes(w) && live(w.RuntimeStatus)) { // its daemon connected late, and it was taken over (qits-5438)
 			found = startOvertaken
 			return nil
@@ -934,8 +935,7 @@ func (s *Service) mintLeaseToken(ctx context.Context, row store.Workspace) (stri
 		if w.Status != apigen.WorkspaceStatusActive.String() {
 			return nil
 		}
-		// A waiting start whose row does not wait any more was stopped, or deleted, meanwhile.
-		if w.LeaseID != nil || w.CommissionedTokenID != nil || waitsToStart(row) && !waitsToStart(w) {
+		if w.LeaseID != nil || w.CommissionedTokenID != nil || stoppedMeanwhile(row, w) {
 			found = startOvertaken
 			return nil
 		}
@@ -1104,6 +1104,7 @@ func (s *Service) stop(ctx context.Context, row store.Workspace, by string) erro
 			s.observe(ctx, ended(leaseID.String()), true)
 		}
 	} else {
+		var token string
 		err := s.tx(ctx, func(q *store.Queries) error {
 			w, err := q.LockWorkspace(ctx, row.ID)
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -1116,10 +1117,10 @@ func (s *Service) stop(ctx context.Context, row store.Workspace, by string) erro
 				return nil
 			}
 			was = w.RuntimeStatus
-			if waitsToStart(w) {
-				w.RuntimeError = nil // it said why its start waits
-			}
-			w.RuntimeStatus, w.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil
+			// No reason stays, or the agents' scheduler would start it again (DownByFailure). Its token goes in the same write: with
+			// it a start under way, or the end of a dead one, would write a new reason.
+			w.RuntimeStatus, w.RuntimeError, w.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil
+			token = clearToken(&w)
 			clearRecreate(&w)
 			_, err = q.UpdateWorkspace(ctx, updateOf(w))
 			return err
@@ -1127,7 +1128,7 @@ func (s *Service) stop(ctx context.Context, row store.Workspace, by string) erro
 		if err != nil {
 			return err
 		}
-		_ = s.decommission(ctx, row.ID)
+		s.Tokens.Delete(ctx, token)
 	}
 	s.abandonStart(row.ID, "Stopped.", true)
 	s.changedHint(row.Repository().Key(), row.ID)
@@ -1213,9 +1214,9 @@ func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why s
 		if err := s.endDirectories(ctx, q, w.ID, ""); err != nil {
 			return err
 		}
+		// Here, since a waiting start may store its own token right after, and one under way would write a reason (DownByFailure).
+		token = clearToken(&w)
 		if restart {
-			// Here, since the waiting start may store its own token right after.
-			token = clearToken(&w)
 			s.setWaiting(&w, nil, waitingFor(""))
 		}
 		_, err = q.UpdateWorkspace(ctx, updateOf(w))
@@ -1225,11 +1226,7 @@ func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why s
 		return err
 	}
 	s.abandonStart(row.ID, "The container was deleted.", true)
-	if restart {
-		s.Tokens.Delete(ctx, token)
-	} else {
-		_ = s.decommission(ctx, row.ID)
-	}
+	s.Tokens.Delete(ctx, token)
 	s.changedHint(row.Repository().Key(), row.ID)
 	return nil
 }

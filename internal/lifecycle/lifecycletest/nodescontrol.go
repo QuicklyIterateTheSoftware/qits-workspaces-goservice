@@ -63,6 +63,8 @@ type NodesControl struct {
 	NoSpace map[string]int
 	// Unfit answers node-unfit to a request pinned to one of these nodes.
 	Unfit map[string]bool
+	// Away: nodes-control answers nothing but 503.
+	Away bool
 	// StartNoSpace answers no-space to every start.
 	StartNoSpace bool
 	// PrepareExit is the exit code of every preparation container; PrepareLog its lines.
@@ -297,7 +299,16 @@ func NewNodesControl(t testing.TB) *NodesControl {
 			answer(w, 200, nodescontrol.Logs{Lines: lines})
 		})
 	})
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.mu.Lock()
+		away := n.Away
+		n.mu.Unlock()
+		if away {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
 	t.Cleanup(srv.Close)
 	n.URL = srv.URL
 	return n

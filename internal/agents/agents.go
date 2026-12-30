@@ -197,7 +197,7 @@ type Service struct {
 	kicks     chan struct{}
 	passLock  sync.Mutex
 	placeLock sync.Mutex
-	startQ    chan int64
+	startQ    chan slotStart
 	pass      passState
 
 	// standingLock is held for a whole standing reconcile pass.
@@ -257,14 +257,13 @@ type Service struct {
 	renewed map[int64]string
 	// recreateWaits is why a requested recreate waits, as it was logged last.
 	recreateWaits map[int64]string
-	// inPlace is how often a FAILED slot was started again in place since its failure was counted. A
-	// daemon that connects clears slotStarts but not this: its provision may fail before a pass sees it.
+	// inPlace is how often a FAILED slot was started again in place since its failure was counted.
 	inPlace map[int64]int
 	// gaveUp is the workspace a QUEUED agent does not get again, until it is placed in another one.
 	gaveUp map[uuid.UUID]int64
 	// firstStarts are the asks to start a workspace for an agent that never ran, until it runs or is placed
-	// again. A daemon that connects clears slotStarts but not this: the workspace may stop again before the
-	// agent started there.
+	// again. A workspace that came up and stopped clears slotStarts but not this: the agent may not have
+	// started there.
 	firstStarts map[uuid.UUID]backoff
 	// worktreesIn are the other projects in which a daemon said an agent has a worktree, since its last start.
 	worktreesIn map[uuid.UUID][]string
@@ -275,7 +274,7 @@ type Service struct {
 	leaving map[uuid.UUID]time.Time
 	// crashes are the harnesses of workers that died unasked, and when the next one starts (qits-5421).
 	crashes map[uuid.UUID]backoff
-	// cameUp are the workspaces whose daemon connected since they stopped last.
+	// cameUp are the workspaces whose daemon connected since they stopped, or were asked to start, last.
 	cameUp map[int64]bool
 	// changingSession are the agents whose harness is stopped now for a new session (new_session.go) or a new
 	// token (renew_noted.go).
@@ -343,7 +342,7 @@ func New(s *Service) *Service {
 	s.q = store.New(s.DB)
 	s.base = context.Background()
 	s.kicks = make(chan struct{}, 1)
-	s.startQ = make(chan int64, 256)
+	s.startQ = make(chan slotStart, 256)
 	s.activity = newActivity(s.Settings.ActivityEndedTTL)
 	s.sink = newSink()
 	s.workIDs.Lookup, s.workIDs.Missing = s.lookUpWork, s.q.AreReadableIDsMissing

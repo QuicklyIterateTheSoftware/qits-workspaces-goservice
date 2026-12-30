@@ -711,7 +711,7 @@ func (s *Service) endDeadStarts(ctx context.Context, grace time.Duration, now ti
 		if strings.TrimSpace(why) == "" {
 			why = codeStartLost + ": the last start ended before it had a lease, as a restart of qits-workspaces does to it; start the workspace again"
 		}
-		found, err := s.endStart(ctx, row.ID, id, why, false)
+		found, err := s.endStart(ctx, row, id, why, false)
 		if err != nil {
 			s.log().Warn("could not end a dead start; the next pass tries again", "workspace", row.ID, "error", err)
 			continue

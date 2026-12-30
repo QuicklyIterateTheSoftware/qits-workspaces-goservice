@@ -544,7 +544,8 @@ func (s *Service) pushedRepository(ctx context.Context, wrapper, project, name s
 }
 
 // onDaemonConnection: a row's daemon connected or went; what was started on
-// it is forgotten, and a pass runs.
+// it is forgotten, and a pass runs. The pause of its starts stays: the workspace
+// may still fail with its daemon there (qits-5949).
 func (s *Service) onDaemonConnection(rowID int64) {
 	s.mu.Lock()
 	for id, row := range s.started {
@@ -552,7 +553,6 @@ func (s *Service) onDaemonConnection(rowID int64) {
 			delete(s.started, id)
 		}
 	}
-	delete(s.slotStarts, rowID)
 	s.mu.Unlock()
 	s.Kick()
 }

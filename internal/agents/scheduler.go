@@ -729,19 +729,28 @@ func blockedByAnother(a store.AgentWorktree) bool { return explicitlyBlocked(a) 
 
 // --- the slot starter --------------------------------------------------------------------------
 
+// slotStart is a slot to start. retryFor is the agent that has nothing to hear, for which a failed start is tried again: that
+// ends when somebody stops the slot or the agent while the start waits for its turn (qits-5949).
+type slotStart struct {
+	rowID    int64
+	retryFor *uuid.UUID
+}
+
 // submitSlotStart asks the lifecycle to start a slot, off the pass.
-func (s *Service) submitSlotStart(rowID int64) {
+func (s *Service) submitSlotStart(rowID int64) { s.submitStart(slotStart{rowID: rowID}) }
+
+func (s *Service) submitStart(start slotStart) {
 	st := s.state()
 	st.starts.Add(1)
 	select {
-	case s.slotStartQueue() <- rowID:
+	case s.slotStartQueue() <- start:
 	default:
 		st.starts.Add(-1)
-		s.log().Warn("too many workspace starts are queued; this one is asked again on a later pass", "workspace", rowID)
+		s.log().Warn("too many workspace starts are queued; this one is asked again on a later pass", "workspace", start.rowID)
 	}
 }
 
-func (s *Service) slotStartQueue() chan int64 { return s.startQ }
+func (s *Service) slotStartQueue() chan slotStart { return s.startQ }
 
 func (s *Service) slotStarter(ctx context.Context) {
 	q := s.slotStartQueue()
@@ -750,11 +759,23 @@ func (s *Service) slotStarter(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case id := <-q:
-			s.startQuietly(ctx, id)
+		case start := <-q:
+			if start.retryFor == nil || s.stillRetried(ctx, *start.retryFor, start.rowID) {
+				s.startQuietly(ctx, start.rowID)
+			}
 			st.starts.Add(-1)
 		}
 	}
+}
+
+// stillRetried: the slot is still to be started again for the agent, as when that was asked for.
+func (s *Service) stillRetried(ctx context.Context, id uuid.UUID, rowID int64) bool {
+	a, found, err := s.getAgent(ctx, id)
+	if err != nil || !found {
+		return false
+	}
+	w, err := s.workspace(ctx, rowID)
+	return err == nil && w != nil && (a.PendingText != nil && !halted(a) || retried(a, *w))
 }
 
 func (s *Service) startQuietly(ctx context.Context, rowID int64) {

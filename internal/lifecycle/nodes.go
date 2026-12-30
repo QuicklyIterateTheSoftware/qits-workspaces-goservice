@@ -763,7 +763,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 	project, err := s.sessionsProject(ctx, current, repo, dir != nil)
 	if err != nil {
 		giveUp()
-		return s.failUnplaceable(ctx, row, tokenID, "the session volume could not be told: "+err.Error(), process, narrate)
+		return s.failUnplaceable(ctx, row, tokenID, sessionsUntold+err.Error(), process, narrate)
 	}
 	var refusals []*nodescontrol.Problem
 	var placed *nodescontrol.Container
@@ -913,7 +913,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		if waitsToStart(row) || waitsForRoom {
 			why += waitsOn(refusals)
 		}
-		if _, err := s.endStartWaiting(ctx, row.ID, tokenID, why, apigen.WorkspaceRuntimeStatusStopped.String(), waitsForRoom); err != nil {
+		if _, err := s.endStartWaiting(ctx, row, tokenID, why, apigen.WorkspaceRuntimeStatusStopped.String(), waitsForRoom); err != nil {
 			s.log().Warn("could not write why a workspace did not start; the sweep will", "workspace", row.ID, "error", err)
 		}
 		if process != nil {
@@ -929,7 +929,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		s.log().Info("a workspace moved while its container was requested", "workspace", row.ID, "container", id, "error", err)
 		giveUp()
 		if err != nil {
-			s.noteNoStart(ctx, row, tokenID, "the workspace's container could not be written: "+err.Error())
+			s.noteNoStart(ctx, row, tokenID, containerUnwritten+err.Error())
 		}
 		if process != nil {
 			process.CompleteNoOp(segQueued, "The workspace is not stopped any more — nothing to start.")

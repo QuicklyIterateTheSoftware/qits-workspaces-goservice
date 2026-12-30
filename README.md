@@ -323,9 +323,15 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
 - **A stopped workspace is started for its agents** when there is something to do in it (qits-4237, qits-5463):
   - *A work agent with a turn to hear*, and a standing or a project agent always. A work agent that ran and has
     nothing to hear stays RUNNING there without a phase, wherever it ran, until a turn or a restart.
-  - *A FAILED workspace whose image could not be pulled* (qits-5925), also for a work agent that has nothing to hear: at
-    once, then after 1, 1, 2, 4, 8, 16 and 30 minutes, without an end. A start that works, a stop or a removal ends it,
-    and so does a try that ends in another way: FAILED for another reason, or STOPPED for want of room without a turn to wait for.
+  - *A workspace that is down because its start or its container failed* (qits-5925, qits-5949), also for a work agent
+    that ran and has nothing to hear: at once, then after 1, 1, 2, 4, 8, 16, 30, 30 ... minutes, without a last try, whatever
+    the reason and also when it changes. That is every FAILED workspace, and a STOPPED one without a lease or a waiting start
+    whose `runtimeError` says that a start failed: no room, no answer of nodes-control or qits-system, a lost start or
+    container (`DownByFailure`). The agent's `startRefusal` says that it is tried again. A stop leaves no reason on the row, so
+    a stop or a removal ends the tries, also over a restart of this service. So does an item that is closed or
+    that somebody else holds. A container that ended while its workspace was RUNNING is no failure: that waits for a turn.
+  - *The pause* is one for each workspace and all its agents, in memory. A start that works ends it: an agent runs there,
+    or the workspace came up and stops later. A daemon that connects before the start fails does not.
   - *A work agent that never ran*, also without an instruction, when its item is open. It never ran when its row has
     neither `command_id`, `session_id`, `started_at` nor `last_activity_at`, and no `started_workspace_id` of another
     workspace: that of its own alone is a start whose answer could not be read. Its phase is PROVISIONING, with the

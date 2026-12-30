@@ -551,69 +551,276 @@ func (e *env) ranAndFailed(workID, why string) (string, int64) {
 	return id, slot
 }
 
-// Nobody else would start the workspace of an agent with nothing to hear (qits-5925).
-func TestAWorkspaceWhoseImageWasNotPulledIsStartedAgainForAnAgentWithNothingToHear(t *testing.T) {
-	e := newEnv(t)
-	id, slot := e.ranAndFailed("w-image", imageNotPulled)
-	begin, before := time.Now(), e.lifeStarts(slot)
-	var at []int
-	for minute := range 95 {
+const (
+	noToken    = "WORKSPACE_TOKEN_UNAVAILABLE: qits-idp answered 503"
+	noRoom     = "no space available: 6144 MiB were asked for, and the most that a fitting node has free is 512 MiB"
+	nodesAway  = "NODES_CONTROL_UNAVAILABLE: nodes-control answered 503"
+	stopped    = "STOPPED"
+	failed     = "FAILED"
+	triedAgain = "started again by itself"
+)
+
+// down writes that the slot is down with status, for why.
+func (e *env) down(slot int64, status, why string) {
+	e.setWorkspace(slot, func(w *store.Workspace) {
+		w.RuntimeStatus, w.RuntimeError, w.LeaseID, w.QueuedAt = status, nil, nil, nil
+		if why != "" {
+			w.RuntimeError = &why
+		}
+	})
+}
+
+// ranWorker is as ranAndFailed for a worker.
+func ranWorker(t *testing.T) (*env, string, int64) {
+	t.Helper()
+	e := newWorkers(t)
+	w, slot := e.atWork()
+	e.present(slot, w.ID, *e.row(w.ID).CommandID, "IDLE", "Stop")
+	e.gone(slot)
+	return e, w.ID, slot
+}
+
+// startedIn are the minutes from now on, before end, in which the slot is started; before runs ahead of each pass.
+func (e *env) startedIn(slot int64, end int, before func(minute int)) (at []int) {
+	e.t.Helper()
+	begin, seen := time.Now(), e.lifeStarts(slot)
+	for minute := range end {
 		e.svc.SetClock(func() time.Time { return begin.Add(time.Duration(minute) * time.Minute) })
+		before(minute)
 		e.pass()
-		if n := e.lifeStarts(slot); n != before {
-			at, before = append(at, minute), n
+		if n := e.lifeStarts(slot); n != seen {
+			at, seen = append(at, minute), n
 		}
 	}
-	if want := []int{0, 1, 2, 4, 8, 16, 32, 62, 92}; !slices.Equal(at, want) {
-		t.Fatalf("started in the minutes %v, want %v", at, want)
-	}
-	if r := e.row(id); r.RunState != apigen.AgentRunStateRunning.String() || *r.WorkspaceID != slot || !strings.Contains(deref(r.StartRefusal), "started again by itself") {
-		t.Fatalf("%+v", r)
-	}
-	e.up(slot)
-	e.connected(slot, 0)
-	e.pass()
-	if req := e.startRequest(id); deref(req.SessionID) != "session-1" || !e.svc.IsStarted(uuid.MustParse(id)) || e.row(id).StartRefusal != nil {
-		t.Fatalf("started with %+v: %+v", req, e.row(id))
+	return at
+}
+
+// tries are the minutes of the tries, which have no last one.
+var tries = []int{0, 1, 2, 4, 8, 16, 32, 62, 92}
+
+// A dispatched agent with nothing to hear gets the tries of a worker (qits-5925, qits-5949).
+func TestAWorkspaceDownByAFailureIsStartedAgainForAnAgentWithNothingToHear(t *testing.T) {
+	for name, c := range map[string]struct {
+		status, why string
+		text        string // of the agent
+		not, worker bool
+	}{
+		"the image was not pulled":            {status: failed, why: imageNotPulled, text: "The image of workspace"},
+		"no token":                            {status: failed, why: noToken, text: "did not start"},
+		"a preparation that took too long":    {status: failed, why: "WORKSPACE_PREPARATION_FAILED: the preparation did not end within 9m0s", text: "did not start"},
+		"a setting has to change":             {status: failed, why: "WORKSPACE_REQUEST_TOO_LARGE: no", text: "did not start"},
+		"no room":                             {status: stopped, why: noRoom, text: "did not start"},
+		"nodes-control away":                  {status: stopped, why: nodesAway, text: "did not start"},
+		"it ended while it ran, or a stop":    {status: stopped, not: true},
+		"an agent was killed there before":    {status: stopped, why: "AGENT_OOM_KILLED: the agent was killed", not: true},
+		"no token, a worker":                  {status: failed, why: noToken, text: "did not start", worker: true},
+		"no room, a worker":                   {status: stopped, why: noRoom, text: "did not start", worker: true},
+		"a worker's workspace that was ended": {status: stopped, worker: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var e *env
+			var id string
+			var slot int64
+			if c.worker {
+				e, id, slot = ranWorker(t)
+			} else {
+				e = newEnv(t)
+				id, slot = e.ranAndFailed("w-down", c.why)
+			}
+			e.down(slot, c.status, c.why)
+			want := tries
+			if c.not {
+				want = nil
+			}
+			if at := e.startedIn(slot, 95, func(int) {}); !slices.Equal(at, want) {
+				t.Fatalf("started in the minutes %v, want %v", at, want)
+			}
+			r := e.row(id)
+			if said := deref(r.StartRefusal); r.RunState != apigen.AgentRunStateRunning.String() || *r.WorkspaceID != slot ||
+				!strings.Contains(said, c.text) || strings.Contains(said, triedAgain) != (c.text != "") {
+				t.Fatalf("%+v says %q", r, said)
+			}
+			if c.not || c.worker {
+				return
+			}
+			e.up(slot)
+			e.connected(slot, 0)
+			e.pass()
+			if req := e.startRequest(id); deref(req.SessionID) != "session-1" || !e.svc.IsStarted(uuid.MustParse(id)) || e.row(id).StartRefusal != nil {
+				t.Fatalf("started with %+v: %+v", req, e.row(id))
+			}
+		})
 	}
 }
 
-func TestWhatEndsTheTriesForAnImage(t *testing.T) {
-	for name, c := range map[string]struct {
-		why  string
-		then func(e *env, id string, slot int64)
-	}{
-		"another failure":          {why: cloneFailed},
-		"the agent is stopped":     {then: func(e *env, id string, _ int64) { _, _ = e.svc.Stop(context.Background(), uuid.MustParse(id), "alice") }},
-		"the workspace is stopped": {then: func(e *env, _ string, slot int64) { _ = e.life.Stop(context.Background(), slot, "alice") }},
-		"the workspace is removed": {then: func(e *env, _ string, slot int64) { _ = e.life.Discard(context.Background(), slot, "removed") }},
-		"the agent is removed": {then: func(e *env, id string, _ int64) {
-			e.setAgent(id, func(a *store.AgentWorktree) { a.State = apigen.AgentStateRemoved.String() })
-		}},
-	} {
+// The reason changes with each try, and the agent's text with it.
+func TestThePausesGoOnWhileTheReasonChanges(t *testing.T) {
+	e := newEnv(t)
+	id, slot := e.ranAndFailed("w-changes", imageNotPulled)
+	reasons := []struct{ status, why string }{{failed, imageNotPulled}, {failed, noToken}, {stopped, noRoom}, {stopped, nodesAway}}
+	at := e.startedIn(slot, 95, func(minute int) {
+		r := reasons[minute%len(reasons)]
+		e.down(slot, r.status, r.why)
+		if minute == 0 {
+			return
+		}
+		was := reasons[(minute-1)%len(reasons)] // as the pass before said it
+		if said := deref(e.row(id).StartRefusal); strings.Contains(said, "The image") != (was.why == imageNotPulled) || !strings.Contains(said, triedAgain) {
+			t.Fatalf("minute %d, %s: %q", minute, was.why, said)
+		}
+	})
+	if !slices.Equal(at, tries) {
+		t.Fatalf("started in the minutes %v, want %v", at, tries)
+	}
+}
+
+// Nor does a daemon that connects before the start fails end the pause, whatever the next try ends with.
+func TestADaemonThatConnectsBeforeTheStartFailsKeepsThePause(t *testing.T) {
+	for name, worker := range map[string]bool{"dispatched": false, "worker": true} {
 		t.Run(name, func(t *testing.T) {
-			e := newEnv(t)
-			why := c.why
-			if why == "" {
-				why = imageNotPulled
+			var e *env
+			var id string
+			var slot int64
+			if worker {
+				e, id, slot = ranWorker(t)
+			} else {
+				e = newEnv(t)
+				id, slot = e.ranAndFailed("w-connects", cloneFailed)
 			}
-			id, slot := e.ranAndFailed("w-ends", why)
-			e.leaseWaits() // so that no agent is placed anew
-			before := e.lifeStarts(slot)
-			e.pass()
-			if tried := e.lifeStarts(slot) > before; tried != (c.why == "") {
-				t.Fatalf("tried: %v", tried)
-			}
-			if c.then != nil {
-				c.then(e, id, slot)
+			end := func(status, why string) {
+				e.gone(slot)
+				e.down(slot, status, why)
+				if status == stopped {
+					e.svc.Port().ContainerStopped(context.Background(), slot, repoID, "", why)
+				}
 				e.idle()
 			}
-			before = e.lifeStarts(slot)
-			for i := range 3 {
-				e.later(time.Duration(i+1) * time.Hour)
-				e.pass()
+			e.down(slot, failed, cloneFailed)
+			started := e.lifeStarts(slot)
+			at := e.startedIn(slot, 95, func(minute int) {
+				if e.lifeStarts(slot) == started {
+					return
+				}
+				started = e.lifeStarts(slot)
+				e.runtime(slot, apigen.WorkspaceRuntimeStatusProvisioning.String())
+				switch minute % 3 {
+				case 0:
+					e.connected(slot, 0)
+					end(failed, cloneFailed)
+				case 1:
+					end(stopped, noRoom) // without a daemon: the one of the try before says nothing of it
+				case 2:
+					e.connected(slot, 0)
+					end(stopped, noRoom)
+				}
+			})
+			if !slices.Equal(at, tries) {
+				t.Fatalf("%s started in the minutes %v, want %v", id, at, tries)
 			}
-			if n := e.lifeStarts(slot) - before; n != 0 {
+		})
+	}
+}
+
+func TestWhatEndsTheTriesOfAFailedWorkspace(t *testing.T) {
+	agent := func(change func(a *store.AgentWorktree)) func(e *env, id string, slot int64) {
+		return func(e *env, id string, _ int64) { e.setAgent(id, change) }
+	}
+	stopIt := func(e *env, _ string, slot int64) {
+		if err := e.life.Stop(context.Background(), slot, "alice"); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	for name, c := range map[string]struct {
+		then func(e *env, id string, slot int64)
+		says string
+	}{
+		"the agent is stopped":     {then: func(e *env, id string, _ int64) { _, _ = e.svc.Stop(context.Background(), uuid.MustParse(id), "alice") }},
+		"the workspace is stopped": {then: stopIt, says: "is stopped"},
+		"the workspace is removed": {then: func(e *env, _ string, slot int64) { _ = e.life.Discard(context.Background(), slot, "removed") }},
+		"the agent is removed":     {then: agent(func(a *store.AgentWorktree) { a.State = apigen.AgentStateRemoved.String() })},
+		"its item is closed":       {then: agent(func(a *store.AgentWorktree) { a.EntityStatus = ptr("VERIFIED") })},
+		"another holds its item": {then: func(e *env, _ string, _ int64) {
+			e.projects.set(func(f *fakeProjects) {
+				f.items = map[string]agents.WorkItem{"w-ends": {ID: "w-ends", Assignee: ptr("bob"), AssigneeType: ptr("USER"), AssigneeID: ptr("bob-1")}}
+			})
+		}},
+	} {
+		for _, down := range []struct{ status, why string }{{failed, noToken}, {stopped, noRoom}} {
+			for _, anew := range []bool{false, true} {
+				t.Run(name+", "+down.status+", a new process: "+strconv.FormatBool(anew), func(t *testing.T) {
+					e := newEnv(t)
+					id, slot := e.ranAndFailed("w-ends", down.why)
+					e.down(slot, down.status, down.why)
+					e.leaseWaits() // so that no agent is placed anew
+					before := e.lifeStarts(slot)
+					e.pass()
+					if e.lifeStarts(slot) != before+1 {
+						t.Fatal("not tried before")
+					}
+					c.then(e, id, slot)
+					e.idle()
+					before = e.lifeStarts(slot)
+					if anew {
+						e.restarted()
+					}
+					for i := range 3 {
+						e.later(time.Duration(i+1) * time.Hour)
+						e.pass()
+					}
+					if n := e.lifeStarts(slot) - before; n != 0 {
+						t.Fatalf("%d starts", n)
+					}
+					if said := deref(e.row(id).StartRefusal); c.says != "" && (!strings.Contains(said, c.says) || strings.Contains(said, triedAgain)) {
+						t.Fatalf("it says %q", said)
+					}
+				})
+			}
+		}
+	}
+}
+
+// heldLife is a lifecycle whose starts of one workspace take until a test lets them go.
+type heldLife struct {
+	*fakeLife
+	slow      *atomic.Int64
+	began, on chan struct{}
+}
+
+func (l heldLife) Start(ctx context.Context, id int64) (string, error) {
+	if id == l.slow.Load() {
+		l.began <- struct{}{}
+		<-l.on
+	}
+	return l.fakeLife.Start(ctx, id)
+}
+
+// The starts are made one after another, so a stop can come between the ask and the start.
+func TestAStopWhileTheTryWaitsForItsTurnHolds(t *testing.T) {
+	for name, stops := range map[string]bool{"stopped": true, "not stopped": false} {
+		t.Run(name, func(t *testing.T) {
+			var slow atomic.Int64
+			began, on := make(chan struct{}), make(chan struct{})
+			e := newEnvWith(t, func(s *agents.Service) { s.Lifecycle = heldLife{s.Lifecycle.(*fakeLife), &slow, began, on} })
+			id, slot := e.ranAndFailed("w-waits", noToken)
+			e.down(slot, stopped, "") // not tried yet
+			_, first := e.ranAndFailed("w-slow", noToken)
+			slow.Store(first)
+			e.svc.Reconcile(context.Background())
+			<-began
+			e.fails(slot, noToken)
+			before := e.lifeStarts(slot)
+			e.svc.Reconcile(context.Background())
+			if said := deref(e.row(id).StartRefusal); !strings.Contains(said, triedAgain) {
+				t.Fatalf("not asked for: %q", said)
+			}
+			if stops {
+				if err := e.life.Stop(context.Background(), slot, "alice"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			close(on)
+			e.idle()
+			if n := e.lifeStarts(slot) - before; n != 0 == stops {
 				t.Fatalf("%d starts", n)
 			}
 		})

@@ -448,7 +448,7 @@ func (f *fakeLife) Stop(ctx context.Context, id int64, _ string) error {
 	if err != nil {
 		return err
 	}
-	w.RuntimeStatus, w.LeaseID = apigen.WorkspaceRuntimeStatusStopped.String(), nil
+	w.RuntimeStatus, w.LeaseID, w.RuntimeError, w.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil, nil
 	w.RecreateRequestedAt, w.RecreateRequestedBy = nil, nil // as the lifecycle's stop does
 	_, err = f.q.UpdateWorkspace(ctx, updateOf(w))
 	return err

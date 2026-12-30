@@ -493,7 +493,7 @@ func (s *Service) containerMissing(ctx context.Context, row store.Workspace) boo
 		if w.Status == apigen.WorkspaceStatusActive.String() {
 			if live(was) {
 				w.RuntimeStatus, w.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil
-				w.RuntimeError = truncated("nodes-control does not know the container any more; the next start places a new one, with " + with)
+				w.RuntimeError = truncated(containerUnknown + "; the next start places a new one, with " + with)
 			}
 			clearRecreate(&w)
 		}

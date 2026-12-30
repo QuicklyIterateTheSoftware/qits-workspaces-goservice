@@ -112,6 +112,7 @@ func phaseOf(a store.AgentWorktree, slot *store.Workspace, daemonConnected, star
 		a.PendingText == nil && !alwaysPlaced(a) && slot.QueuedAt == nil && (!awaitsFirstStart(a) || blockedByAnother(a)) {
 		// Its workspace stopped under it and nothing starts it until a turn arrives (qits-4237), but for
 		// an agent that never ran, unless its item is blocked (qits-5463). With queued_at a start of it waits (qits-5432).
+		// One whose start failed is started again too (qits-5949), and the agent's startRefusal says so.
 		return phaseReading{}
 	}
 	if slot == nil || slot.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || !daemonConnected {

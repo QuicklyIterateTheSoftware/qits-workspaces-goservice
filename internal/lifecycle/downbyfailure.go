@@ -1,0 +1,50 @@
+package lifecycle
+
+import (
+	"slices"
+	"strings"
+
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+)
+
+// What begins the reason of a start that ended without a code.
+const (
+	workspaceUnread    = "the workspace could not be read: "
+	specUncomposed     = "the lease spec could not be composed: "
+	sessionsUntold     = "the session volume could not be told: "
+	leaseUnwritten     = "the workspace's lease could not be written: "
+	containerUnwritten = "the workspace's container could not be written: "
+	// containerUnknown begins what a row says whose container nodes-control has lost.
+	containerUnknown = "nodes-control does not know the container any more"
+)
+
+// failedStops are the beginnings of the reasons that a start, or the loss of the container, leaves on a STOPPED row. Those of
+// a FAILED row are among them, since a start that was cut short writes its reason and keeps the row STOPPED (endStartWaiting).
+var failedStops = []string{
+	noSpacePrefix, codeNodesUnavailable, codeTargetUnavailable, codeStartLost, containerUnknown,
+	workspaceUnread, specUncomposed, sessionsUntold, leaseUnwritten, containerUnwritten,
+	codeTokenUnavailable, codeProjectUnknown, codeNoAgentConfig, codeTargetRefused, codeTooLarge,
+	codePrepareFailed, codeFillFailed, codeStartBroke,
+}
+
+// DownByFailure tells whether the workspace is down because a start or its container failed, and nobody starts it again by
+// itself (qits-5949). A stop by a person or on nodes-control leaves STOPPED without a reason, as does a container that ended
+// while the workspace ran. So this is a list of reasons: another one, such as a killed agent's, may be left from before the stop.
+func DownByFailure(w store.Workspace) bool {
+	if w.Status != apigen.WorkspaceStatusActive.String() {
+		return false
+	}
+	if w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() {
+		return true
+	}
+	return w.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() && w.LeaseID == nil && w.QueuedAt == nil &&
+		slices.ContainsFunc(failedStops, func(why string) bool { return strings.HasPrefix(deref(w.RuntimeError), why) })
+}
+
+// stoppedMeanwhile tells whether somebody stopped the workspace, now w, since its start read it as before. It is asked while the
+// start has no token on the row yet: a stop takes that off.
+func stoppedMeanwhile(before, w store.Workspace) bool {
+	return waitsToStart(before) && !waitsToStart(w) ||
+		DownByFailure(before) && w.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() && w.RuntimeError == nil
+}
