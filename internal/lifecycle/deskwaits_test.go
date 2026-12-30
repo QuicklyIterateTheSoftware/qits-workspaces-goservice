@@ -534,6 +534,56 @@ func TestAStartThatOthersMayPassIsToldOf(t *testing.T) {
 	}
 }
 
+// unlisted is a nodes-control that does not tell its containers.
+type unlisted struct{ lifecycle.Containers }
+
+func (unlisted) ListContainers(context.Context, string) ([]nodescontrol.Container, error) {
+	return nil, errors.New("no list now")
+}
+
+// Only a workspace that has memory on one of the named nodes is to be stopped. Where nobody can tell whether one has, the issue does not claim it.
+func TestTheIssueOfAPassedStartAdvisesWhatHelps(t *testing.T) {
+	const stopOne, noOther = " Stop one there: `qits workspaces list`, then `qits workspaces stop <number>`. ", " No other workspace has memory there; `qits nodes containers list` shows who has. "
+	for name, c := range map[string]struct {
+		full     func(e *lt.Env)
+		unlisted bool
+		want     string
+	}{
+		"another service":   {func(e *lt.Env) { another(e, "c1", 39000) }, false, noOther},
+		"another workspace": {func(e *lt.Env) { ours(e, "c1", 19000) }, false, stopOne},
+		"both":              {func(e *lt.Env) { another(e, "c1", 30000); ours(e, "c2", 5000) }, false, stopOne},
+		"a workspace on a node that it may not go to": {func(e *lt.Env) {
+			another(e, "c1", 39000)
+			e.Nodes.Add(nodescontrol.Container{ID: "c2", Consumer: lifecycle.Consumer, Reference: ref("ws-99"), Node: nodescontrol.NodeRef{Target: lt.NodeLab},
+				MemoryMb: 5000, Wanted: "running", State: nodescontrol.StateRunning})
+		}, false, noOther},
+		"a small percentage": {func(e *lt.Env) { e.Nodes.Shares[lt.NodeNas].Percent = 20 }, false, " The percentage of the workspaces there is too small: `qits nodes allotments set` raises it. "},
+		"it cannot be told":  {func(e *lt.Env) { another(e, "c1", 39000) }, true, " `qits nodes containers list` shows who has it; if a workspace does, stop it. "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := shared(t, 50)
+			filed := &issues{}
+			c.full(e)
+			e.Service.Issues = filed
+			pass := clock(e)
+			w := waitingWorker(t, e, "")
+			if _, err := e.Service.DB.Exec(ctx, "update workspace set repository_project = 'billing' where id = $1", w.ID); err != nil {
+				t.Fatal(err)
+			}
+			if c.unlisted {
+				e.Service.Containers = unlisted{e.Service.Containers}
+			}
+			pass(61 * time.Minute)
+			for range 3 {
+				e.Service.TellOfDeskWaits(ctx)
+			}
+			if len(filed.filed) != 1 || !strings.Contains(filed.filed[0].text, c.want) {
+				t.Fatalf("want%s: %+v", c.want, filed.filed)
+			}
+		})
+	}
+}
+
 // Without percentages there is no hour, and nothing is told.
 func TestAStartThatWaitsWithoutPercentagesIsNotToldOf(t *testing.T) {
 	e := shared(t, 50)
@@ -578,6 +628,14 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 	const ifAnother = "If another one has memory there, stop it: `qits workspaces list`, `qits workspaces stop <number>`. Else others have it. This issue then closes by itself."
 	const noOther = "No other workspace has memory there; `qits nodes containers list` shows who has. Once enough is free, this issue closes by itself."
 	const stopAnother = "Stop another one there: `qits workspaces list`, then `qits workspaces stop <number>`. This issue then closes by itself."
+	const whoHasIt = "`qits nodes containers list` shows who has it; if a workspace does, stop it. Once enough is free, this issue closes by itself."
+	yes, no := true, false
+	// The names of real nodes, an id as they are now and more memory than any has.
+	passedBecause := func(why string, othersHave *bool, nodes ...string) string {
+		return lifecycle.PassedIssueText(store.Workspace{ID: 1000178, RuntimeError: &why}, 131072, nodes, othersHave)
+	}
+	estate := []string{"qits-laptop", "ubuntu-16gb-fsn1-1", "workstation", "ws-proof"}
+	passedOn := "Workspace 1000178 has waited over 60 minutes for 131072 MiB of memory on "
 	broken := "the image registry.example/qits-workspace:2026.1229.1 does not exist."
 	failed := store.Workspace{ID: 1000178, RuntimeError: &broken}
 	notRenewed := "not renewed yet: its new image is not on the node, and the old container runs on; it is tried again (node ws-proof has less than the 16 MiB free that a pull takes)"
@@ -625,7 +683,7 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 			"It is tried again by itself. With the cause gone, `qits workspaces start 1000178` starts it at once. This issue then closes by itself.", false},
 		"failed, no reason": {lifecycle.DeskIssueText(store.Workspace{ID: 7}, "FAILED"), "The desk is down: workspace 7 fails to start. " +
 			"It is tried again by itself. With the cause gone, `qits workspaces start 7` starts it at once. This issue then closes by itself.", false},
-		"passed": {lifecycle.PassedIssueText(row, 10240, []string{"ws-proof", "workstation"}), "Workspace 1000178 has waited over 60 minutes for 10240 MiB of memory on ws-proof, workstation, " +
+		"passed": {lifecycle.PassedIssueText(row, 10240, []string{"ws-proof", "workstation"}, &yes), "Workspace 1000178 has waited over 60 minutes for 10240 MiB of memory on ws-proof, workstation, " +
 			"and smaller ones may go first. Stop one there: `qits workspaces list`, then `qits workspaces stop <number>`. This issue then closes by itself.", false},
 		"renewal": {lifecycle.DeskIssueText(store.Workspace{ID: 7, Node: &node, RuntimeError: &notRenewed}, "RENEWAL"), "The desk runs on an old image: workspace 7 cannot get the new one on node ws-proof " +
 			"(node ws-proof has less than the 16 MiB free that a pull takes). It is tried again. Once that works, this issue closes by itself.", false},
@@ -635,7 +693,19 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 		"longest renewal":      {lifecycle.DeskIssueText(longest(), "RENEWAL"), "", true},
 		"longest memory":       {lifecycle.DeskIssueText(longest(), "MEMORY"), "", true},
 		"longest failed":       {lifecycle.DeskIssueText(longest(), "FAILED"), "", true},
-		"longest passed":       {lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes), "", true},
+		"longest passed":       {lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes, &yes), "", true},
+		"passed, others' memory": {passedBecause(nodeIsWhy+"0 MiB of it", &no, estate...),
+			passedOn + "qits-laptop, ubuntu-16gb-fsn1-1 and 2 more, and smaller ones may go first. " + noOther, false},
+		"passed, unknown": {passedBecause(nodeIsWhy+"0 MiB of it", nil, estate...),
+			passedOn + "qits-laptop, ubuntu-16gb-fsn1-1 and 2 more, and smaller ones may go first. " + whoHasIt, false},
+		// The reason is that of one of the nodes only.
+		"passed, one of the percentages, others' memory": {passedBecause(share+"0 MiB of it", &no, "ws-proof", "nas"), passedOn + "ws-proof, nas, and smaller ones may go first. " + noOther, false},
+		"passed, small percentage": {passedBecause(share+"0 MiB of it", &no, "ws-proof"), passedOn + "ws-proof, and smaller ones may go first. " +
+			"The percentage of the workspaces there is too small: `qits nodes allotments set` raises it. This issue then closes by itself.", false},
+		"passed, no percentage": {passedBecause("the workspaces have no percentage of the memory of node ws-proof", &no, "ws-proof"), passedOn + "ws-proof, and smaller ones may go first. " +
+			"The workspaces have no percentage there: `qits nodes allotments set` gives them one. This issue then closes by itself.", false},
+		"longest passed, others' memory": {lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes, &no), "", true},
+		"longest passed, unknown":        {lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes, nil), "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			n := utf8.RuneCountInString(c.text)
@@ -661,6 +731,9 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 			if others := strings.HasSuffix(name, "others' memory"); others != strings.Contains(c.text, noOther) {
 				t.Fatal("whether it says that no other workspace has memory")
 			}
+			if unknown := strings.HasSuffix(name, "passed, unknown"); unknown != strings.Contains(c.text, whoHasIt) {
+				t.Fatal("whether it leaves open who has the memory")
+			}
 			if small := strings.HasSuffix(name, "small percentage"); small != strings.Contains(c.text, "`qits nodes allotments set` raises it") {
 				t.Fatal("whether it advises a larger percentage")
 			}
@@ -669,7 +742,7 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 			}
 		})
 	}
-	if text := lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes); !strings.Contains(text, "… and 99 more,") {
+	if text := lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes, &yes); !strings.Contains(text, "… and 99 more,") {
 		t.Fatal(text)
 	}
 }
