@@ -162,20 +162,21 @@ func TestAPanicFailsTheStartAlone(t *testing.T) {
 func TestAFailedWorkspaceIsStartedAgainInPlace(t *testing.T) {
 	e := onNodes(t, lt.NodeLab)
 	lifecycle.SetAnswerWithin(e.Service, 50*time.Millisecond)
-	fail := func(id int64) store.Workspace {
+	fail := func(id int64) (store.Workspace, string) {
 		t.Helper()
 		eventually(t, "PROVISIONING", func() bool { return status(t, e, id) == apigen.WorkspaceRuntimeStatusProvisioning.String() })
+		token := str(row(t, e, id).CommissionedTokenID)
 		e.Daemons.Connect(lifecycle.DaemonInfo{RowID: id, ConnectedAt: time.Now()})
 		e.Service.DaemonConnected(id, daemonVersion)
 		e.Service.Provisioned(id, false, "git clone exited 128")
 		eventually(t, "FAILED", func() bool { return status(t, e, id) == apigen.WorkspaceRuntimeStatusFailed.String() })
-		return row(t, e, id)
+		return row(t, e, id), token
 	}
 	w := slot(t, e)
 	if _, err := e.Service.Start(ctx, w.ID); err != nil {
 		t.Fatal(err)
 	}
-	failed := fail(w.ID)
+	failed, before := fail(w.ID)
 	if e.Service.StartsNow(failed) {
 		t.Fatal("a start that is over is under way")
 	}
@@ -190,9 +191,9 @@ func TestAFailedWorkspaceIsStartedAgainInPlace(t *testing.T) {
 		t.Fatalf("%s, under way: %v", got.RuntimeStatus, e.Service.StartsNow(got))
 	}
 	release()
-	again := fail(w.ID)
-	if *again.ContainerID != *failed.ContainerID || *again.Node != lt.NodeLab || str(again.CommissionedTokenID) == str(failed.CommissionedTokenID) {
-		t.Fatalf("before %+v, after %+v", failed, again)
+	again, after := fail(w.ID)
+	if *again.ContainerID != *failed.ContainerID || *again.Node != lt.NodeLab || before == "" || after == "" || after == before {
+		t.Fatalf("before %+v with token %s, after %+v with %s", failed, before, again, after)
 	}
 	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Unfit[lt.NodeLab] = true })
 	_, _ = e.Service.Start(ctx, w.ID)
