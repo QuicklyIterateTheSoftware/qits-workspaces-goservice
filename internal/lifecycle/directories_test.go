@@ -29,7 +29,7 @@ func filled(t *testing.T, nodes ...string) *lt.Env {
 	return e
 }
 
-func directoryOf(id int64) string { return "/srv/qits/workspaces/ws-" + lt.Itoa(id) }
+func directoryOf(id int64) string { return workspacefill.Directory("ws-" + lt.Itoa(id)) }
 
 // directories are the rows of workspace_directory.
 func directories(t *testing.T, e *lt.Env) []store.WorkspaceDirectory {
@@ -80,7 +80,7 @@ func TestANewWorkspaceIsFilledFromTheMirrorOfItsNode(t *testing.T) {
 	}
 	// One mount: a hard link leads to no other. And nothing of the credential volume, as it is root.
 	if r.User != "0" || r.MemoryMb != 1024 || r.Node != lt.NodeLab || len(r.Volumes)+len(r.SharedVolumes)+len(r.Secrets) != 0 ||
-		len(r.Directories) != 1 || r.Directories[0] != (nodescontrol.Directory{Source: "/srv/qits", Path: "/srv/qits"}) {
+		len(r.Directories) != 1 || r.Directories[0] != (nodescontrol.Directory{Source: workspacefill.Root, Path: workspacefill.Root}) {
 		t.Fatalf("the filling container is %+v", r)
 	}
 	if !e.Nodes.GaveUp(fills[0].ID) {
