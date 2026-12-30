@@ -69,6 +69,8 @@ func TestAClaudeDeskStoppedInTheMiddleOfATurnIsToldToGoOn(t *testing.T) {
 			d.pass() // repairStaleIdle
 		}, ""},
 		"the harness before says its last word again": {func(d *desk) {
+			d.gone(d.slot) // what is in memory of the present one goes
+			d.hello(d.slot, currentImage)
 			d.sent(d.slot, daemonproto.AgentActivity{AgentID: ptr(d.id.String()), CommandID: ptr("an-older-one"), SessionID: ptr(oldSession), State: ptr("BUSY"),
 				HookEvent: ptr("UserPromptSubmit"), AwaitingInput: ptr(false), At: time.Now().Add(-time.Hour).UnixMilli()})
 		}, ""},
