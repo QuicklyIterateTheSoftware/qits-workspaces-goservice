@@ -526,3 +526,93 @@ func TestWeeklyQuotaSweepFallsBackToHandoverOnlyWhenAllHarnessesThrottled(t *tes
 		t.Fatalf("unexpected final state: %+v, transition=%+v", oldView.State, oldView.Transition)
 	}
 }
+
+func TestAdhocTransitionWaitsForTranscriptToSettleBeforeCapturingHandover(t *testing.T) {
+	r := newResolving(t)
+	r.check.Store(resolvedCheck)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	r.svc.SetClock(func() time.Time { return now })
+	r.svc.HandoverSettle = 5 * time.Second
+
+	ts, err := transcripthost.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldID := uuid.MustParse(r.a.AgentID)
+	const sessID = "session-1"
+	r.setAgent(r.a.AgentID, func(a *store.AgentWorktree) {
+		a.SessionID = ptr(sessID)
+	})
+	r.svc.Handovers = storeHandovers{reads: transcripthost.Reads{Queries: r.q, Store: ts}}
+
+	// Initially only the intermediate message before the final tool call has been shipped.
+	initial := `{"type":"user","message":{"content":"handover prompt"}}` + "\n" +
+		`{"type":"assistant","timestamp":"2026-12-30T18:05:59Z","message":{"content":[{"type":"text","text":"Deleting the scratch copy."}]}}` + "\n"
+	appended, err := ts.Append(oldID, sessID, "main", 0, initial)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := r.svc.TransitionAdhoc(context.Background(), agents.AdhocPerson(alice), "fox", ptr(apigen.AgentHarnessAgy.String()), "quota", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	r.pass()
+	r.works()
+	r.ends()
+
+	// First pass claims REPLACING, reads stale intermediate text, and waits for TranscriptShipper to settle.
+	r.pass()
+	v := r.adhocOf(r.a.AgentID)
+	if v.Transition == nil || v.Transition.Status != apigen.AgentTransitionStatusReplacing || v.Transition.Handover != "" {
+		t.Fatalf("at t=0s: expected REPLACING with uncaptured handover, got %+v", v.Transition)
+	}
+
+	// At t=4s, TranscriptShipper flushes the final structured handover chunk!
+	now = now.Add(4 * time.Second)
+	const finalHandover = "## Handover\n1. Task: qits-6034\n2. Branch: external/fox-done"
+	finalLine := `{"type":"assistant","timestamp":"2026-12-30T18:06:03Z","message":{"content":[{"type":"text","text":"` +
+		strings.ReplaceAll(finalHandover, "\n", `\n`) + `"}]}}` + "\n"
+	if _, err := ts.Append(oldID, sessID, "main", appended.Size, finalLine); err != nil {
+		t.Fatal(err)
+	}
+	r.pass()
+	// Still waiting for the 1.5s quiet window after the new chunk arrived at t=4s (ready at t=5.5s).
+	if v := r.adhocOf(r.a.AgentID); v.Transition == nil || v.Transition.Status != apigen.AgentTransitionStatusReplacing {
+		t.Fatalf("at t=4s: expected REPLACING during quiet window, got %+v", v.Transition)
+	}
+
+	// At t=6s (past both minWait=5s and quietWait=1.5s after last chunk), capture completes!
+	now = now.Add(2 * time.Second)
+	r.pass()
+
+	oldView, err := r.svc.Get(context.Background(), oldID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldView.State != apigen.AgentStateRemoved || oldView.Transition == nil ||
+		oldView.Transition.Status != apigen.AgentTransitionStatusCompleted {
+		t.Fatalf("at t=6s: state=%s transition=%+v", oldView.State, oldView.Transition)
+	}
+	if !strings.Contains(oldView.Transition.Handover, finalHandover) {
+		t.Fatalf("captured handover = %q, want to contain %q", oldView.Transition.Handover, finalHandover)
+	}
+
+	// Replacement agent received both the complete final handover and the old agent/session transcript hint.
+	replID := uuid.MustParse(oldView.Transition.ReplacementAgentID)
+	replRow := r.row(replID.String())
+	allTurns := r.daemon.turns()
+	var seed string
+	for _, turn := range allTurns {
+		if strings.Contains(turn, "You are replacing ad-hoc agent") {
+			seed = turn
+		}
+	}
+	if seed == "" {
+		seed = deref(replRow.PendingText)
+	}
+	wantHint := "qits agents transcript " + oldID.String() + " " + sessID
+	if !strings.Contains(seed, finalHandover) || !strings.Contains(seed, wantHint) {
+		t.Fatalf("replacement seed = %q, want handover %q and hint %q", seed, finalHandover, wantHint)
+	}
+}

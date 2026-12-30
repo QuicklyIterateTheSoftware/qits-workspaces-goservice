@@ -54,7 +54,7 @@ func adhocHandoverPrompt(branch string, targetHarness *string, harness, reason s
 	}
 	b.WriteString(" Start nothing new. First push everything you want to keep: commit and push uncommitted changes and unpushed commits to their work-item branch or ")
 	b.WriteString(branch)
-	b.WriteString("-<topic>, and discard anything unneeded. Update any work items assigned to you (`qits work list --assigned-to-me`). End any background processes or subagents. Then output a concise, structured handover as your final response covering: (1) current task and state, (2) branches and commits, (3) open work items and waits, and (4) immediate next steps.")
+	b.WriteString("-<topic>, and discard anything unneeded (untracked local files inside your agent directory will not survive replacement, so push or include anything needed in your handover). Update any work items assigned to you (`qits work list --assigned-to-me`). End any background processes or subagents. Then output a concise, structured handover as your final response covering: (1) current task and state, (2) branches and commits, (3) open work items and waits, and (4) immediate next steps.")
 	if targetHarness != nil && *targetHarness != "" {
 		b.WriteString(" Your final response will be passed directly to the replacement agent.")
 	} else {
@@ -67,12 +67,16 @@ func adhocHandoverPrompt(branch string, targetHarness *string, harness, reason s
 }
 
 // adhocReplacementHandover builds the PendingText seeded into a replacement ad-hoc agent.
-func adhocReplacementHandover(oldName, oldHarness, handover string) string {
-	header := "You are replacing ad-hoc agent " + oldName + " (" + oldHarness + ") in this workspace."
-	if strings.TrimSpace(handover) == "" {
-		return header + " No handover summary was captured from its transcript; inspect your branches and `qits work list --assigned-to-me` to pick up where it left off."
+func adhocReplacementHandover(oldName string, oldID uuid.UUID, oldHarness, oldSessionID, handover string) string {
+	header := "You are replacing ad-hoc agent " + oldName + " (" + oldHarness + ", id " + oldID.String() + ") in this workspace."
+	transcriptHint := ""
+	if oldSessionID != "" {
+		transcriptHint = " If you need more context, read its full transcript with `qits agents transcript " + oldID.String() + " " + oldSessionID + "`."
 	}
-	return header + " Here is its handover:\n\n" + handover
+	if strings.TrimSpace(handover) == "" {
+		return header + " No handover summary was captured from its transcript; inspect your branches and `qits work list --assigned-to-me` to pick up where it left off." + transcriptHint
+	}
+	return header + transcriptHint + " Here is its handover:\n\n" + handover
 }
 
 func transitionActive(tr store.AgentTransition) bool {
@@ -380,6 +384,14 @@ func (s *Service) resolveTransitions(ctx context.Context) {
 			delete(s.transitionNudged, id)
 		}
 	}
+	for id, st := range s.transitionSettle {
+		if !slices.ContainsFunc(rows, func(tr store.AgentTransition) bool { return tr.SourceAgentID == id }) {
+			if st.timer != nil {
+				st.timer.Stop()
+			}
+			delete(s.transitionSettle, id)
+		}
+	}
 	s.mu.Unlock()
 	for _, tr := range rows {
 		s.warn("ad-hoc transition", s.resolveTransition(ctx, tr))
@@ -541,15 +553,11 @@ func (s *Service) claimTransition(ctx context.Context, a store.AgentWorktree, tr
 func (s *Service) finishTransition(ctx context.Context, a store.AgentWorktree, tr store.AgentTransition) error {
 	now := s.now().Truncate(time.Microsecond)
 	// 1. Capture and persist handover text from transcripthost so it survives container teardown.
+	// Wait non-blockingly for TranscriptShipper to flush the final assistant chunk before persisting (qits-6034).
 	if tr.HandoverAt == nil {
-		var text string
-		if s.Handovers != nil {
-			got, err := s.Handovers.LastAnswer(ctx, a.ID, deref(a.SessionID))
-			if err != nil {
-				s.log().Warn("could not read ad-hoc handover from transcript store", "agent", a.ID, "error", err)
-			} else {
-				text = strings.TrimSpace(got)
-			}
+		text, ready := s.captureHandover(ctx, a, tr, now)
+		if !ready {
+			return nil
 		}
 		if err := s.q.SetAgentTransitionHandover(ctx, store.SetAgentTransitionHandoverParams{
 			HandoverText:  &text,
@@ -651,7 +659,7 @@ func (s *Service) spawnAdhocReplacement(ctx context.Context, old store.AgentWork
 	if err != nil {
 		return store.AgentWorktree{}, err
 	}
-	seed := adhocReplacementHandover(deref(old.AgentName), old.Harness, handover)
+	seed := adhocReplacementHandover(deref(old.AgentName), old.ID, old.Harness, deref(old.SessionID), handover)
 	now := s.now().Truncate(time.Microsecond)
 	in := store.InsertAdhocAgentParams{
 		ID:                uuid.Must(uuid.NewV7()),
@@ -754,11 +762,91 @@ func (s *Service) transitionAnswers(id uuid.UUID) {
 	delete(s.transitionAway, id)
 }
 
+type handoverSettle struct {
+	startedAt     time.Time
+	lastChangedAt time.Time
+	lastText      string
+	timer         *time.Timer
+}
+
+// captureHandover reads the departing agent's final assistant message from transcripthost,
+// waiting non-blockingly for the daemon's TranscriptShipper to flush the final chunk after
+// tr.IdleAt before returning ready=true (qits-6034).
+func (s *Service) captureHandover(ctx context.Context, a store.AgentWorktree, tr store.AgentTransition, now time.Time) (string, bool) {
+	if s.Handovers == nil {
+		return "", true
+	}
+	var text string
+	got, err := s.Handovers.LastAnswer(ctx, a.ID, deref(a.SessionID))
+	if err != nil {
+		s.log().Warn("could not read ad-hoc handover from transcript store", "agent", a.ID, "error", err)
+	} else {
+		text = strings.TrimSpace(got)
+	}
+	if s.HandoverSettle <= 0 {
+		return text, true
+	}
+	minWait := s.HandoverSettle
+	quietWait := min(1500*time.Millisecond, max(minWait/3, 50*time.Millisecond))
+	maxWait := 3 * minWait
+	since := now
+	if tr.IdleAt != nil && !tr.IdleAt.After(now) {
+		since = *tr.IdleAt
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok := s.transitionSettle[a.ID]
+	if !ok {
+		st = &handoverSettle{startedAt: now, lastChangedAt: now, lastText: text}
+		s.transitionSettle[a.ID] = st
+	} else if text != st.lastText {
+		st.lastText = text
+		st.lastChangedAt = now
+	}
+	readyAt := since.Add(minWait)
+	if q := st.lastChangedAt.Add(quietWait); q.After(readyAt) {
+		readyAt = q
+	}
+	if capAt := st.startedAt.Add(maxWait); readyAt.After(capAt) {
+		readyAt = capAt
+	}
+	if !now.Before(readyAt) {
+		if st.timer != nil {
+			st.timer.Stop()
+		}
+		delete(s.transitionSettle, a.ID)
+		return text, true
+	}
+	delay := min(readyAt.Sub(now), time.Second)
+	if delay < 20*time.Millisecond {
+		delay = 20 * time.Millisecond
+	}
+	if st.timer == nil {
+		id := a.ID
+		st.timer = time.AfterFunc(delay, func() {
+			s.mu.Lock()
+			if cur := s.transitionSettle[id]; cur != nil {
+				cur.timer = nil
+			}
+			s.mu.Unlock()
+			s.Kick()
+		})
+	}
+	return "", false
+}
+
 func (s *Service) clearTransitionState(id uuid.UUID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.transitionAway, id)
 	delete(s.transitionNudged, id)
+	if st := s.transitionSettle[id]; st != nil {
+		if st.timer != nil {
+			st.timer.Stop()
+		}
+		delete(s.transitionSettle, id)
+	}
 }
 
 // nudgeTransitionLeftover gives an ad-hoc agent one follow-up turn when its handover turn

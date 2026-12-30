@@ -187,6 +187,10 @@ type Service struct {
 	Waits                  Waits
 	Sessions               Sessions
 	Handovers              Handovers
+	// HandoverSettle is the minimum time after an ad-hoc agent's handover turn ends
+	// before finishTransition reads LastAnswer from transcripthost, giving the daemon's
+	// TranscriptShipper time to flush the final chunk (qits-6034). Zero skips waiting.
+	HandoverSettle time.Duration
 	Memory                 Memory
 	Branches               Branches
 	EgressQuotas           EgressQuotas
@@ -270,6 +274,8 @@ type Service struct {
 	transitionAway map[uuid.UUID]time.Time
 	// transitionNudged tracks ad-hoc transitions that already received one leftover-work nudge (qits-6030).
 	transitionNudged map[uuid.UUID]bool
+	// transitionSettle tracks in-flight handover transcript settling per source agent (qits-6034).
+	transitionSettle map[uuid.UUID]*handoverSettle
 	// replacing: the replaces of a container that are under way, until the new
 	// container's daemon is there (replace.go).
 	replacing map[int64]replacement
@@ -402,6 +408,7 @@ func New(s *Service) *Service {
 	s.removalAway = map[uuid.UUID]time.Time{}
 	s.transitionAway = map[uuid.UUID]time.Time{}
 	s.transitionNudged = map[uuid.UUID]bool{}
+	s.transitionSettle = map[uuid.UUID]*handoverSettle{}
 	s.replacing = map[int64]replacement{}
 	s.renewed = map[int64]string{}
 	s.recreateWaits = map[int64]string{}
