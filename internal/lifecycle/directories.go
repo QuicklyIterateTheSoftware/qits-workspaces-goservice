@@ -49,6 +49,8 @@ const (
 	fillingSuffix = " filling"
 	// cleaningReference names a container that is no workspace's.
 	cleaningReference = "ended directories"
+	// legacyWorkspaces is the pre-qits-5999 workspace directory root, still read and cleaned during drain.
+	legacyWorkspaces = "/srv/qits/workspaces"
 )
 
 // workspaceDirectory is what a start mounts at /workspace instead of the row's volume.
@@ -198,6 +200,8 @@ func (s *Service) fill(ctx context.Context, rowID int64, spec leases.LeaseSpec, 
 	if err != nil {
 		return "", err
 	}
+	// Only rows at dir.path collide with the directory being filled; legacy rows under /srv/qits/workspaces are cleaned by SweepDirectories.
+	unmoved = slices.DeleteFunc(unmoved, func(d store.WorkspaceDirectory) bool { return d.Directory != dir.path })
 	args, moved, _ := cleanArguments(unmoved, time.Time{})
 	req := s.directoriesRequest(workKey(rowID)+fillingSuffix, s.Settings.FillMemoryMb, spec.Image, node, append(args, argv...))
 	req.RegistryLogin = login
@@ -209,7 +213,7 @@ func (s *Service) fill(ctx context.Context, rowID int64, spec leases.LeaseSpec, 
 		}
 		return "", fmt.Errorf("%s: the filling container on node %s could not be run: %w", codeFillFailed, node, err)
 	case exit == nil:
-		// It never ran: /srv/qits is not there yet, for example.
+		// It never ran: workspacefill.Root is not there yet, for example.
 		return "", s.couldNotFill(node, "could not run the filling container ("+said+")", cannotFillPause)
 	case *exit == workspacefill.NotInMirror:
 		return "", s.couldNotFill(node, "has not every project in its mirror yet ("+said+")", cannotFillPause)
@@ -303,9 +307,22 @@ func (s *Service) SweepDirectories(ctx context.Context) {
 	}
 }
 
+func isLegacyDirectory(d store.WorkspaceDirectory) bool {
+	return strings.HasPrefix(d.Directory, legacyWorkspaces+"/") ||
+		strings.HasPrefix(deref(d.EndedDirectory), legacyWorkspaces+"/")
+}
+
 func (s *Service) cleanDirectories(ctx context.Context, node string, rows []store.WorkspaceDirectory, before time.Time) {
 	args, moved, deleted := cleanArguments(rows, before)
 	req := s.directoriesRequest(cleaningReference, cleanMemoryMb, workspaceImage(s.Settings.Domain, s.Settings.ImageVersion), node, args)
+	hasLegacy := slices.ContainsFunc(rows, isLegacyDirectory)
+	hasCurrent := slices.ContainsFunc(rows, func(d store.WorkspaceDirectory) bool { return !isLegacyDirectory(d) })
+	if hasLegacy {
+		if !hasCurrent {
+			req.Directories = nil
+		}
+		req.Directories = append(req.Directories, nodescontrol.Directory{Source: legacyWorkspaces, Path: legacyWorkspaces})
+	}
 	login, forgetLogin := s.imageLogin(ctx, cleaningReference, node, req.Image)
 	defer forgetLogin()
 	req.RegistryLogin = login
@@ -341,9 +358,12 @@ func (s *Service) cleanDirectories(ctx context.Context, node string, rows []stor
 // without a directory to rename it is left to the filling, which waits longer.
 const cleanScript = `set -u
 root=` + workspacefill.Workspaces + `
+legacy=` + legacyWorkspaces + `
 failed=0
 if [ "${1-}" = move ]; then
-  mkdir -p "$root" && exec 9>"$root/.lock" && flock -w 60 9 || { echo "$root could not be locked" >&2; exit 4; }
+  lockroot=$root
+  case "${2-}" in "$legacy"/*) lockroot=$legacy ;; esac
+  mkdir -p "$lockroot" && exec 9>"$lockroot/.lock" && flock -w 60 9 || { echo "$lockroot could not be locked" >&2; exit 4; }
 fi
 while [ "${1-}" = move ]; do
   if [ ! -e "$3" ]; then
@@ -353,8 +373,13 @@ while [ "${1-}" = move ]; do
 done
 exec 9>&-
 while [ "${1-}" = delete ]; do
-  case "${2#"$root"/}" in
-    */*) echo "$2 is no ended directory" >&2; failed=1 ;;
+  rel=
+  case "$2" in
+    "$root"/*) rel=${2#"$root"/} ;;
+    "$legacy"/*) rel=${2#"$legacy"/} ;;
+  esac
+  case "$rel" in
+    ""|*/*) echo "$2 is no ended directory" >&2; failed=1 ;;
     *.ended-*) rm -rf --one-file-system -- "$2" || failed=1 ;;
     *) echo "$2 is no ended directory" >&2; failed=1 ;;
   esac
@@ -389,13 +414,13 @@ func readyToDelete(d store.WorkspaceDirectory, before time.Time) bool {
 	return d.EndedAt != nil && !d.EndedAt.After(before)
 }
 
-// directoriesRequest is a container that works on the workspaces' directories of node: as root, with
-// /srv/qits alone. One mount, because no hard link leads from one mount to another.
+// directoriesRequest is a container that works on the workspaces' directories of node: as the workspace
+// user (non-root, 1000:1000), with workspacefill.Root alone. One mount, because no hard link leads from
+// one mount to another.
 func (s *Service) directoriesRequest(reference string, memoryMb int, image, node string, argv []string) nodescontrol.Request {
 	return nodescontrol.Request{
 		Consumer: Consumer, Reference: reference, MemoryMb: memoryMb, Node: node,
-		Image: image, Entrypoint: argv[:1], Command: argv[1:], User: "0",
-		Environment: map[string]string{"HOME": "/root"},
+		Image: image, Entrypoint: argv[:1], Command: argv[1:], User: "1000:1000",
 		Restart:     &nodescontrol.Restart{Policy: "no"},
 		Directories: []nodescontrol.Directory{{Source: workspacefill.Root, Path: workspacefill.Root}},
 		Job:         true,

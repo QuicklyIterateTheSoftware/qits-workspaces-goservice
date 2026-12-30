@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
+	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
 	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
 	nodescontrolgm "qits.wohlben.eu/qits-workspaces-goservice/internal/contracts/foreign/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -85,9 +86,9 @@ func directoriesRequest(reference string, args ...string) nodescontrol.Request {
 	return nodescontrol.Request{
 		Consumer: lifecycle.Consumer, Reference: reference, MemoryMb: 1024,
 		Image: "registry.qits.example.test/qits/workspace:2026.1226.120000", RegistryLogin: pullLogin, Entrypoint: []string{"bash"},
-		Command: append([]string{"-c", "set -u"}, args...), User: "0", Environment: map[string]string{"HOME": "/root"},
+		Command: append([]string{"-c", "set -u"}, args...), User: "1000:1000",
 		Restart:     &nodescontrol.Restart{Policy: "no"},
-		Directories: []nodescontrol.Directory{{Source: "/srv/qits", Path: "/srv/qits"}},
+		Directories: []nodescontrol.Directory{{Source: workspacefill.Root, Path: workspacefill.Root}},
 		Job:         true,
 	}
 }
@@ -254,7 +255,7 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 		// Both with a directory of the node: only a service of the project qits gets one below /srv/qits.
 		put(ofQits, "(the filling container)", "container", directoriesRequest("ws-1 filling", "qits-workspace-fill", "ws-1"), ""),
 		put(ofQits, "(a new workspace container, in the directory that was filled)", "container",
-			inDirectory(workspaceRequest(""), "/srv/qits/workspaces/ws-1"), ""),
+			inDirectory(workspaceRequest(""), workspacefill.Directory("ws-1")), ""),
 		put(notOfQits, "(a directory of another project)", "container", inDirectory(workspaceRequest(""), "/srv/other/data"), nodescontrol.CodeDirectoryRefused),
 		put(running, "(the same container again, with a new token)", "container", workspaceRequest("laptop"), ""),
 		put(running, "(renewing a running workspace container in place)", "container", renewRequest, ""),

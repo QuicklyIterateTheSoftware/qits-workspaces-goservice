@@ -4253,7 +4253,7 @@
             "directories": [
               {
                 "path": "/workspace",
-                "source": "/srv/qits/workspaces/ws-1"
+                "source": "/srv/qits/qits-workspaces/node-work/workspaces/ws-1"
               }
             ],
             "environment": {
@@ -5861,16 +5861,13 @@
             "consumer": "qits-workspaces",
             "directories": [
               {
-                "path": "/srv/qits",
-                "source": "/srv/qits"
+                "path": "/srv/qits/qits-workspaces/node-work",
+                "source": "/srv/qits/qits-workspaces/node-work"
               }
             ],
             "entrypoint": [
               "bash"
             ],
-            "environment": {
-              "HOME": "/root"
-            },
             "image": "registry.qits.example.test/qits/workspace:2026.1226.120000",
             "job": true,
             "memoryMb": 1024,
@@ -5882,7 +5879,7 @@
             "restart": {
               "policy": "no"
             },
-            "user": "0"
+            "user": "1000:1000"
           },
           "contentType": "application/json",
           "encoded": false
