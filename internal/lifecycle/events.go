@@ -285,12 +285,11 @@ func (s *Service) Provisioned(rowID int64, ok bool, message string) {
 	r := provisionResult{ok: ok, message: message}
 	s.mu.Lock()
 	slot := s.provisions[rowID]
-	unwaited := slot == nil || (!slot.waited && !slot.started)
-	s.mu.Unlock()
 	if slot != nil {
 		slot.say(r)
 	}
-	if unwaited {
+	s.mu.Unlock()
+	if slot == nil {
 		s.wg.Add(1)
 		go func() {
 			defer s.wg.Done()

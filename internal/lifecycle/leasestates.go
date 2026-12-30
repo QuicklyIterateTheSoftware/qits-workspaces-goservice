@@ -517,6 +517,17 @@ func (s *Service) awaitDaemon(ctx context.Context, rowID int64, h home) {
 	s.log().Warn("target workspace did not come up", "workspace", rowID, "error", errText)
 	s.announceFailed(ctx, *written)
 	s.abandonStart(rowID, errText, false)
+	if MayStillClone(*written) {
+		prev := then
+		then = func() {
+			prev()
+			select {
+			case r := <-slot.result:
+				s.provisionedLate(ctx, rowID, r)
+			default:
+			}
+		}
+	}
 	if h.lease && (written.Adhoc || slot.failed) {
 		// Nothing else tells the leader's machine, or the target, to stop the container.
 		if err := s.endLease(ctx, *written, h.id.String(), "The workspace did not come up."); err != nil {
@@ -898,13 +909,14 @@ func endReason(row store.Workspace, l leases.Lease) string {
 	if row.Status != apigen.WorkspaceStatusActive.String() {
 		return releasedReason
 	}
-	if l.State == leases.StateExited {
+	switch l.State {
+	case leases.StateExited:
 		return "the container exited, so its lease ends"
-	}
-	if l.State.Live() {
+	case leases.StateFailed:
+		return "the target failed the lease"
+	default:
 		return "The workspace did not come up."
 	}
-	return "the target failed the lease"
 }
 
 func stopReason(l leases.Lease) string {
