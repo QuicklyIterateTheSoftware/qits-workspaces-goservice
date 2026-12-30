@@ -149,5 +149,5 @@ qits.wohlben.eu/qits-system-golib v0.20261229.212538 h1:/GICerHt37yQ28BfhcGNUgsz
 qits.wohlben.eu/qits-system-golib v0.20261229.212538/go.mod h1:B2UR7cI5bq/IuF8dL9Kopx8KHFP15bYBGw1Xhr42Je4=
 qits.wohlben.eu/qits-toggles-golden-masters v0.20261230.12652 h1:/gsJB9MKR5Ok98cjkmvuQLPQDQrS7TgyOiZuVSTXQJ8=
 qits.wohlben.eu/qits-toggles-golden-masters v0.20261230.12652/go.mod h1:6aiWLHNu+I5ptdmyaPXtggAOyuBIkSRXzY7VVVShXo8=
-qits.wohlben.eu/qits-workspace-daemon-golden-masters v0.20261228.210253 h1:Dao3LaCnPU6SYzsxbvWZXppYGIfwsOKUsRlM8Y5Ni3M=
-qits.wohlben.eu/qits-workspace-daemon-golden-masters v0.20261228.210253/go.mod h1:3zkZuSlSBoj4LBT4FnubOh0Y18hWfF5F1DOL2mq8rgU=
+qits.wohlben.eu/qits-workspace-daemon-golden-masters v0.20261230.45920 h1:laF5cjwZuI709jnF49CbLGKsfNFRoHucDXsKDlSfyKQ=
+qits.wohlben.eu/qits-workspace-daemon-golden-masters v0.20261230.45920/go.mod h1:3zkZuSlSBoj4LBT4FnubOh0Y18hWfF5F1DOL2mq8rgU=
