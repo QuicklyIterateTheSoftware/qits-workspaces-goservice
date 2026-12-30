@@ -251,3 +251,61 @@ func TestIntentionalEndSessionAndAdhocClearLogNoLostConversationError(t *testing
 		}
 	})
 }
+
+func TestSessionCollisionRefusesToOverwriteActiveSession(t *testing.T) {
+	var logs safeBuf
+	e := newEnvWith(t, func(s *agents.Service) {
+		s.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	})
+	ownerID, _ := e.placed("w-desk", "desk")
+	e.setAgent(ownerID, func(a *store.AgentWorktree) {
+		a.Harness = apigen.AgentHarnessAgy.String()
+		a.SessionID = ptr("sess-desk")
+	})
+
+	workerID, workerSlot := e.placed("w-worker", "worker")
+	e.setAgent(workerID, func(a *store.AgentWorktree) {
+		a.Harness = apigen.AgentHarnessAgy.String()
+		a.SessionID = ptr("sess-worker")
+	})
+	workerCmd := deref(e.row(workerID).CommandID)
+	idle, hook := apigen.AgentActivityStateIdle.String(), "PreInvocation"
+
+	// Worker reports desk's active session_id: must be refused without poisoning worker's SessionID.
+	e.sent(workerSlot, daemonproto.AgentActivity{
+		AgentID: ptr(workerID), CommandID: ptr(workerCmd), SessionID: ptr("sess-desk"),
+		State: &idle, HookEvent: &hook, AwaitingInput: ptr(true), At: time.Now().UnixMilli(),
+	})
+	if got := deref(e.row(workerID).SessionID); got != "sess-worker" {
+		t.Fatalf("worker SessionID was poisoned: got %q, want sess-worker", got)
+	}
+	out := logs.String()
+	for _, want := range []string{
+		"level=ERROR",
+		"an agent reported another active agent's conversation",
+		"agent=" + workerID,
+		"previousSession=sess-worker",
+		"session=sess-desk",
+		"ownerAgent=" + ownerID,
+		"cause=session_collision",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in log:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "an agent lost its conversation") {
+		t.Fatalf("collision must not also log session_changed:\n%s", out)
+	}
+
+	// Once the other agent is REMOVED, reporting that session_id is no longer a collision.
+	e.setAgent(ownerID, func(a *store.AgentWorktree) {
+		a.State = apigen.AgentStateRemoved.String()
+	})
+	e.sent(workerSlot, daemonproto.AgentActivity{
+		AgentID: ptr(workerID), CommandID: ptr(workerCmd), SessionID: ptr("sess-desk"),
+		State: &idle, HookEvent: &hook, AwaitingInput: ptr(true), At: time.Now().UnixMilli(),
+	})
+	if got := deref(e.row(workerID).SessionID); got != "sess-desk" {
+		t.Fatalf("after owner removed, SessionID = %q, want sess-desk", got)
+	}
+}
