@@ -34,6 +34,8 @@ const (
 	deskMovesFor = 15 * time.Minute
 	// maintenanceReason is the most characters of a window's reason that a row says.
 	maintenanceReason = 200
+	// codeImageNotPulled: the container was not recreated while its node could not take a new one.
+	codeImageNotPulled = "WORKSPACE_IMAGE_NOT_PULLED"
 )
 
 // untilWhen says when the maintenance ends; nil is one that could not be read.
@@ -86,16 +88,25 @@ func isStoppedByMaintenance(row store.Workspace) bool {
 	return live(row.RuntimeStatus) && strings.HasPrefix(deref(row.RuntimeError), stoppedByMaintenance)
 }
 
-// maintenanceOf is the maintenance that node is in now, nil when it is in none.
-func (s *Service) maintenanceOf(ctx context.Context, node string) (*nodescontrol.Maintenance, error) {
+// nodeOf looks up node by its target name in nodes-control.
+func (s *Service) nodeOf(ctx context.Context, node string) (nodescontrol.Node, bool, error) {
 	known, err := s.Containers.ListNodes(ctx)
 	if err != nil {
-		return nil, err
+		return nodescontrol.Node{}, false, err
 	}
 	if i := slices.IndexFunc(known, func(n nodescontrol.Node) bool { return n.Target == node }); i >= 0 {
-		return known[i].Maintenance, nil
+		return known[i], true, nil
 	}
-	return nil, nil
+	return nodescontrol.Node{}, false, nil
+}
+
+// maintenanceOf is the maintenance that node is in now, nil when it is in none.
+func (s *Service) maintenanceOf(ctx context.Context, node string) (*nodescontrol.Maintenance, error) {
+	n, found, err := s.nodeOf(ctx, node)
+	if err != nil || !found {
+		return nil, err
+	}
+	return n.Maintenance, nil
 }
 
 // stoppedText is what the row of the container c says that a maintenance has stopped, "" when that cannot be told now.
@@ -205,6 +216,11 @@ func (s *Service) firstWithRoom(ctx context.Context, row store.Workspace, room m
 		}
 	}
 	return ""
+}
+
+// takes tells whether node can take a container of size bytes now.
+func (m measured) takes(s *Service, node string, size int64) bool {
+	return m.room(s, node).unfit == "" && noRoomOn(m, s, node, size) == nil
 }
 
 func notRecreated(rowID int64, why string) *Refusal {

@@ -228,9 +228,6 @@ func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 	if !isLive && !row.Adhoc && row.CommissionedTokenID == nil && l.State.Live() && l.State != leases.StateEnding {
 		a.endLease = true
 	}
-	if isNotRecreated(row) && row.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() {
-		row.RuntimeError = nil // it said that the old container runs on (imagefirst.go)
-	}
 	a.changed = row.RuntimeStatus != was || deref(row.RuntimeError) != errBefore ||
 		!sameUUID(row.TargetID, targetBefore) || !sameInt(row.OomKills, oomBefore) ||
 		row.LeaseID == nil || a.token != ""

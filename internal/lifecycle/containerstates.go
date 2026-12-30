@@ -47,6 +47,10 @@ type containerApplied struct {
 	left *leftOver
 	// held: a maintenance has stopped the container just now. goesOn: that is over, and it runs again.
 	held, goesOn bool
+	// pullFailedWhy is set when nodes-control reports pullFailed: true on a running/restarting container (qits-5983).
+	pullFailedWhy string
+	// clearedNotRenewed: a stale notRenewed runtimeError was cleared. clearRenewal: the container left running/restarting.
+	clearedNotRenewed, clearRenewal bool
 }
 
 // leftOver is the slot and the narrated process of a start that another process ended (qits-5492).
@@ -213,8 +217,12 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 	if away && c.State != nodescontrol.StateNodeAway {
 		row.RuntimeError = nil
 	}
-	if c.State != nodescontrol.StateRunning && (isNotRenewed(row) || isNotRecreated(row)) || isNotRenewed(row) && s.hasItsImage(row) {
+	if c.State != nodescontrol.StateRunning && c.State != nodescontrol.StateRestarting {
+		a.clearRenewal = true
+	}
+	if ((c.State != nodescontrol.StateRunning && c.State != nodescontrol.StateRestarting) || (!c.PullFailed && c.State == nodescontrol.StateRunning && s.hasItsImage(row))) && isNotRenewed(row) {
 		row.RuntimeError = nil // it said that the old container runs on (imagefirst.go)
+		a.clearedNotRenewed = true
 	}
 	wasHeld, state := isStoppedByMaintenance(row), c.State
 	switch {
@@ -242,8 +250,24 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 			s.mu.Unlock()
 			a.follow = followAwaitDaemon
 		}
+		if c.PullFailed && row.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() {
+			why := cmp.Or(deref(c.Problem), "image pull failed")
+			a.pullFailedWhy = why
+			if row.RuntimeError == nil || isNotRenewed(row) {
+				row.RuntimeError = truncated(notRenewed + ": its new image is not on the node, and the old container runs on; " + notRenewedWhy + why + ")")
+			}
+		}
 		a.stray = wantedRunning
-	case nodescontrol.StateWaiting, nodescontrol.StatePulling, nodescontrol.StateStarting, nodescontrol.StateRestarting:
+	case nodescontrol.StateRestarting:
+		if c.PullFailed && row.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() {
+			why := cmp.Or(deref(c.Problem), "image pull failed")
+			a.pullFailedWhy = why
+			if row.RuntimeError == nil || isNotRenewed(row) {
+				row.RuntimeError = truncated(notRenewed + ": its new image is not on the node, and the old container runs on; " + notRenewedWhy + why + ")")
+			}
+		}
+		a.stray = wantedRunning
+	case nodescontrol.StateWaiting, nodescontrol.StatePulling, nodescontrol.StateStarting:
 		a.stray = wantedRunning
 	case nodescontrol.StateExited, nodescontrol.StateStopped:
 		if isLive {
@@ -321,6 +345,31 @@ func (s *Service) afterContainer(ctx context.Context, a *containerApplied, c nod
 	}
 	if a.changed {
 		s.changedHint(row.Repository().Key(), row.ID)
+	}
+	if a.clearRenewal {
+		s.mu.Lock()
+		delete(s.renewals, row.ID)
+		delete(s.notRenewedFor, row.ID)
+		s.mu.Unlock()
+	}
+	if a.clearedNotRenewed {
+		s.mu.Lock()
+		delete(s.notRenewedFor, row.ID)
+		s.mu.Unlock()
+		s.agentsOfRowChanged(ctx, row.ID)
+	}
+	if a.pullFailedWhy != "" {
+		s.noteRenewalFailed(row.ID, s.newImage(), c.Generation)
+		s.mu.Lock()
+		isNew := s.notRenewedFor[row.ID] != a.pullFailedWhy
+		s.notRenewedFor[row.ID] = a.pullFailedWhy
+		s.mu.Unlock()
+		if isNew {
+			s.log().Warn("a workspace is not renewed, and its old container runs on", "workspace", row.ID, "node", deref(row.Node), "why", a.pullFailedWhy)
+		}
+		if a.changed {
+			s.agentsOfRowChanged(ctx, row.ID)
+		}
 	}
 	if a.token != "" {
 		s.Tokens.Delete(ctx, a.token)

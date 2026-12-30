@@ -171,6 +171,9 @@ type Request struct {
 	// container is permanent and never does (contract section 14.11). A nodes-control from before the allotments
 	// ignores it, as every field it does not know.
 	Job bool `json:"job,omitempty"`
+	// KeepOnPullFailure: when bumping generation on a running container, keep the old container running while
+	// pulling the new image and if the pull fails (nodes-111). Gated by agent ability keep-on-pull-failure.
+	KeepOnPullFailure bool `json:"keepOnPullFailure,omitempty"`
 }
 
 // NodeRef names a node (NodeRef): its id, which is its target's, and the target's name.
@@ -218,6 +221,9 @@ type Container struct {
 	MemoryInForce *MemoryInForce `json:"memoryInForce"`
 	// MemoryWaits explains why a lower requested limit is waiting before taking effect.
 	MemoryWaits *MemoryWaits `json:"memoryWaits"`
+	// PullFailed is true when a keepOnPullFailure pull failed while the previous generation keeps running (nodes-111).
+	// Problem carries the pull failure reason.
+	PullFailed bool `json:"pullFailed,omitempty"`
 }
 
 // EffectiveMemoryMb returns the container memory limit currently in force, falling back to

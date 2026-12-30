@@ -322,8 +322,8 @@ type fakeLife struct {
 	startErr, stopErr                      error
 	room                                   int // what WorkerRoom answers, with roomErr
 	roomErr, discardErr                    error
-	imageMissing                           bool // ImageReady says no, and counts
-	imageAsked                             int
+	renews                                 []int64
+	renewErr                               error
 	late                                   bool // what AwaitsLateDaemon answers of a FAILED row
 }
 
@@ -429,11 +429,19 @@ func (f *fakeLife) AwaitsLateDaemon(w store.Workspace) bool {
 	return f.late && w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String()
 }
 
-func (f *fakeLife) ImageReady(context.Context, int64) (bool, error) {
+func (f *fakeLife) RenewOnNodes(ctx context.Context, id int64, _ string) (bool, error) {
+	w, err := f.q.GetWorkspace(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if w.LeaseID != nil || w.ContainerID == nil || w.Node == nil {
+		return false, nil
+	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.imageAsked++
-	return !f.imageMissing, nil
+	f.renews = append(f.renews, id)
+	renewErr := f.renewErr
+	f.mu.Unlock()
+	return true, renewErr
 }
 
 func (f *fakeLife) Stop(ctx context.Context, id int64, _ string) error {

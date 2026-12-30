@@ -1,20 +1,19 @@
 package lifecycle_test
 
 import (
-	"context"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/feed/feedtest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
-// The image first (qits-5834, imagefirst.go).
+// In-place renewal on nodes-control with keepOnPullFailure (qits-5983, imagefirst.go).
 
 const newImage = "2026.1229.999999"
 
@@ -28,20 +27,16 @@ func deskBefore(t *testing.T, takes time.Duration) (*lt.Env, store.Workspace) {
 	return e, d
 }
 
-func ready(t *testing.T, s *lifecycle.Service, id int64) bool {
+func renewOnNodes(t *testing.T, s *lifecycle.Service, id int64) bool {
 	t.Helper()
-	began := time.Now()
-	ok, err := s.ImageReady(ctx, id)
+	handled, err := s.RenewOnNodes(ctx, id, "the renewal of a project workspace")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if took := time.Since(began); took > time.Second {
-		t.Fatalf("the scheduler waited %s", took)
-	}
-	return ok
+	return handled
 }
 
-// runsOn fails unless the row runs with the container that it had.
+// runsOn fails unless the row runs with the container that it had (same ID, generation, token).
 func runsOn(t *testing.T, e *lt.Env, was store.Workspace) store.Workspace {
 	t.Helper()
 	now := row(t, e, was.ID)
@@ -55,619 +50,297 @@ func runsOn(t *testing.T, e *lt.Env, was store.Workspace) store.Workspace {
 	return now
 }
 
-func hasImage(e *lt.Env, node string) (has bool) {
+func renewalPuts(e *lt.Env, containerID string) []lt.Put {
+	var out []lt.Put
 	e.Nodes.Snapshot(func(n *lt.NodesControl) {
-		for image, at := range n.OnNode {
-			has = has || strings.HasPrefix(image, node+" ") && strings.HasSuffix(image, newImage) && !time.Now().Before(at)
+		for _, p := range n.Puts {
+			if p.ID == containerID && p.Request.KeepOnPullFailure {
+				out = append(out, p)
+			}
 		}
 	})
-	return has
+	return out
 }
 
-func TestARenewalWaitsForItsImage(t *testing.T) {
-	e, d := deskBefore(t, 300*time.Millisecond)
-	for !ready(t, e.Service, d.ID) {
-		runsOn(t, e, d)
-		time.Sleep(5 * time.Millisecond)
+func TestRenewalPutsKeepOnPullFailureInPlace(t *testing.T) {
+	e, d := deskBefore(t, 0)
+	prepBefore := len(e.Nodes.PreparePuts())
+	if !renewOnNodes(t, e.Service, d.ID) {
+		t.Fatal("expected handled=true for nodes-control workspace")
 	}
-	if !hasImage(e, lt.NodeNas) {
-		t.Fatal("ready, and the node does not have the image")
+	// Zero 16 MiB pre-pull helper containers, zero extra 512 MiB prepare jobs.
+	if n := len(e.Nodes.PullPuts()); n != 0 {
+		t.Fatalf("created %d 16 MiB image preparation containers, want 0", n)
 	}
-	runsOn(t, e, d)
-	puts := e.Nodes.PullPuts()
+	if got := len(e.Nodes.PreparePuts()); got != prepBefore {
+		t.Fatalf("prepare puts = %d, want %d (prepare must be skipped on renewal)", got, prepBefore)
+	}
+	puts := renewalPuts(e, d.ContainerID.String())
 	if len(puts) != 1 {
-		t.Fatalf("%d pulls", len(puts))
+		t.Fatalf("renewal puts = %d, want 1", len(puts))
 	}
-	if r := puts[0].Request; !r.Job || r.MemoryMb != 16 || r.Node != lt.NodeNas || len(r.SharedVolumes)+len(r.Volumes)+len(r.Secrets) != 0 || r.RegistryLogin == nil {
-		t.Fatalf("the request: %+v", r)
+	req := puts[0].Request
+	if !req.KeepOnPullFailure {
+		t.Fatal("KeepOnPullFailure = false, want true")
 	}
-	if !e.Nodes.GaveUp(puts[0].ID) {
-		t.Fatal("the job is still there")
+	if !strings.HasSuffix(req.Image, ":"+newImage) {
+		t.Fatalf("Image = %q, want suffix :%s", req.Image, newImage)
 	}
-	if !ready(t, e.Service, d.ID) || len(e.Nodes.PullPuts()) != 1 {
-		t.Fatal("it is pulled again")
+	if req.RegistryLogin == nil {
+		t.Fatal("RegistryLogin is nil")
 	}
-}
-
-func TestARecreateWaitsForItsImage(t *testing.T) {
-	e := onNodes(t, lt.NodeNas)
-	w := startedOnNodes(t, e)
-	e.Service.Settings.ImageVersion = newImage
-	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullTakes = 400 * time.Millisecond })
-	lifecycle.SetAnswerWithin(e.Service, 10*time.Millisecond)
-	p := recreate(t, e, w.ID)
-	if again := recreate(t, e, w.ID); again != p {
-		t.Fatalf("a second recreate has the process %s, not %s", again, p)
+	if req.Secrets["QITS_TOKEN"] != str(d.CommissionedToken) {
+		t.Fatalf("QITS_TOKEN was not reused from existing running workspace")
 	}
-	for !hasImage(e, lt.NodeNas) {
-		runsOn(t, e, w)
-		time.Sleep(5 * time.Millisecond)
+	if e.Nodes.GaveUp(d.ContainerID.String()) {
+		t.Fatal("container was given up")
 	}
-	eventually(t, "the old container is given up", func() bool { return e.Nodes.GaveUp(w.ContainerID.String()) })
-	hasEnded(e, w.ContainerID.String())
-	eventually(t, "the start waits", func() bool { return row(t, e, w.ID).QueuedAt != nil })
-	e.Daemons.Disconnect(w.ID)
-	e.Service.StartWaiting(ctx)
-	runs(t, e, w.ID)
-	process, ok := e.Service.Processes.Find(p)
-	if !ok {
-		t.Fatal("the process is gone")
+	got := row(t, e, d.ID)
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || *got.ContainerGeneration != *d.ContainerGeneration+1 {
+		t.Fatalf("row after renewal PUT: status=%s gen=%v (was %v)", got.RuntimeStatus, got.ContainerGeneration, d.ContainerGeneration)
 	}
-	eventually(t, "the process ends well", func() bool { done, good := process.Done(); return done && good })
-	if n := len(e.Nodes.PullPuts()); n != 1 {
-		t.Fatalf("%d pulls", n)
+	// Second pass while pull is in flight does not spam PUTs.
+	if !renewOnNodes(t, e.Service, d.ID) {
+		t.Fatal("expected handled=true")
+	}
+	if len(renewalPuts(e, d.ContainerID.String())) != 1 {
+		t.Fatalf("spammed PUT while renewal in flight: %d", len(renewalPuts(e, d.ContainerID.String())))
 	}
 }
 
-func TestAPullThatFailsLeavesTheOldContainer(t *testing.T) {
+// Renewal works on a 100% full node (0 MiB free beyond the running desk) without stopping the old container.
+func TestRenewalWorksOnFullNode(t *testing.T) {
+	e, d := deskBefore(t, 0)
+	// Desk uses 3072 MiB; set available memory to exactly 3072 MiB (0 MiB free).
+	e.Nodes.Snapshot(func(n *lt.NodesControl) {
+		n.Resources[1].Memory.AvailableBytes = 3072 << 20
+		if n.Resources[1].ContainerMemory != nil {
+			n.Resources[1].ContainerMemory.FreeBytes = 0
+		}
+	})
+	if !renewOnNodes(t, e.Service, d.ID) {
+		t.Fatal("expected handled=true")
+	}
+	if n := len(e.Nodes.PullPuts()); n != 0 {
+		t.Fatalf("created %d pre-pull containers, want 0", n)
+	}
+	puts := renewalPuts(e, d.ContainerID.String())
+	if len(puts) != 1 {
+		t.Fatalf("renewal puts = %d, want 1", len(puts))
+	}
+	c, _, ok := e.Nodes.Container(d.ContainerID.String())
+	if !ok || c.State != nodescontrol.StateRunning || c.Generation != *d.ContainerGeneration+1 {
+		t.Fatalf("container = %+v", c)
+	}
+}
+
+// Failed pull (pullFailed: true or 409 node-unfit) leaves the workspace RUNNING with its token intact,
+// writes notRenewed to runtimeError, notifies open pages, respects the 5m cooldown, and retries after.
+func TestPullFailedLeavesOldContainerAndRetriesAfterCooldown(t *testing.T) {
 	for name, c := range map[string]struct {
 		breaks func(e *lt.Env)
 		mends  func(n *lt.NodesControl)
 		why    string
 	}{
-		"the registry refuses": {func(e *lt.Env) { e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullFails = "manifest unknown" }) },
-			func(n *lt.NodesControl) { n.PullFails = "" }, "manifest unknown"},
-		"it never ends": {func(e *lt.Env) {
-			e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullTakes = time.Hour })
-			lifecycle.SetPullWithin(e.Service, 100*time.Millisecond)
-		}, func(n *lt.NodesControl) { clear(n.OnNode); n.PullTakes = 0 }, "did not get the image"},
-		"the node is away": {func(e *lt.Env) {
-			e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Unfit[lt.NodeNas], n.Resources[1].State = true, "stale" })
-		}, func(n *lt.NodesControl) { clear(n.Unfit); n.Resources[1].State = "current" }, "is away: its"},
+		"pullFailed from registry": {
+			func(e *lt.Env) { e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullFails = "manifest unknown" }) },
+			func(n *lt.NodesControl) { n.PullFails = "" },
+			"manifest unknown",
+		},
+		"409 node-unfit (older agent)": {
+			func(e *lt.Env) { e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Unfit[lt.NodeNas] = true }) },
+			func(n *lt.NodesControl) { clear(n.Unfit) },
+			"node-unfit",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e, d := deskBefore(t, 0)
+			e := onNodes(t, lt.NodeNas)
+			pages, live := feedtest.Listen(t)
+			e.Service.Feed = pages
+			d := desk(t, e)
+			e.Service.Settings.ImageVersion = newImage
 			pass := clock(e)
+			live.Forget()
+			ids, err := e.Service.LiveAgentIDs(ctx, d.ID)
+			if err != nil || len(ids) != 1 {
+				t.Fatalf("live agents: %v %v", ids, err)
+			}
+
 			c.breaks(e)
-			eventually(t, "it is told", func() bool {
-				if ready(t, e.Service, d.ID) {
-					t.Fatal("ready without the image")
-				}
-				return strings.Contains(str(row(t, e, d.ID).RuntimeError), c.why)
-			})
-			if got := runsOn(t, e, d); !strings.HasPrefix(str(got.RuntimeError), "not renewed yet") {
-				t.Fatalf("the row says %q", str(got.RuntimeError))
+			if !renewOnNodes(t, e.Service, d.ID) {
+				t.Fatal("expected handled=true")
 			}
-			tried := len(e.Nodes.PullPuts())
-			if ready(t, e.Service, d.ID) || len(e.Nodes.PullPuts()) != tried {
-				t.Fatal("it is tried again at once")
+			got := row(t, e, d.ID)
+			if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || str(got.CommissionedTokenID) != str(d.CommissionedTokenID) {
+				t.Fatalf("workspace disrupted: status=%s token=%q", got.RuntimeStatus, str(got.CommissionedTokenID))
+			}
+			if !strings.HasPrefix(str(got.RuntimeError), "not renewed yet") || !strings.Contains(str(got.RuntimeError), c.why) {
+				t.Fatalf("runtimeError = %q, want not renewed yet with %q", str(got.RuntimeError), c.why)
+			}
+			live.Hears(ids[0])
+
+			// Cooldown: calling again before 5m does not send another PUT.
+			tried := len(renewalPuts(e, d.ContainerID.String()))
+			pass(4 * time.Minute)
+			renewOnNodes(t, e.Service, d.ID)
+			if len(renewalPuts(e, d.ContainerID.String())) != tried {
+				t.Fatalf("retried before 5m cooldown: %d != %d", len(renewalPuts(e, d.ContainerID.String())), tried)
 			}
 
-			_, err := e.Service.Recreate(ctx, d.ID, "", "alice")
-			if r := refusal(t, err, http.StatusConflict, "WORKSPACE_IMAGE_NOT_PULLED"); !strings.Contains(r.Message, c.why) || !strings.Contains(r.Message, "and its old container ") {
-				t.Fatalf("the refusal: %s", r.Message)
-			}
-			runsOn(t, e, d)
-			for _, p := range e.Nodes.PullPuts() {
-				if _, _, ok := e.Nodes.Container(p.ID); ok && !e.Nodes.GaveUp(p.ID) {
-					t.Fatal("a job is still there")
-				}
-			}
-
+			// After 5m cooldown and issue fixed, retry succeeds with a fresh login.
 			e.Nodes.Snapshot(c.mends)
-			lifecycle.SetPullWithin(e.Service, time.Minute)
-			pass(5*time.Minute + time.Second)
-			eventually(t, "ready", func() bool { return ready(t, e.Service, d.ID) })
-			if got := runsOn(t, e, d); got.RuntimeError != nil {
-				t.Fatalf("the row still says %q", *got.RuntimeError)
+			pass(2 * time.Minute)
+			renewOnNodes(t, e.Service, d.ID)
+			if len(renewalPuts(e, d.ContainerID.String())) != tried+1 {
+				t.Fatalf("did not retry after 5m cooldown: got %d puts, want %d", len(renewalPuts(e, d.ContainerID.String())), tried+1)
+			}
+			// Once the new daemon connects with newImage, notRenewed clears.
+			e.Daemons.Connect(lifecycle.DaemonInfo{RowID: d.ID, ConnectedAt: time.Now(), Version: newImage})
+			e.Service.DaemonConnected(d.ID, newImage)
+			e.Service.Wait()
+			e.Service.ReconcileContainers(ctx)
+			if got := row(t, e, d.ID); got.RuntimeError != nil {
+				t.Fatalf("runtimeError did not clear after renewal succeeded: %q", *got.RuntimeError)
 			}
 		})
 	}
 }
 
-// A container that goes while its row says that it was not renewed leaves no such text.
+// ReconcileContainers handles asynchronous pullFailed: true on both running and restarting states,
+// without resetting the 5-minute retry cooldown on repeated reconciliation ticks.
+func TestReconcileHandlesAsyncPullFailedWithoutStarvingCooldown(t *testing.T) {
+	for _, state := range []string{nodescontrol.StateRunning, nodescontrol.StateRestarting} {
+		t.Run(state, func(t *testing.T) {
+			e, d := deskBefore(t, 0)
+			pass := clock(e)
+			renewOnNodes(t, e.Service, d.ID)
+			tried := len(renewalPuts(e, d.ContainerID.String()))
+
+			// Simulate node agent reporting pullFailed asynchronously after PUT.
+			why := "pull access denied"
+			e.Nodes.Set(d.ContainerID.String(), func(c *nodescontrol.Container) {
+				c.State, c.PullFailed, c.Problem = state, true, &why
+			})
+			e.Service.ReconcileContainers(ctx)
+			got := row(t, e, d.ID)
+			if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || !strings.Contains(str(got.RuntimeError), why) {
+				t.Fatalf("after pullFailed: status=%s err=%q", got.RuntimeStatus, str(got.RuntimeError))
+			}
+
+			// Repeated reconciliation ticks over 4m must not push the cooldown forward.
+			for range 4 {
+				pass(time.Minute)
+				e.Service.ReconcileContainers(ctx)
+				renewOnNodes(t, e.Service, d.ID)
+				if len(renewalPuts(e, d.ContainerID.String())) != tried {
+					t.Fatal("retried before 5m cooldown")
+				}
+			}
+
+			// At 5m+1s, retry fires.
+			pass(time.Minute + time.Second)
+			renewOnNodes(t, e.Service, d.ID)
+			if len(renewalPuts(e, d.ContainerID.String())) != tried+1 {
+				t.Fatalf("did not retry after 5m: puts=%d want=%d", len(renewalPuts(e, d.ContainerID.String())), tried+1)
+			}
+		})
+	}
+}
+
+// When the old container exits after pullFailed (state=failed, pullFailed=false, problem set),
+// reconciliation transitions the workspace to FAILED with problem.
+func TestPullFailedThenOldContainerExitsTransitionsToFailed(t *testing.T) {
+	e, d := deskBefore(t, 0)
+	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullFails = "manifest unknown" })
+	renewOnNodes(t, e.Service, d.ID)
+	if got := row(t, e, d.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() {
+		t.Fatalf("expected RUNNING while old container lives, got %s", got.RuntimeStatus)
+	}
+	why := "the image could not be pulled: manifest unknown"
+	e.Nodes.Set(d.ContainerID.String(), func(c *nodescontrol.Container) {
+		c.State, c.PullFailed, c.Problem = nodescontrol.StateFailed, false, &why
+	})
+	e.Service.ReconcileContainers(ctx)
+	got := row(t, e, d.ID)
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || str(got.RuntimeError) != why {
+		t.Fatalf("after old container exited: status=%s err=%q", got.RuntimeStatus, str(got.RuntimeError))
+	}
+}
+
+// Desk stuck on pullFailed for 3+ hours opens a RENEWAL desk trouble issue and auto-closes it when renewal succeeds.
+func TestPullFailedOpensAndClosesRenewalDeskTrouble(t *testing.T) {
+	e := onNodes(t, lt.NodeNas)
+	filed := &issues{}
+	d, _, look := told(t, e, filed)
+	e.Service.Settings.ImageVersion = newImage
+	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullFails = "manifest unknown" })
+	renewOnNodes(t, e.Service, d.ID)
+	for range 4 {
+		look(time.Hour)
+	}
+	if len(filed.filed) != 1 || filed.filed[0].resolved != "" {
+		t.Fatalf("expected 1 open RENEWAL trouble, got %+v", filed.filed)
+	}
+	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullFails = "" })
+	renewOnNodes(t, e.Service, d.ID)
+	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: d.ID, ConnectedAt: time.Now(), Version: newImage})
+	e.Service.DaemonConnected(d.ID, newImage)
+	e.Service.Wait()
+	e.Service.ReconcileContainers(ctx)
+	look(time.Second)
+	look(time.Second)
+	if len(filed.filed) != 1 || filed.filed[0].resolved == "" {
+		t.Fatalf("expected RENEWAL trouble to auto-close, got %+v", filed.filed)
+	}
+}
+
+// A container that exits while its row says not renewed leaves no such text.
 func TestTheNoteGoesWithTheContainer(t *testing.T) {
 	e, d := deskBefore(t, 0)
 	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullFails = "manifest unknown" })
-	eventually(t, "it is told", func() bool { ready(t, e.Service, d.ID); return row(t, e, d.ID).RuntimeError != nil })
+	renewOnNodes(t, e.Service, d.ID)
+	if row(t, e, d.ID).RuntimeError == nil {
+		t.Fatal("expected notRenewed note")
+	}
 	code := 1
-	e.Nodes.Set(d.ContainerID.String(), func(c *nodescontrol.Container) { c.State, c.ExitCode = nodescontrol.StateExited, &code })
+	e.Nodes.Set(d.ContainerID.String(), func(c *nodescontrol.Container) {
+		c.State, c.PullFailed, c.ExitCode = nodescontrol.StateExited, false, &code
+	})
 	e.Service.ReconcileContainers(ctx)
 	if got := row(t, e, d.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.RuntimeError != nil {
 		t.Fatalf("%s %q", got.RuntimeStatus, str(got.RuntimeError))
 	}
 }
 
-func TestOthersStartDuringAPull(t *testing.T) {
-	e, d := deskBefore(t, time.Hour)
-	if ready(t, e.Service, d.ID) {
-		t.Fatal("ready at once")
-	}
-	eventually(t, "the pull runs", func() bool { return len(e.Nodes.PullPuts()) == 1 })
-	e.PlaceOn(t, lt.NodeLab)
-	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullTakes = 0 })
-	other := startedOnNodes(t, e)
-	if str(other.Node) != lt.NodeLab || hasImage(e, lt.NodeNas) || ready(t, e.Service, d.ID) {
-		t.Fatalf("on %s", str(other.Node))
-	}
-	runsOn(t, e, d)
-}
-
-// The time in which a renewed desk has no container, with an image that takes a second: what a stop before the pull costs, and what
-// is left of it.
-func TestTheTimeWithoutAContainer(t *testing.T) {
-	const takes = time.Second
-	gap := func(first bool) time.Duration {
-		e := onNodes(t, lt.NodeNas)
-		lifecycle.SetPause(e.Service, 5*time.Millisecond) // before the first start, which reads it
-		d := desk(t, e)
-		e.Service.Settings.ImageVersion = newImage
-		e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullTakes = takes })
-		for first && !ready(t, e.Service, d.ID) {
-			time.Sleep(5 * time.Millisecond)
-		}
-		began := time.Now()
-		if err := e.Service.Stop(ctx, d.ID, "the renewal of a project workspace"); err != nil {
-			t.Fatal(err)
-		}
-		e.Daemons.Disconnect(d.ID)
-		if _, err := e.Service.Start(ctx, d.ID); err != nil {
-			t.Fatal(err)
-		}
-		for {
-			c, r, _ := e.Nodes.Container(d.ContainerID.String())
-			if c.State == nodescontrol.StateRunning && strings.HasSuffix(r.Image, newImage) && hasImage(e, lt.NodeNas) {
-				return time.Since(began)
-			}
-			time.Sleep(time.Millisecond)
-		}
-	}
-	before, after := gap(false), gap(true)
-	t.Logf("without a container: %s when it is stopped first, %s when the image is pulled first", before, after)
-	if before < takes || after > takes/2 {
-		t.Fatalf("before %s, after %s", before, after)
-	}
-}
-
-// A full node has no memory for the job, so none is asked for. A recreate goes the way it went before, and a renewal waits for an hour.
-func TestAFullNodeIsAskedForNoPull(t *testing.T) {
-	full := func(t *testing.T) (*lt.Env, store.Workspace) {
-		e, d := deskBefore(t, 0)
-		e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Resources[1].Memory.AvailableBytes = 3080 << 20 }) // the desk takes 3072
-		return e, d
-	}
-	t.Run("recreate", func(t *testing.T) {
-		e, d := full(t)
-		recreate(t, e, d.ID)
-		if len(e.Nodes.PullPuts()) != 0 || !e.Nodes.GaveUp(d.ContainerID.String()) {
-			t.Fatalf("%d pulls", len(e.Nodes.PullPuts()))
-		}
-	})
-	t.Run("renewal", func(t *testing.T) {
-		e, d := full(t)
-		pass := clock(e)
-		for range 11 {
-			eventually(t, "it is told", func() bool {
-				ready(t, e.Service, d.ID)
-				return strings.Contains(str(row(t, e, d.ID).RuntimeError), "less than the 16 MiB free")
-			})
-			runsOn(t, e, d)
-			pass(5*time.Minute + time.Second)
-		}
-		pass(10 * time.Minute)
-		eventually(t, "it is renewed all the same", func() bool { return ready(t, e.Service, d.ID) })
-		if n := len(e.Nodes.PullPuts()); n != 0 {
-			t.Fatalf("%d pulls", n)
-		}
-		// But not where the desk would not come back.
-		e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Resources[1].Memory.AvailableBytes = 3000 << 20 })
-		if ready(t, e.Service, d.ID) {
-			t.Fatal("stopped where it does not fit again")
-		}
-	})
-}
-
-// What is free is a waiting desk's, down to the last MiB.
-func TestNoPullWhileADeskWaits(t *testing.T) {
-	e := onNodes(t, lt.NodeNas)
-	d := desk(t, e)
-	w := startedOnNodes(t, e)
-	if err := e.Service.Stop(ctx, d.ID, "the renewal of a project workspace"); err != nil {
-		t.Fatal(err)
-	}
-	e.Service.Settings.ImageVersion = newImage
-	eventually(t, "it is told", func() bool {
-		if ready(t, e.Service, w.ID) {
-			t.Fatal("ready")
-		}
-		return strings.Contains(str(row(t, e, w.ID).RuntimeError), "is kept for the project workspace "+d.WorkspaceID)
-	})
-	if n := len(e.Nodes.PullPuts()); n != 0 {
-		t.Fatalf("%d pulls", n)
-	}
-}
-
-// What happens to the workspace during the pull of its recreate goes first.
-func TestWhatHappensDuringThePullOfARecreate(t *testing.T) {
-	during := func(t *testing.T) (*lt.Env, store.Workspace, *lifecycle.Process) {
-		e := onNodes(t, lt.NodeNas)
-		w := startedOnNodes(t, e)
-		e.Service.Settings.ImageVersion = newImage
-		e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullTakes = 300 * time.Millisecond })
-		lifecycle.SetAnswerWithin(e.Service, 10*time.Millisecond)
-		p, ok := e.Service.Processes.Find(recreate(t, e, w.ID))
-		if !ok {
-			t.Fatal("no process")
-		}
-		return e, w, p
-	}
-	done := func(t *testing.T, p *lifecycle.Process, want bool) {
-		t.Helper()
-		eventually(t, "the process ends", func() bool { done, _ := p.Done(); return done })
-		if _, ok := p.Done(); ok != want {
-			frames, _ := p.Frames()
-			t.Fatalf("ended well: %v, %+v", ok, frames)
-		}
-	}
-	t.Run("a stop", func(t *testing.T) {
-		e, w, p := during(t)
-		if err := e.Service.Stop(ctx, w.ID, "alice"); err != nil {
-			t.Fatal(err)
-		}
-		done(t, p, true)
-		if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || got.QueuedAt != nil || got.ContainerID == nil {
-			t.Fatalf("the row: %+v", got)
-		}
-	})
-	t.Run("an agent begins to work", func(t *testing.T) {
-		e, w, p := during(t)
-		agent := agentOn(t, e, w.ID, true)
-		e.Daemons.Answer(map[string]lifecycle.CleanupAnswer{agent.String(): {Found: true, Check: lifecycle.CleanupCheck{Dirty: []string{"invoices"}}}})
-		done(t, p, false)
-		runsOn(t, e, w)
-	})
-	t.Run("the service ends", func(t *testing.T) {
-		e := onNodes(t, lt.NodeNas)
-		w := startedOnNodes(t, e)
-		e.Service.Settings.ImageVersion = newImage
-		e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullTakes = time.Hour })
-		back, end := context.WithCancel(ctx)
-		e.Service.SetBackground(back)
-		lifecycle.SetAnswerWithin(e.Service, 10*time.Millisecond)
-		recreate(t, e, w.ID)
-		eventually(t, "the pull runs", func() bool { return len(e.Nodes.PullPuts()) == 1 })
-		end()
-		e.Service.Wait()
-		runsOn(t, e, w)
-		if !e.Nodes.GaveUp(e.Nodes.PullPuts()[0].ID) {
-			t.Fatal("the job is still there")
-		}
-	})
-}
-
-// twoProcesses are two, as during a deploy, which both recreate the workspace that runs. The second one has its image from version.
-func twoProcesses(t *testing.T, version string) (e *lt.Env, w store.Workspace, other *lifecycle.Service) {
-	t.Helper()
-	e = onNodes(t, lt.NodeNas)
-	w = startedOnNodes(t, e)
-	other = otherProcess(t, e)
-	other.TargetReserves, other.Processes = e.Service.TargetReserves, lifecycle.NewProcesses()
-	e.Service.Settings.ImageVersion, other.Settings.ImageVersion = newImage, version
-	for _, s := range []*lifecycle.Service{e.Service, other} {
-		lifecycle.SetAnswerWithin(s, 10*time.Millisecond)
-	}
-	return e, w, other
-}
-
-// Both pull, and both then recreate. The workspace gets one new container.
-func TestTwoProcessesPullAndRecreate(t *testing.T) {
-	e, w, other := twoProcesses(t, newImage)
-	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullTakes = 200 * time.Millisecond })
-	for _, s := range []*lifecycle.Service{e.Service, other} {
-		if _, err := s.Recreate(ctx, w.ID, "", "alice"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	runsOn(t, e, w)
-	eventually(t, "the old container is given up", func() bool { return e.Nodes.GaveUp(w.ContainerID.String()) })
-	hasEnded(e, w.ContainerID.String())
-	e.Daemons.Disconnect(w.ID)
-	puts := len(e.Nodes.WorkspacePuts())
-	eventually(t, "it starts", func() bool {
-		e.Service.StartWaiting(ctx)
-		other.StartWaiting(ctx)
-		return status(t, e, w.ID) == apigen.WorkspaceRuntimeStatusProvisioning.String()
-	})
-	time.Sleep(300 * time.Millisecond)
-	if n := len(e.Nodes.WorkspacePuts()) - puts; n != 1 {
-		t.Fatalf("%d new containers", n)
-	}
-	if n := len(e.Nodes.PullPuts()); n != 2 {
-		t.Fatalf("%d pulls: both have to", n)
-	}
-	now := row(t, e, w.ID)
-	if c, _, ok := e.Nodes.Container(now.ContainerID.String()); !ok || c.State != nodescontrol.StateRunning {
-		t.Fatalf("the new container: %+v", c)
-	}
-}
-
-// The other process has its image only when the new container of the first one runs: that stays.
-func TestAProcessThatPullsLongerReplacesNoNewContainer(t *testing.T) {
-	e, w, other := twoProcesses(t, "2026.1230.1") // another image: a pull of its own
-	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullTakes = 1500 * time.Millisecond })
-	out, err := other.Recreate(ctx, w.ID, "", "bob")
-	if err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, "the other one pulls", func() bool { return len(e.Nodes.PullPuts()) == 1 })
-	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullTakes = 0 })
-	recreate(t, e, w.ID)
-	eventually(t, "the old container is given up", func() bool { return e.Nodes.GaveUp(w.ContainerID.String()) })
-	hasEnded(e, w.ContainerID.String())
-	e.Daemons.Disconnect(w.ID)
-	eventually(t, "the start waits", func() bool { return row(t, e, w.ID).QueuedAt != nil })
-	e.Service.StartWaiting(ctx)
-	runs(t, e, w.ID)
-	now := row(t, e, w.ID)
-	p, _ := other.Processes.Find(out.ProcessID)
-	if done, _ := p.Done(); done {
-		t.Fatal("the other process was not late")
-	}
-	eventually(t, "the other one ends", func() bool { done, _ := p.Done(); return done })
-	runsOn(t, e, now)
-}
-
-// memoryOf is nas as it is with a desk that uses used MiB of its 3072: 2048 MiB of the machine are kept, and freeMb are free for containers.
-func memoryOf(e *lt.Env, id string, used, freeMb int64) {
-	bytes := used << 20
-	e.Nodes.Set(id, func(c *nodescontrol.Container) { c.MemoryUsedBytes = &bytes })
-	e.Nodes.Snapshot(func(n *lt.NodesControl) {
-		n.Resources[1].Memory.AvailableBytes = (2048 + 3072 + freeMb - used) << 20
-		n.Resources[1].ContainerMemory = &nodescontrol.ContainerMemory{FreeBytes: freeMb << 20}
-	})
-}
-
-// What the old container uses is free once it has ended, so a desk that uses much of its memory is renewed on a full node like any other.
-func TestADeskThatUsesMuchIsRenewedOnAFullNode(t *testing.T) {
-	for _, used := range []int64{1000, 2800} {
-		e, d := deskBefore(t, 0)
-		pass := clock(e)
-		memoryOf(e, d.ContainerID.String(), used, 0)
-		told := func() bool {
-			ready(t, e.Service, d.ID)
-			return strings.HasPrefix(str(row(t, e, d.ID).RuntimeError), "not renewed yet")
-		}
-		eventually(t, "it is told", told)
-		for range 13 {
-			pass(5*time.Minute + time.Second)
-			ready(t, e.Service, d.ID)
-			time.Sleep(50 * time.Millisecond) // that try ends
-		}
-		if !ready(t, e.Service, d.ID) {
-			t.Fatalf("a desk that uses %d MiB is not renewed after an hour: %s", used, str(row(t, e, d.ID).RuntimeError))
-		}
-	}
-}
-
-// The same holds for the node that a recreate goes to: with the memory for the job, the image is pulled first.
-func TestARecreateCountsWhatTheOldContainerUses(t *testing.T) {
-	e, d := deskBefore(t, 0)
-	memoryOf(e, d.ContainerID.String(), 2800, 500)
-	recreate(t, e, d.ID)
-	if n := len(e.Nodes.PullPuts()); n != 1 || !e.Nodes.GaveUp(d.ContainerID.String()) {
-		t.Fatalf("%d pulls", n)
-	}
-}
-
-// The renewal of a desk that is put off for hours has one issue, whichever process looks, and it is resolved when it is over.
-func TestARenewalThatIsPutOffForHoursIsToldOf(t *testing.T) {
-	e := onNodes(t, lt.NodeNas)
-	filed := &issues{}
-	d, _, look := told(t, e, filed)
-	e.Service.Settings.ImageVersion = newImage
-	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullFails = "manifest unknown" })
-	eventually(t, "the row says so", func() bool { ready(t, e.Service, d.ID); return row(t, e, d.ID).RuntimeError != nil })
-	look(time.Second)
-	look(3*time.Hour - time.Minute)
-	if len(filed.filed) != 0 {
-		t.Fatalf("told too early: %+v", filed.filed)
-	}
-	for range 3 {
-		look(time.Hour)
-	}
-	if len(filed.filed) != 1 || filed.filed[0].resolved != "" {
-		t.Fatalf("%+v", filed)
-	}
-	if f := filed.filed[0]; !strings.HasPrefix(f.title, "The desk of billing is not renewed since ") || !strings.Contains(f.text, "manifest unknown") {
-		t.Fatalf("%+v", f)
-	}
-	runsOn(t, e, d)
-	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullFails = "" })
-	eventually(t, "ready", func() bool { return ready(t, e.Service, d.ID) })
-	look(time.Second)
-	look(time.Second)
-	if len(filed.filed) != 1 || filed.filed[0].resolved != "The renewal of the desk is not put off any more." {
-		t.Fatalf("%+v", filed)
-	}
-}
-
-// Nobody can tell what becomes of the next container while the node of the old one cannot be asked. So that stays, but can be stopped.
-func TestNoRecreateWhileItsNodeCannotBeAsked(t *testing.T) {
-	for name, c := range map[string]struct {
-		breaks func(e *lt.Env)
-		why    string
-	}{
-		"the node is away": {func(e *lt.Env) {
-			e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Unfit[lt.NodeNas], n.Resources[1].State = true, "stale" })
-		}, "node nas is away"},
-		"qits-system does not answer": {func(e *lt.Env) { e.Service.TargetReserves = nil }, "qits-system could not tell"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			e := onNodes(t, lt.NodeNas)
-			w := startedOnNodes(t, e)
-			e.Service.Settings.ImageVersion = newImage
-			c.breaks(e)
-			_, err := e.Service.Recreate(ctx, w.ID, "", "alice")
-			if r := refusal(t, err, http.StatusConflict, "WORKSPACE_IMAGE_NOT_PULLED"); !strings.Contains(r.Message, c.why) || !strings.Contains(r.Message, "its old container stays") {
-				t.Fatalf("the refusal: %s", r.Message)
-			}
-			runsOn(t, e, w)
-			if err := e.Service.Stop(ctx, w.ID, "alice"); err != nil {
-				t.Fatal(err)
-			}
-			if got := status(t, e, w.ID); got != apigen.WorkspaceRuntimeStatusStopped.String() {
-				t.Fatal(got)
-			}
-		})
-	}
-}
-
-// Where no node can take the next container now, the old one is stopped first, and the log says so.
-func TestAStopBeforeThePullIsLogged(t *testing.T) {
-	e := onNodes(t, lt.NodeNas)
-	w := startedOnNodes(t, e)
-	e.Service.Settings.ImageVersion = newImage
-	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Resources[1].Memory.AvailableBytes = 100 << 20 })
-	out := logging(e)
-	recreate(t, e, w.ID)
-	if !e.Nodes.GaveUp(w.ContainerID.String()) || len(e.Nodes.PullPuts()) != 0 ||
-		!strings.Contains(out.String(), "is stopped before anybody pulls the image") || !strings.Contains(out.String(), "no node can take the next container now") {
-		t.Fatalf("logged: %s", out)
-	}
-}
-
-// A recreate that still waits for the image is for the container from before. After a stop and a start the next one is a new one.
-func TestARecreateOfANewRunIsNotLost(t *testing.T) {
-	e := onNodes(t, lt.NodeNas)
-	w := startedOnNodes(t, e)
-	lifecycle.SetAnswerWithin(e.Service, 10*time.Millisecond)
-	old := e.Service.Settings.ImageVersion
-	e.Service.Settings.ImageVersion = newImage
-	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullTakes = 1500 * time.Millisecond })
-	first := recreate(t, e, w.ID)
-	eventually(t, "the pull runs", func() bool { return len(e.Nodes.PullPuts()) == 1 })
-	if err := e.Service.Stop(ctx, w.ID, "alice"); err != nil {
-		t.Fatal(err)
-	}
-	e.Daemons.Disconnect(w.ID)
-	e.Service.Settings.ImageVersion = old // so that the start is quick
-	if _, err := e.Service.Start(ctx, w.ID); err != nil {
-		t.Fatal(err)
-	}
-	runs(t, e, w.ID)
-	now := row(t, e, w.ID)
-	e.Service.Settings.ImageVersion = "2026.1230.1" // a pull of its own, which ends after the first one
-	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullTakes = 4 * time.Second })
-	second := recreate(t, e, w.ID)
-	if second == first {
-		t.Fatal("it joined the recreate of the container from before")
-	}
-	if again := recreate(t, e, w.ID); again != second {
-		t.Fatal("a third one does not join the second")
-	}
-	p, _ := e.Service.Processes.Find(first)
-	eventually(t, "the first one ends", func() bool { done, _ := p.Done(); return done })
-	time.Sleep(50 * time.Millisecond)
-	runsOn(t, e, now)
-	if again := recreate(t, e, w.ID); again != second {
-		t.Fatal("the end of the first one lost the second")
-	}
-	eventually(t, "the new container is given up", func() bool { return e.Nodes.GaveUp(now.ContainerID.String()) })
-	eventually(t, "the start waits", func() bool { return row(t, e, w.ID).QueuedAt != nil })
-}
-
-// When the image goes back to the one that the desk runs, nothing asks for its renewal any more, and the row does not speak of one.
-func TestTheNoteGoesWhenTheImageGoesBack(t *testing.T) {
-	e, d := deskBefore(t, 0)
-	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullFails = "manifest unknown" })
-	eventually(t, "it is told", func() bool { ready(t, e.Service, d.ID); return row(t, e, d.ID).RuntimeError != nil })
-	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: d.ID, ConnectedAt: time.Now(), Version: daemonVersion})
-	e.Service.ReconcileContainers(ctx)
-	if row(t, e, d.ID).RuntimeError == nil {
-		t.Fatal("the note is gone, and the desk is still on its old image")
-	}
-	e.Service.Settings.ImageVersion = daemonVersion
-	asks := func(at any) {
-		if _, err := e.Service.DB.Exec(ctx, "update workspace set recreate_requested_at = $1 where id = $2", at, d.ID); err != nil {
-			t.Fatal(err)
-		}
-		e.Service.ReconcileContainers(ctx)
-	}
-	asks(time.Now())
-	if row(t, e, d.ID).RuntimeError == nil {
-		t.Fatal("the note is gone, and a recreate is asked for")
-	}
-	asks(nil)
-	if got := runsOn(t, e, d); got.RuntimeError != nil {
-		t.Fatalf("the row still says %q", *got.RuntimeError)
-	}
-}
-
-// A row that says something else keeps that. The log tells of the pull all the same, once for each reason.
-func TestAPullThatFailsIsLoggedWhateverTheRowSays(t *testing.T) {
+// A requested recreate stays set when pullFailed happens (so it retries after cooldown) and clears when the new daemon connects.
+func TestRecreateRequestPreservedOnPullFailureAndClearedOnConnect(t *testing.T) {
 	e, d := deskBefore(t, 0)
 	pass := clock(e)
-	if _, err := e.Service.DB.Exec(ctx, "update workspace set runtime_error = 'something else' where id = $1", d.ID); err != nil {
+	asked := time.Now().UTC()
+	if _, err := e.Service.DB.Exec(ctx, "update workspace set recreate_requested_at = $1, recreate_requested_by = 'desk' where id = $2", asked, d.ID); err != nil {
 		t.Fatal(err)
 	}
-	out := logging(e)
-	warned := func() int { return strings.Count(out.String(), "a workspace is not renewed") }
-	for i, why := range []string{"manifest unknown", "no route to the registry"} {
-		e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullFails = why })
-		pass(5*time.Minute + time.Second)
-		eventually(t, "it is logged", func() bool { ready(t, e.Service, d.ID); return warned() == i+1 && strings.Contains(out.String(), why) })
-		for range 3 {
-			ready(t, e.Service, d.ID)
-		}
+	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullFails = "manifest unknown" })
+	renewOnNodes(t, e.Service, d.ID)
+	if got := row(t, e, d.ID); got.RecreateRequestedAt == nil {
+		t.Fatal("RecreateRequestedAt was cleared despite pullFailed")
 	}
-	if n, got := warned(), str(runsOn(t, e, d).RuntimeError); n != 2 || got != "something else" {
-		t.Fatalf("%d WARNs, and the row says %q", n, got)
-	}
-}
-
-// The service ends while nodes-control ends the old container: the next process finds a start that waits.
-func TestTheServiceEndsWhileTheOldContainerIsGivenUp(t *testing.T) {
-	e := onNodes(t, lt.NodeNas)
-	w := startedOnNodes(t, e)
-	e.Service.Settings.ImageVersion = newImage
-	back, end := context.WithCancel(ctx)
-	e.Service.SetBackground(back)
-	e.Service.Containers = endsMeanwhile{e.Service.Containers, w.ContainerID.String(), end}
-	_, _ = e.Service.Recreate(ctx, w.ID, "", "alice")
+	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.PullFails = "" })
+	pass(5*time.Minute + time.Second)
+	renewOnNodes(t, e.Service, d.ID)
+	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: d.ID, ConnectedAt: time.Now(), Version: newImage})
+	e.Service.DaemonConnected(d.ID, newImage)
 	e.Service.Wait()
-	if !e.Nodes.GaveUp(w.ContainerID.String()) {
-		t.Fatal("the old container is still there")
-	}
-	if got := row(t, e, w.ID); got.QueuedAt == nil {
-		t.Fatalf("no start waits: %s %q", got.RuntimeStatus, str(got.RuntimeError))
+	if got := row(t, e, d.ID); got.RecreateRequestedAt != nil {
+		t.Fatalf("RecreateRequestedAt did not clear after new daemon connected: %v", got.RecreateRequestedAt)
 	}
 }
 
-// endsMeanwhile has the service end while the container is given up, whose answer is lost with the call's context.
-type endsMeanwhile struct {
-	lifecycle.Containers
-	container string
-	end       func()
-}
-
-func (c endsMeanwhile) GiveUpContainer(ctx context.Context, id string) (bool, error) {
-	found, err := c.Containers.GiveUpContainer(ctx, id)
-	if id == c.container {
-		c.end()
-		time.Sleep(50 * time.Millisecond) // the end reaches the contexts that hang on it
-		if ctx.Err() != nil {
-			return false, ctx.Err()
-		}
+// Lease-based workspaces return handled=false so the caller uses Stop + restartOnNewDaemon.
+func TestNonNodesWorkspaceReturnsNotHandled(t *testing.T) {
+	e := lt.New(t, "")
+	w, _ := started(t, e)
+	if renewOnNodes(t, e.Service, w.ID) {
+		t.Fatal("expected handled=false for lease-based workspace")
 	}
-	return found, err
 }

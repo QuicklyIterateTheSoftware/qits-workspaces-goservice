@@ -259,6 +259,7 @@ func (s *Service) DaemonConnected(rowID int64, version string) {
 	slot.once.Do(func() { close(slot.connected) }) // under the lock: endWait reads it
 	delete(s.leaselessSince, rowID)
 	s.mu.Unlock()
+	s.renewalConnected(rowID, version)
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()

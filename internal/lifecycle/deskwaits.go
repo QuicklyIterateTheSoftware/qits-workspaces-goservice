@@ -56,7 +56,7 @@ const (
 	// repeatedFailures failures within repeatedWithin are told of.
 	repeatedFailures = 3
 	repeatedWithin   = time.Hour
-	// renewalAlarm is how long the renewal of a desk is put off before somebody is told: pullRefusedFor and more are over then.
+	// renewalAlarm is how long the renewal of a desk is put off before somebody is told.
 	renewalAlarm = 3 * time.Hour
 	// deskWaitAlarm is how long a project workspace waits for memory before somebody is told.
 	deskWaitAlarm = 5 * time.Minute
@@ -297,7 +297,7 @@ func hasTrouble(row store.Workspace, kind string) bool {
 // stillTrouble tells whether a trouble that began goes on. A STOPPED row whose start does not wait and that has no reason was stopped.
 func stillTrouble(row store.Workspace, kind string) bool {
 	if kind == troubleRenewal { // its node may be away, which the row says then
-		return row.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() && row.RuntimeError != nil && !isNotRecreated(row)
+		return row.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() && row.RuntimeError != nil
 	}
 	if kind == troubleMaintenance {
 		return hasTrouble(row, kind)

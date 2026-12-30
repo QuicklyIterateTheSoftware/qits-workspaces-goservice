@@ -161,12 +161,10 @@ type Service struct {
 	unfilled map[string]unfilledNode
 	// doubleNames are the names that two nodes have, as the log said them last.
 	doubleNames string
-	// pulls are the pulls of images onto nodes, by both; pullWithin is how long one may take. recreates are the recreates that wait
-	// for one, by row, and without is since when a row has had no container (imagefirst.go).
-	pulls      map[string]*imagePull
-	pullWithin time.Duration
-	recreates  map[int64]*recreating
-	without    map[int64]time.Time
+	// renewals tracks in-place renewal attempts on nodes-control, by row, and without is since when a row
+	// has had no container (imagefirst.go).
+	renewals map[int64]renewalAttempt
+	without  map[int64]time.Time
 	// notRenewedFor is why a row was last told not to be renewed, by row.
 	notRenewedFor map[int64]string
 	// turns are the starts that a node refused whose percentages apply, by row; refusedJobs the ids of the containers that
@@ -219,8 +217,7 @@ func New(s *Service) *Service {
 	s.turns, s.refusedJobs = map[int64]*turn{}, map[string]refusedJob{}
 	s.placing, s.answerWithin = map[int64]*placing{}, answerWithin
 	s.unfiled = map[int64]map[string]bool{}
-	s.pulls, s.pullWithin = map[string]*imagePull{}, pullLimit
-	s.recreates, s.without = map[int64]*recreating{}, map[int64]time.Time{}
+	s.renewals, s.without = map[int64]renewalAttempt{}, map[int64]time.Time{}
 	s.notRenewedFor = map[int64]string{}
 	s.wake = make(chan struct{}, 1)
 	return s
@@ -1294,16 +1291,6 @@ func (s *Service) Recreate(ctx context.Context, id int64, subject, by string) (R
 	if later {
 		at, err := s.requestRecreate(ctx, id, by)
 		return Recreation{RequestedAt: at}, err
-	}
-	node, why, err := s.nextNode(ctx, row)
-	if err != nil {
-		return Recreation{}, err
-	}
-	if node != "" {
-		return s.recreateAfterPull(ctx, row, node, by)
-	}
-	if why != "" {
-		s.log().Info("a workspace's old container is stopped before anybody pulls the image of the next one", "workspace", row.ID, "node", deref(row.Node), "why", why)
 	}
 	if err := s.deleteOnTarget(ctx, row, reason("recreate", by), true); err != nil {
 		return Recreation{}, err

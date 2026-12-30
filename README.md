@@ -525,29 +525,21 @@ is unchanged and stays the default.
   failure is that of an ordinary start. A stop, a delete or a discard ends the wait. It is on the row
   alone, so a restart of the service does not lose it. A new workspace's start does not wait: it is
   refused at once, but for a node whose percentages apply.
-- **The image first** (qits-5834, `internal/lifecycle/imagefirst.go`). A container that runs is stopped for a new one only once the node has
-  the new image: at the renewal of a desk, at the recreate that a project's own agent asks for, and at a recreate by anybody else, there on the
-  node where the next container would go. nodes-control has no call for a pull, so a job of 16 MiB (`ws-<n> image preparation`, no volume, no
-  secret but the registry login) is requested with the image and ends at once. It gets 9 minutes, and is given up afterwards.
-  - *Nobody waits for it*: the scheduler of the agents asks `ImageReady` in each pass and goes on. A recreate answers after 10 seconds at most; the row is
-    then still RUNNING, its process tells the rest, and what happened to the workspace meanwhile goes first (a stop, an agent that works).
-  - *It fails, or does not end in time*: the old container runs on. A renewal is tried again every 5 minutes, and the row's `runtimeError` says `not renewed
-    yet: …`, with one WARN for each new reason, also when the row says something else, which stays. The text goes when the desk is renewed, or when the image
-    goes back to the one that it runs. A renewal that is put off for 3 hours gets an issue in the desk's project, once (`desk_trouble`, kind `RENEWAL`), which
-    is resolved when it is over. A recreate is 409 `WORKSPACE_IMAGE_NOT_PULLED`, or its process fails, and has to be asked for again.
-  - *A recreate that ends without a new container* once its pull began (the pull, an agent that began to work, a maintenance, the end of this service) says why in
-    `runtimeError`: `not recreated (asked for …): …` (qits-5924), since its answer may have come long before. It replaces only an older one and the text of a killed
-    agent, and goes with the next recreate or renewal that works, and when the container ends. The open pages are told of it, and of `not renewed yet`.
-  - *No memory for the job*: it is not requested while the node has less than 16 MiB free, or while a desk waits for memory there. A recreate then goes as
-    before, with the pull after the stop. A renewal waits for an hour, and then goes that way too, if the node has the memory for the workspace again; what the
-    old container uses counts as free for that.
-  - *The node of the old container is away or cannot be measured*, or nodes-control or qits-system does not answer: a recreate is refused with the same 409, and
-    the old container stays, since nobody could tell what becomes of the next one. It can still be stopped.
-  - *The old way*, the stop before the pull, is left where there is no memory for the job, where no node can take the next container now, and for a workspace that
-    is on a lease or goes to one. Each is in the log with its reason.
-    When nodes-control itself refuses, the old container runs on.
-  - *A restart of this service during the pull* leaves the old container running. The scheduler begins anew; a recreate has to be asked for again, and
-    the row says so, except after a crash. Once the old container is being given up, the end of the service waits until the next start is noted.
+- **In-place renewal on nodes-control** (qits-5983, `internal/lifecycle/imagefirst.go`, `nodes-111`). A running project workspace placed on
+  nodes-control is renewed in place by `PUT /nodes/api/containers/{id}` with `keepOnPullFailure: true` on its existing container ID, reusing
+  its commissioned token and skipping the 512 MiB `prepare` job (the node's shared volumes are already prepared). The node agent pulls the new
+  image while the old generation keeps running — requiring zero extra memory and no stop/start gap, so renewal works even on a 100% full node.
+  - *Agents stay untouched during the pull*: `RenewOnNodes` does not stop the container or clear agents' `StartedAt` before the pull succeeds.
+    Once the pull succeeds and the new generation's daemon connects, agents resume cleanly on the new daemon with their sessions.
+  - *Pull failure or refusal*: when the pull fails, nodes-control keeps the old container running and reports `pullFailed: true` with `problem`
+    (or refuses with `409 node-unfit` on an older node agent lacking `keep-on-pull-failure`). The workspace stays `RUNNING` with its token and
+    agents intact, `runtimeError` says `not renewed yet: …`, one WARN is logged per new reason, open pages are notified, and renewal is retried
+    every 5 minutes (`pullAgain`) with a fresh registry login. The text clears when the new daemon connects or when the image goes back to the
+    one running. A renewal put off for 3 hours opens an issue in the desk's project once (`desk_trouble`, kind `RENEWAL`), which closes by itself
+    when renewal succeeds.
+  - *If the old container exits after `pullFailed`*: nodes-control reports `state: failed`, `pullFailed: false` with `problem`, and container
+    reconciliation transitions the workspace to `FAILED` with that problem.
+  - *Lease-based project workspaces* keep the `Stop` + `restartOnNewDaemon` renewal path.
   - The log line `a workspace has a container again` has the time `without` one, from the stop until the next one runs.
 - **The watch** reads this service's containers every `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`:
   running is PROVISIONING until the daemon provisioned, then RUNNING, exited or stopped STOPPED (exited

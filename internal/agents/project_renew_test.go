@@ -167,17 +167,16 @@ func TestAStoppedProjectWorkspaceIsStartedAgainWithoutAMessage(t *testing.T) {
 	}
 }
 
-// A workspace on nodes-control has no lease: its agents start as soon as the new container's daemon is
-// there, also when a requested recreate brings the same version again (qits-5416).
+// A workspace on nodes-control renews in place with keepOnPullFailure (qits-5983): Lifecycle.Stop is
+// not called, agents stay untouched while pulling or on pullFailed, and once the new generation's
+// daemon connects every agent resumes on the new daemon.
 func TestAProjectWorkspaceOnANodeComesBackAtOnce(t *testing.T) {
 	for name, c := range map[string]struct {
 		before string
 		asked  bool
-		lost   bool // nodes-control has the container no longer, and makes another one
 	}{
 		"renewed to a new image":        {before: olderDaemon},
 		"recreated on the same version": {before: currentImage, asked: true},
-		"recreated after it was lost":   {before: currentImage, asked: true, lost: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, slot, ids := deskOn(t, c.before, time.Hour)
@@ -190,61 +189,65 @@ func TestAProjectWorkspaceOnANodeComesBackAtOnce(t *testing.T) {
 			})
 			starts := len(e.daemon.starts())
 			e.pass()
-			if !slices.Equal(e.life.stops, []int64{slot}) {
-				t.Fatalf("stopped %v, want %d", e.life.stops, slot)
+			if len(e.life.stops) != 0 {
+				t.Fatalf("stopped %v, want in-place renewal without Stop", e.life.stops)
 			}
-			// The old daemon is back for a moment while its container ends.
-			e.gone(slot)
-			e.hello(slot, c.before)
-			e.pass()
-			if n := len(e.daemon.starts()); n != starts {
-				t.Fatalf("%d starts on the old container", n-starts)
+			if !slices.Equal(e.life.renews, []int64{slot}) {
+				t.Fatalf("renews %v, want [%d]", e.life.renews, slot)
 			}
+			// While pulling (or on pullFailed), agents remain untouched with StartedAt intact.
+			for _, id := range ids {
+				if a := e.agentRow(id); a.RunState != apigen.AgentRunStateRunning.String() || a.StartedAt == nil {
+					t.Fatalf("agent touched during in-place pull: %+v", a)
+				}
+			}
+			// New generation takes over: old daemon disconnects, new daemon connects, agents resume.
 			e.gone(slot)
 			e.setWorkspace(slot, func(w *store.Workspace) {
-				w.RuntimeStatus, w.RecreateRequestedAt, w.RecreateRequestedBy = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil
-			})
-			e.pass()
-			next, generation := container, int64(2)
-			if c.lost {
-				next, generation = uuid.New(), 1
-			}
-			e.setWorkspace(slot, func(w *store.Workspace) {
-				w.RuntimeStatus, w.LeaseID, w.ContainerID, w.ContainerGeneration = apigen.WorkspaceRuntimeStatusRunning.String(), nil, &next, &generation
+				w.ContainerGeneration = ptr(int64(2))
+				w.RecreateRequestedAt, w.RecreateRequestedBy = nil, nil
 			})
 			e.hello(slot, currentImage)
 			e.pass()
 			if n := len(e.daemon.starts()); n != starts+len(ids) {
 				t.Fatalf("%d agents started on the new daemon, want %d", n-starts, len(ids))
 			}
+			for _, id := range ids {
+				if a := e.agentRow(id); a.RunState != apigen.AgentRunStateRunning.String() || a.StartedAt == nil || *a.WorkspaceID != slot {
+					t.Fatalf("%+v", a)
+				}
+			}
 		})
 	}
 }
 
-// The desk works on while its node gets the new image, and is stopped only then (qits-5834).
-func TestAProjectWorkspaceIsStoppedOnceItsImageIsThere(t *testing.T) {
+// Busy agents prevent in-place renewal on nodes-control; once quiet, RenewOnNodes is called without
+// stopping the workspace or clearing agents' StartedAt (qits-5983).
+func TestAProjectWorkspaceOnNodesRenewsOnlyWhenQuiet(t *testing.T) {
 	for name, asked := range map[string]bool{"renewed": false, "a requested recreate": true} {
 		t.Run(name, func(t *testing.T) {
 			e, slot, ids := deskOn(t, olderDaemon, time.Hour)
-			if asked {
-				e.setWorkspace(slot, func(w *store.Workspace) { w.RecreateRequestedAt, w.RecreateRequestedBy = ptr(time.Now()), ptr("desk") })
-			}
-			missing := func(yes bool) { e.life.read(func(f *fakeLife) { f.imageMissing = yes }) }
-			missing(true)
-			e.pass()
-			e.pass()
-			e.stopsAre()
-			if a := e.agentRow(ids[0]); a.StartedAt == nil {
-				t.Fatalf("the desk is held: %+v", a)
-			}
+			container := uuid.New()
+			e.setWorkspace(slot, func(w *store.Workspace) {
+				w.LeaseID, w.Home, w.ContainerID, w.Node, w.ContainerGeneration = nil, ptr("nodes"), &container, ptr("nas"), ptr(int64(1))
+				if asked {
+					w.RecreateRequestedAt, w.RecreateRequestedBy = ptr(time.Now()), ptr("desk")
+				}
+			})
 			e.state(slot, ids[0], apigen.AgentActivityStateBusy.String())
-			missing(false)
 			e.pass()
-			e.stopsAre() // it began a turn meanwhile
+			if len(e.life.renews) != 0 || len(e.life.stops) != 0 {
+				t.Fatalf("renewed %v / stopped %v while busy", e.life.renews, e.life.stops)
+			}
 			e.state(slot, ids[0], apigen.AgentActivityStateIdle.String())
 			e.setAgent(ids[0].String(), func(a *store.AgentWorktree) { a.WaitingSince = ptr(time.Now().Add(-time.Hour)) })
 			e.pass()
-			e.stopsAre(slot)
+			if !slices.Equal(e.life.renews, []int64{slot}) || len(e.life.stops) != 0 {
+				t.Fatalf("renews %v, stops %v, want renews=[%d] stops=[]", e.life.renews, e.life.stops, slot)
+			}
+			if a := e.agentRow(ids[0]); a.StartedAt == nil {
+				t.Fatalf("StartedAt cleared before pull succeeded: %+v", a)
+			}
 		})
 	}
 }

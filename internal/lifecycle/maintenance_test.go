@@ -315,16 +315,13 @@ func TestAFullNodeBesideOneInMaintenance(t *testing.T) {
 	}
 }
 
-// In a window that keeps the containers neither a renewal nor a recreate ends the old one, though the image is on the node. After it both go.
+// In a window that keeps the containers neither a renewal nor a recreate ends the old one. After it both go.
 func TestAMaintenanceKeepsTheOldContainer(t *testing.T) {
 	e, d := deskBefore(t, 0)
-	eventually(t, "the image", func() bool { return ready(t, e.Service, d.ID) })
 	until, said := inHours(2)
 	e.Nodes.Maintain(lt.NodeNas, until, upgrade, false)
 	in := "node nas is in maintenance until " + said + " (kernel upgrade)"
-	if ready(t, e.Service, d.ID) {
-		t.Fatal("the renewal would stop it")
-	}
+	renewOnNodes(t, e.Service, d.ID)
 	if got := str(runsOn(t, e, d).RuntimeError); got != "not renewed yet: its node takes no new container now, and the old container runs on; it is tried again ("+in+")" {
 		t.Fatal(got)
 	}
@@ -334,26 +331,17 @@ func TestAMaintenanceKeepsTheOldContainer(t *testing.T) {
 	}
 	runsOn(t, e, d)
 	e.Nodes.EndMaintenance(lt.NodeNas)
-	if !ready(t, e.Service, d.ID) {
-		t.Fatal("the renewal waits on")
+	renewOnNodes(t, e.Service, d.ID)
+	if c, _, ok := e.Nodes.Container(d.ContainerID.String()); !ok || c.Generation != *d.ContainerGeneration+1 {
+		t.Fatalf("after maintenance ended, container = %+v, want generation %d", c, *d.ContainerGeneration+1)
+	}
+	if got := row(t, e, d.ID); got.RuntimeError != nil {
+		t.Fatalf("maintenance note lingered: %q", *got.RuntimeError)
 	}
 	recreate(t, e, d.ID)
 	hasEnded(e, d.ContainerID.String())
 	e.Service.StartWaiting(ctx)
 	runs(t, e, d.ID)
-}
-
-// The window begins while the image of a recreate is pulled.
-func TestAMaintenanceBeginsDuringThePullOfARecreate(t *testing.T) {
-	e, d := deskBefore(t, 700*time.Millisecond)
-	until, _ := inHours(2)
-	go func() {
-		time.Sleep(200 * time.Millisecond)
-		e.Nodes.Maintain(lt.NodeNas, until, upgrade, false)
-	}()
-	_, err := e.Service.Recreate(ctx, d.ID, "", "alice")
-	refusal(t, err, 409, "WORKSPACE_IMAGE_NOT_PULLED")
-	runsOn(t, e, d)
 }
 
 // A new image comes out during a window that stops the containers: the workspace is not renewed before its end, and is still held.
@@ -362,16 +350,18 @@ func TestANewImageDuringAMaintenance(t *testing.T) {
 	until, said := inHours(2)
 	stops(e, until, d.ID)
 	e.Service.ReconcileContainers(ctx)
-	if ready(t, e.Service, d.ID) {
-		t.Fatal("the renewal would stop it")
-	}
+	renewOnNodes(t, e.Service, d.ID)
 	_, err := e.Service.Recreate(ctx, d.ID, "", "alice")
 	refusal(t, err, 409, "WORKSPACE_IMAGE_NOT_PULLED")
 	held(t, e, d, said)
 	e.Nodes.EndMaintenance(lt.NodeNas)
 	e.Service.ReconcileContainers(ctx)
 	runsAgain(t, e, d)
-	eventually(t, "the image", func() bool { return ready(t, e.Service, d.ID) })
+	beforeGen := *row(t, e, d.ID).ContainerGeneration
+	renewOnNodes(t, e.Service, d.ID)
+	if c, _, ok := e.Nodes.Container(d.ContainerID.String()); !ok || c.Generation != beforeGen+1 {
+		t.Fatalf("after maintenance ended, container = %+v, want generation %d", c, beforeGen+1)
+	}
 }
 
 // A container that somebody removed in a window that keeps the others waits for its end, and starts then.

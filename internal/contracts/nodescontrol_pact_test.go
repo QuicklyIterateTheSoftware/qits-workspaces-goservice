@@ -245,6 +245,8 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			}}
 	}
+	renewRequest := workspaceRequest("laptop")
+	renewRequest.KeepOnPullFailure = true
 	return nodesControl(t).Pact(t, "qits-workspaces-goservice", nil,
 		// A start: the preparation container and the workspace's, on a node or refused by it.
 		put(withDocker, "(the preparation container)", "container", prepareRequest("laptop"), ""),
@@ -255,6 +257,7 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 			inDirectory(workspaceRequest(""), "/srv/qits/workspaces/ws-1"), ""),
 		put(notOfQits, "(a directory of another project)", "container", inDirectory(workspaceRequest(""), "/srv/other/data"), nodescontrol.CodeDirectoryRefused),
 		put(running, "(the same container again, with a new token)", "container", workspaceRequest("laptop"), ""),
+		put(running, "(renewing a running workspace container in place)", "container", renewRequest, ""),
 		put(fullRunning, "(no node has the memory)", "other", workspaceRequest(""), nodescontrol.CodeNoSpace),
 		closed(put(maintained, "(its node is in maintenance)", "other", workspaceRequest("laptop"), nodescontrol.CodeNoSpace)),
 		put(tooLarge, "(its node has too many large requests)", "other", workspaceRequest(""), nodescontrol.CodeTooLarge),

@@ -74,9 +74,12 @@ func (s *Service) renewProjects(ctx context.Context) {
 				continue
 			}
 		}
-		// The old container runs until the new image is on its node. Meanwhile the agents may begin a turn, so each pass looks anew.
-		if ready, err := s.Lifecycle.ImageReady(ctx, id); err != nil || !ready {
+		// On nodes-control, renew in place with keepOnPullFailure: the old container and its agents
+		// stay running untouched while the new image pulls and if the pull fails (qits-5983).
+		if handled, err := s.Lifecycle.RenewOnNodes(ctx, id, by); err != nil {
 			s.warn("renew", err)
+			continue
+		} else if handled {
 			continue
 		}
 		s.markReplace(id, deref(version), lease, w.ContainerID, w.ContainerGeneration, nil)

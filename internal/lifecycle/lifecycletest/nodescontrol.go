@@ -415,16 +415,28 @@ func (n *NodesControl) put(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UTC()
 	if c, ok := n.containers[id]; ok {
-		// A new login alone is no other request.
-		old, now := c.req, req
-		old.RegistryLogin, now.RegistryLogin = nil, nil
-		same, _ := json.Marshal(now)
+		// A new login alone is no other request — unless pullFailed is set (nodes-111).
+		old, nowReq := c.req, req
+		old.RegistryLogin, nowReq.RegistryLogin = nil, nil
+		same, _ := json.Marshal(nowReq)
 		before, _ := json.Marshal(old)
-		if string(same) != string(before) || c.c.Wanted != "running" {
+		wasRunning := c.c.State == nodescontrol.StateRunning || c.c.State == nodescontrol.StateRestarting
+		if string(same) != string(before) || c.c.Wanted != "running" || c.c.PullFailed {
 			c.c.Generation++
 		}
 		c.req, c.c.MemoryMb = req, req.MemoryMb
-		c.c.Wanted, c.c.State, c.c.ExitCode, c.c.Problem, c.c.RequestedAt = "running", state, exit, why, time.Now().UTC()
+		c.c.Wanted, c.c.RequestedAt = "running", time.Now().UTC()
+		if req.KeepOnPullFailure && wasRunning {
+			if errWhy := n.pullCheck(c); errWhy != "" {
+				c.c.State, c.c.ExitCode, c.c.PullFailed, c.c.Problem = nodescontrol.StateRunning, nil, true, &errWhy
+				answer(w, 200, c.c)
+				return
+			}
+			c.c.State, c.c.ExitCode, c.c.Problem, c.c.PullFailed = state, exit, why, false
+			answer(w, 200, c.c)
+			return
+		}
+		c.c.State, c.c.ExitCode, c.c.Problem, c.c.PullFailed = state, exit, why, false
 		n.pull(c)
 		answer(w, 200, c.c)
 		return
@@ -488,21 +500,25 @@ func (n *NodesControl) putMemory(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// pull fails the container when no node has the image and its login does not open the registry.
-func (n *NodesControl) pull(c *fakeContainer) {
+// pullCheck returns the pull error reason when no node has the image and the pull fails or login is rejected, "" on success.
+func (n *NodesControl) pullCheck(c *fakeContainer) string {
 	if image := c.c.Node.Target + " " + c.req.Image; n.OnNode[image].IsZero() {
 		if n.PullFails != "" {
-			why := "the image " + c.req.Image + " could not be pulled: " + n.PullFails
-			c.c.State, c.c.ExitCode, c.c.Problem = nodescontrol.StateFailed, nil, &why
-			return
+			return "the image " + c.req.Image + " could not be pulled: " + n.PullFails
 		}
 		n.OnNode[image] = time.Now().Add(n.PullTakes)
 	}
 	if !n.ImageMissing || c.req.RegistryLogin != nil && n.Pulls(*c.req.RegistryLogin) {
-		return
+		return ""
 	}
-	why := "the image " + c.req.Image + " could not be pulled: unauthorized: client credentials required"
-	c.c.State, c.c.ExitCode, c.c.Problem = nodescontrol.StateFailed, nil, &why
+	return "the image " + c.req.Image + " could not be pulled: unauthorized: client credentials required"
+}
+
+// pull fails the container when no node has the image and its login does not open the registry.
+func (n *NodesControl) pull(c *fakeContainer) {
+	if why := n.pullCheck(c); why != "" {
+		c.c.State, c.c.ExitCode, c.c.Problem = nodescontrol.StateFailed, nil, &why
+	}
 }
 
 func (n *NodesControl) list(w http.ResponseWriter, r *http.Request) {

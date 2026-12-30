@@ -5605,6 +5605,239 @@
           }
         }
       },
+      "description": "ensureWorkspaceContainer: putContainer (renewing a running workspace container in place)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a running container, asked by an admin",
+          "params": {
+            "authorization": "Bearer contract-qits-admin",
+            "container": "00000000-0000-4000-8000-000000000001",
+            "node": "laptop",
+            "volume": "work"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "consumer": "qits-workspaces",
+            "environment": {
+              "CLAUDE_CONFIG_DIR": "/claude-home/.claude",
+              "QITS_WORKSPACE_DAEMON_WORKSPACE_ID": "ws-1"
+            },
+            "image": "registry.qits.example.test/qits/workspace:2026.1226.120000",
+            "init": true,
+            "keepOnPullFailure": true,
+            "memoryMb": 2048,
+            "node": "laptop",
+            "reference": "ws-1",
+            "registryLogin": {
+              "password": "qits_tok_contract",
+              "username": "token"
+            },
+            "restart": {
+              "policy": "no"
+            },
+            "secrets": {
+              "QITS_TOKEN": "qits_tok_contract"
+            },
+            "sharedMemoryMb": 1024,
+            "sharedVolumes": [
+              {
+                "name": "qits-system-runner-dot-claude-00000000",
+                "path": "/claude-home"
+              },
+              {
+                "name": "qits-system-runner-m2-00000000",
+                "path": "/caches/m2"
+              },
+              {
+                "name": "qits-system-runner-pnpm-00000000",
+                "path": "/caches/pnpm"
+              },
+              {
+                "name": "qits-system-runner-node-git-00000000",
+                "path": "/run/qits-node",
+                "readOnly": true
+              },
+              {
+                "name": "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000",
+                "path": "/claude-home/.claude/projects",
+                "subpath": ".claude/projects"
+              }
+            ],
+            "user": "1000",
+            "volumes": [
+              {
+                "name": "workspace",
+                "path": "/workspace"
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          },
+          "path": {
+            "expression": "/nodes/api/containers/${container}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-admin"
+          ],
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PUT",
+        "path": "/nodes/api/containers/00000000-0000-4000-8000-000000000001"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "exitCode": null,
+            "generation": 2,
+            "id": "00000000-0000-4000-8000-000000000001",
+            "node": {
+              "target": "laptop"
+            },
+            "outOfMemory": false,
+            "problem": null,
+            "requestedAt": "2026-01-01T00:00:00Z",
+            "state": "waiting",
+            "stateSince": "2026-01-01T00:00:00Z",
+            "wanted": "running"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.generation": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.id": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                }
+              ]
+            },
+            "$.node.target": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.outOfMemory": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.requestedAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+                }
+              ]
+            },
+            "$.stateSince": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+                }
+              ]
+            },
+            "$.wanted": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "putContainer"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "operation",
+            "operationId": "ensureWorkspaceContainer"
+          }
+        }
+      },
       "description": "ensureWorkspaceContainer: putContainer (the filling container)",
       "pending": false,
       "providerStates": [
