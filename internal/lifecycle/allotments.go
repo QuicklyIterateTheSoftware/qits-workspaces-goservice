@@ -46,7 +46,8 @@ const noPercentage = "the workspaces have no percentage of the memory of node "
 var (
 	// nodeIsWhy finds the node in reasonOn.
 	nodeIsWhy = regexp.MustCompile(`node (\S+) is the reason`)
-	// countedByShare finds what was asked for, what the percentage is (share.room), and what the node has without the other workspaces.
+	// countedByShare finds what was asked for, what the percentage is (share.room), and what the node has without the other
+	// workspaces, which is not there when nodes-control does not tell enough.
 	countedByShare = regexp.MustCompile(`(\d+) MiB were asked for.* which is (\d+) MiB, .* and (\d+) MiB without them`)
 )
 
@@ -107,12 +108,17 @@ func (h share) room(name string, res nodescontrol.Resources) nodeRoom {
 	if h.row.Percent != nil {
 		percent = *h.row.Percent
 	}
-	others, onNode := h.row.UsedMb-h.ownMb, r.free/mib+h.ownMb
-	if room < left || res.ContainerMemory == nil {
-		onNode = min(onNode, room/mib)
-	}
+	others := h.row.UsedMb - h.ownMb
 	r.keeps = fmt.Sprintf("the percentage of the workspaces there is %d %%, which is %d MiB, and their other containers have %d MiB of it; "+
-		"the node has %d MiB free, and %d MiB without them", percent, *h.row.AllottedMb, others, max(r.free, 0)/mib, max(onNode+others, 0))
+		"the node has %d MiB free", percent, *h.row.AllottedMb, others, max(r.free, 0)/mib)
+	// Only for people: of a node that gave away more than it has, stopping the others first makes up for what is missing.
+	if balance, ok := res.ContainerMemory.Balance(); ok {
+		onNode := balance>>20 + h.ownMb // rounded down, also below 0
+		if room < left {
+			onNode = min(onNode, room/mib)
+		}
+		r.keeps += fmt.Sprintf(", and %d MiB without them", max(onNode+others, 0))
+	}
 	return r
 }
 

@@ -6672,7 +6672,10 @@
           "content": [
             {
               "containerMemory": {
-                "freeBytes": 3221225472
+                "freeBytes": 3221225472,
+                "limitsBytes": 0,
+                "othersBytes": 2962407424,
+                "usableBytes": 6183632896
               },
               "memory": {
                 "availableBytes": 5368709120
@@ -6682,7 +6685,10 @@
             },
             {
               "containerMemory": {
-                "freeBytes": 3221225472
+                "freeBytes": 3221225472,
+                "limitsBytes": 0,
+                "othersBytes": 2962407424,
+                "usableBytes": 6183632896
               },
               "memory": {
                 "availableBytes": 5368709120
@@ -6715,6 +6721,30 @@
                 }
               ]
             },
+            "$[0].containerMemory.limitsBytes": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$[0].containerMemory.othersBytes": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$[0].containerMemory.usableBytes": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
             "$[0].memory.availableBytes": {
               "combine": "AND",
               "matchers": [
@@ -6740,6 +6770,30 @@
               ]
             },
             "$[1].containerMemory.freeBytes": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$[1].containerMemory.limitsBytes": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$[1].containerMemory.othersBytes": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$[1].containerMemory.usableBytes": {
               "combine": "AND",
               "matchers": [
                 {

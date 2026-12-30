@@ -115,12 +115,13 @@ type Share struct {
 	Percent int
 	// Off: the percentages were switched off after the nodes were read.
 	Off bool
+	// FreeOnly: the resources of the node tell the free memory, and not what it is made of.
+	FreeOnly bool
 }
 
-// memory is what the containers of a node leave, and what those of this service take, without the container id.
-func (n *NodesControl) memory(node, id string) (free, used int64) {
+// memory is what the containers of a node leave, what those of this service take, and the limits of all, without the container id.
+func (n *NodesControl) memory(node, id string) (free, used, limits int64) {
 	sh := n.Shares[node]
-	free = sh.UsableMb - sh.OthersMb
 	for _, c := range n.containers {
 		busy := !slices.Contains([]string{nodescontrol.StateExited, nodescontrol.StateFailed, nodescontrol.StateGone, nodescontrol.StateStopped}, c.c.State) &&
 			(c.c.State != nodescontrol.StateEnding || c.c.ExitCode == nil)
@@ -128,12 +129,12 @@ func (n *NodesControl) memory(node, id string) (free, used int64) {
 		if c.c.Node.Target != node || c.c.ID == id || !busy {
 			continue
 		}
-		free -= int64(c.c.MemoryMb)
+		limits += int64(c.c.MemoryMb)
 		if c.c.Consumer == lifecycle.Consumer {
 			used += int64(c.c.MemoryMb)
 		}
 	}
-	return max(free, 0), used
+	return max(sh.UsableMb-sh.OthersMb-limits, 0), used, limits
 }
 
 func (sh *Share) allottedMb() int64 { return sh.UsableMb * int64(max(sh.Percent, 0)) / 100 }
@@ -144,7 +145,7 @@ func (n *NodesControl) refusedByShare(w http.ResponseWriter, id, node string, me
 	if sh == nil {
 		return false
 	}
-	free, used := n.memory(node, id)
+	free, used, _ := n.memory(node, id)
 	left := max(sh.allottedMb()-used, 0)
 	asked := int64(memoryMb)
 	switch {
@@ -170,7 +171,7 @@ func (n *NodesControl) allotments(w http.ResponseWriter, r *http.Request) {
 		if sh == nil || r.URL.Query().Get("node") != nd.ID {
 			continue
 		}
-		free, used := n.memory(nd.Target, "")
+		free, used, _ := n.memory(nd.Target, "")
 		ref, hundred := nodescontrol.NodeRef{ID: nd.ID, Target: nd.Target}, 100
 		out = append(out, nodescontrol.ServiceMemory{Node: ref, Service: "dev-qits-release", Applies: !sh.Off, Percent: &hundred, AllottedMb: &sh.UsableMb, NewPermanentMb: &free})
 		if sh.Percent < 0 {
@@ -226,8 +227,15 @@ func NewNodesControl(t testing.TB) *NodesControl {
 		list := append([]nodescontrol.Resources{}, n.Resources...)
 		for i := range list {
 			if n.Shares[list[i].Target] != nil {
-				free, _ := n.memory(list[i].Target, "")
-				list[i].ContainerMemory = &nodescontrol.ContainerMemory{FreeBytes: free << 20}
+				sh := n.Shares[list[i].Target]
+				free, _, limits := n.memory(list[i].Target, "")
+				m := &nodescontrol.ContainerMemory{FreeBytes: free << 20}
+				if !sh.FreeOnly {
+					usable, others := sh.UsableMb<<20, sh.OthersMb<<20
+					limits <<= 20
+					m.UsableBytes, m.LimitsBytes, m.OthersBytes = &usable, &limits, &others
+				}
+				list[i].ContainerMemory = m
 			}
 		}
 		answer(w, 200, list)

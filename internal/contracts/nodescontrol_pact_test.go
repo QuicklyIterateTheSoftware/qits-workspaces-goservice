@@ -292,13 +292,19 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 		// The desk's capacity: the placement nodes, their memory, and every container that may take some.
 		listNodes(capacity, someNodes, "(the placement nodes, for the capacity)", 3),
 		contracts.GoldenRow{Trigger: capacity, State: theResources, OperationID: "listNodeResources", Variant: "(the free memory, for the capacity)", Client: nodesClient,
-			RequestHeaders: auth, Consumes: []string{"$[*].target", "$[*].state", "$[*].memory.availableBytes", "$[*].containerMemory.freeBytes"},
+			RequestHeaders: auth, Consumes: []string{"$[*].target", "$[*].state", "$[*].memory.availableBytes", "$[*].containerMemory.freeBytes",
+				"$[*].containerMemory.usableBytes", "$[*].containerMemory.limitsBytes", "$[*].containerMemory.othersBytes"},
 			KeepsElements: []string{"$"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				res, err := nodesOf(base, op).ListResources(ctx)
 				if err == nil && (len(res) == 0 || res[0].State != "current" || res[0].Memory == nil || res[0].Memory.AvailableBytes <= 0 ||
 					res[0].ContainerMemory == nil || res[0].ContainerMemory.FreeBytes <= 0) {
 					err = fmt.Errorf("the resources read %+v", res)
+				}
+				if err == nil {
+					if balance, ok := res[0].ContainerMemory.Balance(); !ok || balance != res[0].ContainerMemory.FreeBytes {
+						err = fmt.Errorf("the memory for containers reads %+v", res[0].ContainerMemory)
+					}
 				}
 				return err
 			}},
