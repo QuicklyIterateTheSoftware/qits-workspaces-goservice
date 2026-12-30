@@ -131,7 +131,7 @@ func (li *LoginIssues) agyNeedsSignIn(st egress.AgyStatus) (title, reason string
 }
 
 func issueText(harness, reason string) string {
-	prefix := "Open /agent-configuration or run `qits workspaces sign-in --harness " + harness + " --renew`. "
+	prefix := "Open [Agent configuration](/agent-configuration) or run `qits workspaces sign-in --harness " + harness + " --renew`. "
 	return prefix + cut(strings.Join(strings.Fields(reason), " "), issueDescriptionLimit-utf8.RuneCountInString(prefix))
 }
 

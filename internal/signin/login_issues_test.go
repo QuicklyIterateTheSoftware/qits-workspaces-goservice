@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/egress"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/signin"
@@ -77,9 +78,10 @@ func TestLoginIssuesLifecycleAndDeduplication(t *testing.T) {
 	if len(desk.opened) != 1 {
 		t.Fatalf("expected 1 opened issue, got %+v", desk.opened)
 	}
-	if !strings.Contains(desk.opened[0].desc, "/agent-configuration") ||
-		!strings.Contains(desk.opened[0].desc, "qits workspaces sign-in --harness claude --renew") {
-		t.Fatalf("unexpected issue description: %s", desk.opened[0].desc)
+	if !strings.Contains(desk.opened[0].desc, "[Agent configuration](/agent-configuration)") ||
+		!strings.Contains(desk.opened[0].desc, "`qits workspaces sign-in --harness claude --renew`") ||
+		utf8.RuneCountInString(desk.opened[0].desc) > 280 {
+		t.Fatalf("unexpected issue description (%d runes): %s", utf8.RuneCountInString(desk.opened[0].desc), desk.opened[0].desc)
 	}
 	openRows, err := q.ListOpenLoginIssues(ctx)
 	if err != nil || len(openRows) != 2 {
@@ -108,5 +110,29 @@ func TestLoginIssuesLifecycleAndDeduplication(t *testing.T) {
 	}
 	if len(desk.opened) != 2 || !strings.HasPrefix(desk.opened[1].title, "Shared claude login expires on ") {
 		t.Fatalf("expected expiry warning issue, got %+v", desk.opened)
+	}
+	if !strings.Contains(desk.opened[1].desc, "[Agent configuration](/agent-configuration)") ||
+		!strings.Contains(desk.opened[1].desc, "`qits workspaces sign-in --harness claude --renew`") ||
+		utf8.RuneCountInString(desk.opened[1].desc) > 280 {
+		t.Fatalf("unexpected expiry issue description (%d runes): %s", utf8.RuneCountInString(desk.opened[1].desc), desk.opened[1].desc)
+	}
+
+	// Very long refresh error reason must still keep the Markdown link and CLI command within 280 runes.
+	longErr := strings.Repeat("upstream token refresh rejected with detailed diagnostics ", 10)
+	eg.agyStatus = egress.AgyStatus{Held: true, Usable: false, LastRefreshError: &longErr}
+	delete(desk.existing, "qits-egress: agy login unavailable")
+	if err := li2.Sweep(ctx, now.Add(40*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := li2.Sweep(ctx, now.Add(51*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if len(desk.opened) != 3 {
+		t.Fatalf("expected agy refresh error issue, got %+v", desk.opened)
+	}
+	if !strings.Contains(desk.opened[2].desc, "[Agent configuration](/agent-configuration)") ||
+		!strings.Contains(desk.opened[2].desc, "`qits workspaces sign-in --harness agy --renew`") ||
+		utf8.RuneCountInString(desk.opened[2].desc) > 280 {
+		t.Fatalf("unexpected long-reason issue description (%d runes): %s", utf8.RuneCountInString(desk.opened[2].desc), desk.opened[2].desc)
 	}
 }
