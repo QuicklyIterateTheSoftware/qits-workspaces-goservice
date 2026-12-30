@@ -918,7 +918,11 @@ func (s *Service) markRemovedWhen(ctx context.Context, id uuid.UUID, reason stri
 	if event == nil {
 		return false
 	}
-	s.log().Info("an agent was removed: "+detail, "agent", id, "reason", reason)
+	attrs := []any{"agent", id, "reason", reason}
+	if by != "" {
+		attrs = append(attrs, "by", by)
+	}
+	s.log().Info("an agent was removed: "+detail, attrs...)
 	if worker && unheard != "" { // who sent it is in no row; the log has "prompted by" of a person's or an agent's
 		s.log().Warn("a worker ended before it heard what waited for it: that is dropped", "agent", id, "name", name,
 			"characters", utf8.RuneCountInString(unheard))

@@ -137,15 +137,19 @@ func (s *Service) ResolveAdhoc(ctx context.Context, caller AdhocCaller, ref, by 
 	if err := notItself(caller, a, "remove"); err != nil {
 		return none, err
 	}
+	askedBy := by
+	if caller.isAgent() {
+		askedBy = caller.startedBy()
+	}
 	var answer cleanupAnswer
 	found := ""
 	if a.RunState != apigen.AgentRunStateRunning.String() || !mayHoldWorktree(a, w.ID) {
 		var removed AdhocRemoval
-		if removed, answer, err = s.removeAdhoc(ctx, a, w, false, by); err == nil {
+		if removed, answer, err = s.removeAdhoc(ctx, caller, a, w, false, by); err == nil {
 			return apigen.AskedAdhocRemoval{Removed: &removed}, nil
 		}
 	} else if answer, err = s.mayDiscard(ctx, a, false); err == nil {
-		done, err := s.removeClean(ctx, a, w, answer, by)
+		done, err := s.removeClean(ctx, a, w, answer, askedBy)
 		switch {
 		case err != nil:
 			return none, err
@@ -178,7 +182,7 @@ func (s *Service) ResolveAdhoc(ctx context.Context, caller AdhocCaller, ref, by 
 			return err
 		}
 		begun = true
-		return q.SetAdhocRemoval(ctx, store.SetAdhocRemovalParams{ID: row.ID, AskedAt: ptr(s.now()), AskedBy: &by, Prompt: &prompt, SeenAt: s.lastFrameAt(row)})
+		return q.SetAdhocRemoval(ctx, store.SetAdhocRemovalParams{ID: row.ID, AskedAt: ptr(s.now()), AskedBy: &askedBy, Prompt: &prompt, SeenAt: s.lastFrameAt(row)})
 	}); err != nil {
 		return none, err
 	}
@@ -551,7 +555,11 @@ func (s *Service) removeClaimed(ctx context.Context, a store.AgentWorktree, w st
 			return removing{unsure: true}, leave(ptr(s.now().Add(-removalClaimed).Truncate(time.Microsecond)))
 		}
 	}
-	if s.markRemovedWhen(ctx, a.ID, RemovedDiscarded, stopped, "removed by a person, once it had resolved its leftover work", by,
+	detail := "removed by a person, once it had resolved its leftover work"
+	if strings.HasPrefix(by, adhocAgentByPrefix) {
+		detail = "removed by an admin agent, once it had resolved its leftover work"
+	}
+	if s.markRemovedWhen(ctx, a.ID, RemovedDiscarded, stopped, detail, by,
 		func(_ context.Context, _ *store.Queries, row store.AgentWorktree) (bool, error) {
 			return mine(row), nil
 		}) {

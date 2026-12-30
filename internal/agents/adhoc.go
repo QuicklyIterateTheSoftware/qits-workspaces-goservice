@@ -125,10 +125,12 @@ func AdhocPerson(subject string) AdhocCaller { return AdhocCaller{Leader: subjec
 
 func (c AdhocCaller) isAgent() bool { return c.agent != uuid.Nil }
 
+const adhocAgentByPrefix = "agent:"
+
 // startedBy is the record of who started an agent. Nothing is decided by it.
 func (c AdhocCaller) startedBy() string {
 	if c.isAgent() {
-		return "agent:" + c.agent.String()
+		return adhocAgentByPrefix + c.agent.String()
 	}
 	return c.Leader
 }
@@ -757,19 +759,23 @@ func (s *Service) RemoveAdhoc(ctx context.Context, caller AdhocCaller, ref strin
 	if err := notItself(caller, a, "remove"); err != nil {
 		return AdhocRemoval{}, err
 	}
-	out, _, err := s.removeAdhoc(ctx, a, w, force, by)
+	out, _, err := s.removeAdhoc(ctx, caller, a, w, force, by)
 	return out, err
 }
 
 // removeAdhoc is RemoveAdhoc of an agent that was read, and what its daemon found. The caller holds adhocLock.
-func (s *Service) removeAdhoc(ctx context.Context, a store.AgentWorktree, w store.Workspace, force bool, by string) (none AdhocRemoval, _ cleanupAnswer, _ error) {
+func (s *Service) removeAdhoc(ctx context.Context, caller AdhocCaller, a store.AgentWorktree, w store.Workspace, force bool, by string) (none AdhocRemoval, _ cleanupAnswer, _ error) {
 	// Nothing was ever started there, so there is no worktree to ask about.
 	force = force || !mayHoldWorktree(a, w.ID)
 	answer, err := s.mayDiscard(ctx, a, force)
 	if err != nil {
 		return none, answer, err
 	}
-	s.discardNow(ctx, a, answer, "discarded by a person", by)
+	detail := "discarded by a person"
+	if caller.isAgent() {
+		detail = "discarded by an admin agent"
+	}
+	s.discardNow(ctx, a, answer, detail, by)
 	out, err := s.afterAdhoc(ctx, a, w, by)
 	return out, answer, err
 }
