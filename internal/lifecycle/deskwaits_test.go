@@ -573,6 +573,10 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 	}
 	share := "10240 MiB were asked for, and the most that a fitting node has free is 1 MiB for the workspaces. The percentage of the workspaces on node ws-proof is the reason, " +
 		"not its memory: the percentage of the workspaces there is 20 %, which is 8000 MiB, and their other containers have "
+	nodeIsWhy := "10240 MiB were asked for, and the most that a fitting node has free is 1000 MiB for the workspaces. The memory of node ws-proof is the reason, " +
+		"not the percentage of the workspaces: the percentage of the workspaces there is 50 %, which is 20000 MiB, and their other containers have "
+	const ifAnother = "If another one has memory there, stop it: `qits workspaces list`, `qits workspaces stop <number>`. Else others have it. This issue then closes by itself."
+	const noOther = "No other workspace has memory there; `qits nodes containers list` shows who has. Once enough is free, this issue closes by itself."
 	const stopAnother = "Stop another one there: `qits workspaces list`, then `qits workspaces stop <number>`. This issue then closes by itself."
 	broken := "the image registry.example/qits-workspace:2026.1229.1 does not exist."
 	failed := store.Workspace{ID: 1000178, RuntimeError: &broken}
@@ -586,7 +590,13 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 		cut        bool
 	}{
 		"memory": {lifecycle.DeskIssueText(row, "MEMORY"), "The desk is down: workspace 1000178 waits for memory on node ws-proof (10240 MiB were asked for, and the most that a " +
-			"fitting node has free is 512 MiB). " + stopAnother, false},
+			"fittin…). " + ifAnother, true},
+		"others' memory": {because(nodeIsWhy + "0 MiB of it; the node has 1000 MiB free"), "The desk is down: workspace 1000178 waits for memory on node ws-proof (10240 MiB were asked for, " +
+			"and the most that a fitting node has free is 1000…). " + noOther, true},
+		"used memory": {because(nodeIsWhy + "8000 MiB of it; the node has 1000 MiB free"), "The desk is down: workspace 1000178 waits for memory on node ws-proof (10240 MiB were asked for, " +
+			"and the most that a fitting node has free is 1000 MiB for th…). " + stopAnother, true},
+		"another node's memory":  {because(strings.ReplaceAll(nodeIsWhy, "ws-proof", "nas") + "0 MiB of it"), "", true},
+		"longest others' memory": {longestBecause("The memory of node " + strings.Repeat("n", 255) + " is the reason, not the percentage of the workspaces: their other containers have 0 MiB of it "), "", true},
 		"no node takes it": {because("no node can take the workspace now: the node ws-proof cannot take it: it is away: its agent has not called for a minute"),
 			"The desk is down: workspace 1000178 waits for a node (no node can take the workspace now: the node ws-proof cannot take it: it is away: its agent has not " +
 				"c…). Stopping another one does not help; `qits nodes list` shows the nodes. Once the desk starts, this issue closes by itself.", true},
@@ -645,8 +655,11 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 					t.Fatal("it does not say where the number is from")
 				}
 			}
-			if stops := map[string]bool{"memory": true, "used percentage": true, "passed": true, "longest memory": true, "longest passed": true}[name]; stops != (ticks == 4) {
+			if stops := map[string]bool{"memory": true, "used percentage": true, "used memory": true, "another node's memory": true, "passed": true, "longest memory": true, "longest passed": true}[name]; stops != (ticks == 4) {
 				t.Fatal("whether it advises to stop another workspace")
+			}
+			if others := strings.HasSuffix(name, "others' memory"); others != strings.Contains(c.text, noOther) {
+				t.Fatal("whether it says that no other workspace has memory")
 			}
 			if small := strings.HasSuffix(name, "small percentage"); small != strings.Contains(c.text, "`qits nodes allotments set` raises it") {
 				t.Fatal("whether it advises a larger percentage")
@@ -658,6 +671,54 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 	}
 	if text := lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes); !strings.Contains(text, "… and 99 more,") {
 		t.Fatal(text)
+	}
+}
+
+// The advice fits what the nodes have: only a workspace that has memory there is to be stopped, and where nothing tells whether one has, the
+// issue does not claim it.
+func TestTheMemoryIssueAdvisesWhatHelps(t *testing.T) {
+	for name, c := range map[string]struct {
+		percent bool
+		full    func(e *lt.Env)
+		want    string
+	}{
+		"another workspace":                        {true, func(e *lt.Env) { ours(e, "c1", 19000) }, " Stop another one there: "},
+		"another service":                          {true, func(e *lt.Env) { another(e, "c1", 39000) }, " No other workspace has memory there; "},
+		"no percentages, refused by nodes-control": {false, func(e *lt.Env) { another(e, "c1", 39000); e.Nodes.StartNoSpace = true }, " If another one has memory there, stop it: "},
+		"no percentages, the release budget":       {false, func(e *lt.Env) { split(e, 100) }, " If another one has memory there, stop it: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := onNodes(t, lt.NodeNas)
+			if c.percent {
+				e = shared(t, 50)
+			} else {
+				split(e, 12400)
+			}
+			filed := &issues{}
+			d, _, look := told(t, e, filed)
+			if err := e.Service.Stop(ctx, d.ID, "the renewal of a project workspace"); err != nil {
+				t.Fatal(err)
+			}
+			e.Daemons.Disconnect(d.ID)
+			c.full(e)
+			texts := ""
+			for range 12 {
+				e.Service.ReconcileContainers(ctx)
+				e.Service.StartWaiting(ctx)
+				if row(t, e, d.ID).QueuedAt == nil {
+					_, _ = e.Service.Start(ctx, d.ID) // refused, which the row says
+				}
+				look(30 * time.Second)
+				texts += lifecycle.DeskIssueText(row(t, e, d.ID), "MEMORY") + "\n"
+			}
+			if len(filed.filed) != 1 {
+				t.Fatalf("%+v", filed.filed)
+			}
+			// The refusal of nodes-control itself has no numbers of the workspaces, so the texts change with whoever refused last.
+			if texts += filed.filed[0].text; !strings.Contains(texts, c.want) || name != "another workspace" && strings.Contains(texts, " Stop another one there: ") {
+				t.Fatalf("want%s: %s", c.want, texts)
+			}
+		})
 	}
 }
 

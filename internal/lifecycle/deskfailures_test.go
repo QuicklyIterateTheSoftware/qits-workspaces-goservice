@@ -487,6 +487,91 @@ func TestAFailureThatTheVersionBeforeLeftOpen(t *testing.T) {
 	}
 }
 
+// meeting are issues for two looks at once: a request for one is answered when the other look is over, or asks for one too.
+type meeting struct {
+	mu         sync.Mutex
+	filed      *issues
+	asked      int
+	both, over chan struct{}
+}
+
+func (m *meeting) OpenIssue(ctx context.Context, project, title, text string) (string, error) {
+	m.mu.Lock()
+	if m.asked++; m.asked == 2 {
+		close(m.both)
+	}
+	m.mu.Unlock()
+	select {
+	case <-m.both:
+	case <-m.over:
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.filed.OpenIssue(ctx, project, title, text)
+}
+
+func (m *meeting) FindOpenIssue(ctx context.Context, title string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.filed.FindOpenIssue(ctx, title)
+}
+
+func (m *meeting) ResolveIssue(ctx context.Context, id, reason string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.filed.ResolveIssue(ctx, id, reason)
+}
+
+// Two processes that look at the same moment, and both see a trouble that nobody told of, give one WARN (told_at) and one issue (filing_at).
+func TestTwoProcessesThatLookAtOnceTellOnce(t *testing.T) {
+	b, filed, _ := faulty(t)
+	out := logging(b.e)
+	b.other.Log = b.e.Service.Log
+	m := &meeting{filed: filed, both: make(chan struct{}), over: make(chan struct{})}
+	b.e.Service.Issues, b.other.Issues = m, m
+	for i := range 3 {
+		if i > 0 {
+			b.comesUp()
+		}
+		b.fails()
+	}
+	if _, err := b.e.Service.DB.Exec(ctx, "insert into desk_trouble (workspace_id, kind, since) select workspace_id, 'REPEATED', min(failed_at) from desk_failure group by 1"); err != nil {
+		t.Fatal(err)
+	}
+	// Both have read the trouble when they wait for its row.
+	held, err := b.e.Service.DB.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = held.Rollback(ctx) }()
+	if _, err := held.Exec(ctx, "select 1 from desk_trouble where kind = 'REPEATED' for update"); err != nil {
+		t.Fatal(err)
+	}
+	var looks sync.WaitGroup
+	var once sync.Once
+	for _, s := range []*lifecycle.Service{b.e.Service, b.other} {
+		looks.Go(func() {
+			defer once.Do(func() { close(m.over) })
+			s.TellOfDeskWaits(ctx)
+		})
+	}
+	eventually(t, "both looks wait for the trouble", func() bool {
+		var n int
+		err := b.e.Service.DB.QueryRow(ctx, "select count(*) from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()").Scan(&n)
+		return err == nil && n == 2
+	})
+	if err := held.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	looks.Wait()
+	if n := strings.Count(out.String(), "a desk fails again and again"); n != 1 {
+		t.Errorf("%d WARNs", n)
+	}
+	if m.asked != 1 || len(filed.filed) != 1 {
+		t.Errorf("asked for %d issues: %+v", m.asked, filed.filed)
+	}
+}
+
 // One process asks for the issue of the 15 minutes just while another one begins to tell that the desk fails again and again: whoever
 // comes second sees the other.
 func TestTwoProcessesTellOfADeskInOneWayOnly(t *testing.T) {
