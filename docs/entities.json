@@ -1521,6 +1521,102 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.WorkerMemoryRequest",
+      "table": "worker_memory_request",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.ReleaseWorkerMemoryResult",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkerMemoryGrantResult",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkerMemoryRequest",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkerMemoryRequestList",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkerMemoryRequestResult",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkerMemoryStatus",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        }
+      ],
+      "operations": [
+        {
+          "operationId": "getWorkerMemoryStatus",
+          "method": "GET",
+          "path": "/workspaces/api/workers/memory/status",
+          "dto": "WorkerMemoryStatus",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "grantWorkerMemoryRequest",
+          "method": "POST",
+          "path": "/workspaces/api/workers/memory/requests/{id}/grant",
+          "dto": "WorkerMemoryGrantResult",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listWorkerMemoryRequests",
+          "method": "GET",
+          "path": "/workspaces/api/workers/memory/requests",
+          "dto": "WorkerMemoryRequestList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "refuseWorkerMemoryRequest",
+          "method": "POST",
+          "path": "/workspaces/api/workers/memory/requests/{id}/refuse",
+          "dto": "WorkerMemoryRequest",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "releaseWorkerMemory",
+          "method": "POST",
+          "path": "/workspaces/api/workers/memory/release",
+          "dto": "ReleaseWorkerMemoryResult",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "requestWorkerMemory",
+          "method": "POST",
+          "path": "/workspaces/api/workers/memory/requests",
+          "dto": "WorkerMemoryRequestResult",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.Workspace",
       "table": "workspace",
       "marking": "domain",
