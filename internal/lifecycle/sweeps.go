@@ -12,13 +12,24 @@ import (
 	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-system-golib/targetevents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/egress"
 )
 
 // The durable listeners' consumer ids: storage, never renamed.
 const (
 	LeaseListenerID = "qits-workspaces-goservice.TargetLeaseEvents"
-	LoginListenerID = "qits-workspaces-goservice.TargetLoginEvents"
 )
+
+// EgressLogins reads non-secret shared harness login status from qits-egress.
+type EgressLogins interface {
+	ClaudeCredential(ctx context.Context) (egress.ClaudeStatus, error)
+	AgyCredential(ctx context.Context) (egress.AgyStatus, error)
+}
+
+// LoginIssueSweeper opens and resolves login issues during ReconcileLogins.
+type LoginIssueSweeper interface {
+	Sweep(ctx context.Context, now time.Time) error
+}
 
 // tokenGrace is how young a token the commission reconcile leaves alone: a
 // start mints it before the row names it.
@@ -36,9 +47,8 @@ var reapedKinds = func() map[string]bool {
 }()
 
 // Listeners are the lifecycle's durable listeners, for eventstream.Options:
-// qits-system's TargetLeaseChanged of this service's WORKSPACE leases and
-// every TargetLoginChanged. A handler never fails the claim: what it could
-// not apply, the reconcile applies.
+// qits-system's TargetLeaseChanged of this service's WORKSPACE leases.
+// A handler never fails the claim: what it could not apply, the reconcile applies.
 func (s *Service) Listeners() []eventstream.Listener {
 	return []eventstream.Listener{
 		{
@@ -50,14 +60,6 @@ func (s *Service) Listeners() []eventstream.Listener {
 			},
 			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
 				s.onLeaseChanged(ctx, f)
-				return nil
-			},
-		},
-		{
-			ConsumerID: LoginListenerID,
-			Names:      []string{targetevents.NameTargetLoginChanged},
-			Handle: func(_ context.Context, _ pgx.Tx, f eventstream.Frame) error {
-				s.onLoginChanged(f)
 				return nil
 			},
 		},
@@ -83,157 +85,62 @@ func (s *Service) onLeaseChanged(ctx context.Context, f eventstream.Frame) {
 	}
 }
 
-func (s *Service) onLoginChanged(f eventstream.Frame) {
-	e, err := targetevents.LoginChanged(f)
-	if err != nil || parseUUID(e.TargetID) == nil {
-		return
-	}
-	checked := e.OccurredAt
-	if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(e.CheckedAt)); err == nil {
-		checked = t
-	}
-	if s.logins.observe(login{TargetID: parseUUID(e.TargetID).String(), TargetName: e.TargetName,
-		Claude: e.Claude, Kimi: e.Kimi, Agy: e.Agy, CheckedAt: checked}, s.now()) {
-		s.log().Info("a target's sign-in changed; agents are evaluated again", "target", e.TargetID, "claude", e.Claude, "kimi", e.Kimi, "agy", e.Agy)
-		s.Agents.LoginsChanged()
-	}
-}
-
-// Logins is Java TargetLogins: which target lacks which harness sign-in,
-// and since when. The agent machinery (qits-3344) reads it.
+// Logins holds the shared qits-egress harness sign-in absence state: which
+// harness lacks a usable login, and since when. The agent machinery reads it.
 func (s *Service) Logins() *Logins { return s.logins }
 
-// Logins holds each target's harness sign-ins.
+// Logins holds shared egress harness sign-in absences.
 type Logins struct {
-	mu       sync.Mutex
-	byTarget map[string]heldLogin
+	mu           sync.Mutex
+	claudeAbsent time.Time
+	agyAbsent    time.Time
 }
 
-type login struct {
-	TargetID, TargetName, Claude, Kimi, Agy string
-	CheckedAt                               time.Time
-}
-
-type heldLogin struct {
-	name                                string
-	checkedAt                           time.Time
-	claudeAbsent, kimiAbsent, agyAbsent time.Time
-}
-
-// Absence is a harness sign-in a target lacks.
+// Absence is a harness sign-in that is currently unavailable.
 type Absence struct {
 	TargetID, TargetName, Harness string
 	Since                         time.Time
 }
 
-func (l *Logins) observe(in login, now time.Time) bool {
+func (l *Logins) observeEgress(claudeUnavailable, agyUnavailable bool, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	before, had := l.byTarget[in.TargetID]
-	if had && !before.checkedAt.IsZero() && !in.CheckedAt.IsZero() && in.CheckedAt.Before(before.checkedAt) {
-		return false
+	wasClaude := !l.claudeAbsent.IsZero()
+	wasAgy := !l.agyAbsent.IsZero()
+	if claudeUnavailable {
+		if l.claudeAbsent.IsZero() {
+			l.claudeAbsent = now
+		}
+	} else {
+		l.claudeAbsent = time.Time{}
 	}
-	after := nextLogin(before, had, in, now)
-	l.byTarget[in.TargetID] = after
-	return differs(before, had, after, true)
+	if agyUnavailable {
+		if l.agyAbsent.IsZero() {
+			l.agyAbsent = now
+		}
+	} else {
+		l.agyAbsent = time.Time{}
+	}
+	isClaude := !l.claudeAbsent.IsZero()
+	isAgy := !l.agyAbsent.IsZero()
+	return wasClaude != isClaude || wasAgy != isAgy
 }
 
-func (l *Logins) reconcile(listed []login, now time.Time) bool {
+// Absent reports whether harness (CLAUDE or AGY) lacks a usable shared login in qits-egress.
+func (l *Logins) Absent(_ string, harness string) (Absence, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	kept := map[string]heldLogin{}
-	moved := false
-	for _, in := range listed {
-		if in.TargetID == "" {
-			continue
-		}
-		before, had := l.byTarget[in.TargetID]
-		after := nextLogin(before, had, in, now)
-		kept[in.TargetID] = after
-		moved = moved || differs(before, had, after, true)
-	}
-	for id, gone := range l.byTarget {
-		if _, ok := kept[id]; !ok {
-			moved = moved || differs(gone, true, heldLogin{}, false)
-		}
-	}
-	l.byTarget = kept
-	return moved
-}
-
-// Absent is the sign-in a target lacks for harness (CLAUDE, KIMI or AGY).
-func (l *Logins) Absent(targetID, harness string) (Absence, bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	h, ok := l.byTarget[targetID]
-	if !ok {
-		return Absence{}, false
-	}
-	which, since := "claude", h.claudeAbsent
-	switch {
-	case strings.EqualFold(harness, apigen.AgentHarnessKimi.String()):
-		which, since = "kimi", h.kimiAbsent
-	case strings.EqualFold(harness, apigen.AgentHarnessAgy.String()):
-		which, since = "agy", h.agyAbsent
+	which, since := "claude", l.claudeAbsent
+	if strings.EqualFold(harness, apigen.AgentHarnessAgy.String()) {
+		which, since = "agy", l.agyAbsent
 	}
 	if since.IsZero() {
 		return Absence{}, false
 	}
-	name := h.name
-	if strings.TrimSpace(name) == "" && len(targetID) >= 8 {
-		name = targetID[:8]
-	}
-	return Absence{TargetID: targetID, TargetName: name, Harness: which, Since: since}, true
+	return Absence{TargetName: "qits-egress", Harness: which, Since: since}, true
 }
 
-// targetName is the name qits-system last gave the target, "" when it gave none yet. It is held in
-// memory alone: a target may be renamed, and a deleted one's name used again.
-func (l *Logins) targetName(id *uuid.UUID) string {
-	if id == nil {
-		return ""
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return strings.TrimSpace(l.byTarget[id.String()].name)
-}
-
-func nextLogin(before heldLogin, had bool, in login, now time.Time) heldLogin {
-	at := in.CheckedAt
-	if at.IsZero() {
-		at = now
-	}
-	next := heldLogin{name: in.TargetName, checkedAt: in.CheckedAt}
-	if next.name == "" && had {
-		next.name = before.name
-	}
-	if next.checkedAt.IsZero() && had {
-		next.checkedAt = before.checkedAt
-	}
-	next.claudeAbsent = absentSince(in.Claude, before.claudeAbsent, at)
-	next.kimiAbsent = absentSince(in.Kimi, before.kimiAbsent, at)
-	// A qits-system that predates agy sends no agy field: "" is UNKNOWN, never ABSENT.
-	next.agyAbsent = absentSince(in.Agy, before.agyAbsent, at)
-	return next
-}
-
-func absentSince(value string, held, at time.Time) time.Time {
-	if !strings.EqualFold(strings.TrimSpace(value), "ABSENT") {
-		return time.Time{}
-	}
-	if !held.IsZero() {
-		return held
-	}
-	return at
-}
-
-func differs(before heldLogin, had bool, after heldLogin, have bool) bool {
-	cb, kb, ab := had && !before.claudeAbsent.IsZero(), had && !before.kimiAbsent.IsZero(), had && !before.agyAbsent.IsZero()
-	ca, ka, aa := have && !after.claudeAbsent.IsZero(), have && !after.kimiAbsent.IsZero(), have && !after.agyAbsent.IsZero()
-	if cb != ca || kb != ka || ab != aa {
-		return true
-	}
-	return (ca || ka || aa) && before.name != after.name
-}
+func (l *Logins) targetName(_ *uuid.UUID) string { return "" }
 
 // --- the sweeps -----------------------------------------------------------------------------
 
@@ -310,32 +217,31 @@ func (s *Service) ReconcileLeases(ctx context.Context) {
 	}
 }
 
-// ReconcileLogins is Java TargetLoginEvents.reconcile.
+// ReconcileLogins polls qits-egress for shared Claude and Antigravity login
+// availability, updates workspace attention state, and sweeps LoginIssues.
 func (s *Service) ReconcileLogins(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	targets, err := s.Leases.ListTargets(ctx)
-	if err != nil {
-		s.log().Warn("could not list the targets' sign-ins; the next pass tries again", "error", err)
+	if s.Egress == nil {
 		return
 	}
-	listed := make([]login, 0, len(targets))
-	for _, t := range targets {
-		in := login{TargetID: t.ID, TargetName: t.Name}
-		if id := parseUUID(t.ID); id != nil {
-			in.TargetID = id.String()
-		}
-		if t.Login != nil {
-			in.Claude, in.Kimi, in.Agy = t.Login.Claude, t.Login.Kimi, t.Login.Agy
-			if t.Login.CheckedAt != nil {
-				in.CheckedAt = *t.Login.CheckedAt
-			}
-		}
-		listed = append(listed, in)
+	now := s.now()
+	claudeSt, claudeErr := s.Egress.ClaudeCredential(ctx)
+	agySt, agyErr := s.Egress.AgyCredential(ctx)
+	if claudeErr != nil && agyErr != nil {
+		s.log().Warn("could not read harness login status from qits-egress; the next pass tries again")
+		return
 	}
-	if s.logins.reconcile(listed, s.now()) {
+	claudeUnavailable := claudeErr == nil && (!claudeSt.Held || !claudeSt.Usable)
+	agyUnavailable := agyErr == nil && agySt.Held && !agySt.Usable
+	if s.logins.observeEgress(claudeUnavailable, agyUnavailable, now) {
 		s.Agents.LoginsChanged()
+	}
+	if s.LoginIssues != nil {
+		if err := s.LoginIssues.Sweep(ctx, now); err != nil {
+			s.log().Warn("could not sweep login issues; the next pass tries again", "error", err)
+		}
 	}
 }
 

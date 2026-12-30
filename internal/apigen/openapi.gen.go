@@ -503,7 +503,6 @@ type AvailableHarnessesAgentsItem struct{ isAvailableHarnessesAgentsItem string 
 // The values of AvailableHarnessesAgentsItem. There are no others: the zero AvailableHarnessesAgentsItem is no value, and is not written.
 var (
 	AvailableHarnessesAgentsItemClaude = AvailableHarnessesAgentsItem{"CLAUDE"}
-	AvailableHarnessesAgentsItemKimi   = AvailableHarnessesAgentsItem{"KIMI"}
 	AvailableHarnessesAgentsItemAgy    = AvailableHarnessesAgentsItem{"AGY"}
 )
 
@@ -512,8 +511,6 @@ func ParseAvailableHarnessesAgentsItem(s string) (AvailableHarnessesAgentsItem, 
 	switch s {
 	case "CLAUDE":
 		return AvailableHarnessesAgentsItemClaude, nil
-	case "KIMI":
-		return AvailableHarnessesAgentsItemKimi, nil
 	case "AGY":
 		return AvailableHarnessesAgentsItemAgy, nil
 	}
@@ -546,7 +543,6 @@ type AvailableHarnessesDefaultAgent struct{ isAvailableHarnessesDefaultAgent str
 // The values of AvailableHarnessesDefaultAgent. There are no others: the zero AvailableHarnessesDefaultAgent is no value, and is not written.
 var (
 	AvailableHarnessesDefaultAgentClaude = AvailableHarnessesDefaultAgent{"CLAUDE"}
-	AvailableHarnessesDefaultAgentKimi   = AvailableHarnessesDefaultAgent{"KIMI"}
 	AvailableHarnessesDefaultAgentAgy    = AvailableHarnessesDefaultAgent{"AGY"}
 )
 
@@ -555,8 +551,6 @@ func ParseAvailableHarnessesDefaultAgent(s string) (AvailableHarnessesDefaultAge
 	switch s {
 	case "CLAUDE":
 		return AvailableHarnessesDefaultAgentClaude, nil
-	case "KIMI":
-		return AvailableHarnessesDefaultAgentKimi, nil
 	case "AGY":
 		return AvailableHarnessesDefaultAgentAgy, nil
 	}
@@ -683,7 +677,6 @@ type HarnessCapabilitiesHarness struct{ isHarnessCapabilitiesHarness string }
 // The values of HarnessCapabilitiesHarness. There are no others: the zero HarnessCapabilitiesHarness is no value, and is not written.
 var (
 	HarnessCapabilitiesHarnessClaude = HarnessCapabilitiesHarness{"CLAUDE"}
-	HarnessCapabilitiesHarnessKimi   = HarnessCapabilitiesHarness{"KIMI"}
 	HarnessCapabilitiesHarnessAgy    = HarnessCapabilitiesHarness{"AGY"}
 )
 
@@ -692,8 +685,6 @@ func ParseHarnessCapabilitiesHarness(s string) (HarnessCapabilitiesHarness, erro
 	switch s {
 	case "CLAUDE":
 		return HarnessCapabilitiesHarnessClaude, nil
-	case "KIMI":
-		return HarnessCapabilitiesHarnessKimi, nil
 	case "AGY":
 		return HarnessCapabilitiesHarnessAgy, nil
 	}
@@ -935,7 +926,6 @@ type AgentHarness struct{ isAgentHarness string }
 // The values of AgentHarness. There are no others: the zero AgentHarness is no value, and is not written.
 var (
 	AgentHarnessClaude = AgentHarness{"CLAUDE"}
-	AgentHarnessKimi   = AgentHarness{"KIMI"}
 	AgentHarnessAgy    = AgentHarness{"AGY"}
 )
 
@@ -944,8 +934,6 @@ func ParseAgentHarness(s string) (AgentHarness, error) {
 	switch s {
 	case "CLAUDE":
 		return AgentHarnessClaude, nil
-	case "KIMI":
-		return AgentHarnessKimi, nil
 	case "AGY":
 		return AgentHarnessAgy, nil
 	}
@@ -970,6 +958,187 @@ func (e AgentHarness) MarshalText() ([]byte, error) {
 func (e *AgentHarness) UnmarshalText(text []byte) (err error) {
 	*e, err = ParseAgentHarness(string(text))
 	return err
+}
+
+// SignInHarness is the document's schema.
+type SignInHarness struct{ isSignInHarness string }
+
+// The values of SignInHarness. There are no others: the zero SignInHarness is no value, and is not written.
+var (
+	SignInHarnessClaude = SignInHarness{"claude"}
+	SignInHarnessAgy    = SignInHarness{"agy"}
+)
+
+// ParseSignInHarness is the SignInHarness that s names, or an *apicall.EnumError.
+func ParseSignInHarness(s string) (SignInHarness, error) {
+	switch s {
+	case "claude":
+		return SignInHarnessClaude, nil
+	case "agy":
+		return SignInHarnessAgy, nil
+	}
+	return SignInHarness{}, &apicall.EnumError{Enum: "SignInHarness", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero SignInHarness.
+func (e SignInHarness) String() string { return e.isSignInHarness }
+
+// IsZero reports whether e is no value.
+func (e SignInHarness) IsZero() bool { return e == SignInHarness{} }
+
+// MarshalText refuses the zero SignInHarness.
+func (e SignInHarness) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "SignInHarness"}
+	}
+	return []byte(e.isSignInHarness), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *SignInHarness) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseSignInHarness(string(text))
+	return err
+}
+
+// HarnessLoginState is the document's schema.
+type HarnessLoginState struct{ isHarnessLoginState string }
+
+// The values of HarnessLoginState. There are no others: the zero HarnessLoginState is no value, and is not written.
+var (
+	HarnessLoginStateOk          = HarnessLoginState{"OK"}
+	HarnessLoginStateExpiring    = HarnessLoginState{"EXPIRING"}
+	HarnessLoginStateFailed      = HarnessLoginState{"FAILED"}
+	HarnessLoginStateMissing     = HarnessLoginState{"MISSING"}
+	HarnessLoginStateUnavailable = HarnessLoginState{"UNAVAILABLE"}
+)
+
+// ParseHarnessLoginState is the HarnessLoginState that s names, or an *apicall.EnumError.
+func ParseHarnessLoginState(s string) (HarnessLoginState, error) {
+	switch s {
+	case "OK":
+		return HarnessLoginStateOk, nil
+	case "EXPIRING":
+		return HarnessLoginStateExpiring, nil
+	case "FAILED":
+		return HarnessLoginStateFailed, nil
+	case "MISSING":
+		return HarnessLoginStateMissing, nil
+	case "UNAVAILABLE":
+		return HarnessLoginStateUnavailable, nil
+	}
+	return HarnessLoginState{}, &apicall.EnumError{Enum: "HarnessLoginState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero HarnessLoginState.
+func (e HarnessLoginState) String() string { return e.isHarnessLoginState }
+
+// IsZero reports whether e is no value.
+func (e HarnessLoginState) IsZero() bool { return e == HarnessLoginState{} }
+
+// MarshalText refuses the zero HarnessLoginState.
+func (e HarnessLoginState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "HarnessLoginState"}
+	}
+	return []byte(e.isHarnessLoginState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *HarnessLoginState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseHarnessLoginState(string(text))
+	return err
+}
+
+// HarnessLoginStatus is the document's schema.
+type HarnessLoginStatus struct {
+	Harness          SignInHarness     `json:"harness"`
+	Held             bool              `json:"held"`
+	Usable           bool              `json:"usable"`
+	State            HarnessLoginState `json:"state"`
+	ExpiresAt        *time.Time        `json:"expiresAt"`
+	RefreshExpiresAt *time.Time        `json:"refreshExpiresAt"`
+	IDTokenEmail     *string           `json:"idTokenEmail"`
+	Source           *string           `json:"source"`
+	UpdatedAt        *time.Time        `json:"updatedAt"`
+	LastRefreshAt    *time.Time        `json:"lastRefreshAt"`
+	LastRefreshError *string           `json:"lastRefreshError"`
+	ActiveSignInID   *string           `json:"activeSignInId"`
+}
+
+// HarnessLoginsResponse is the document's schema.
+type HarnessLoginsResponse struct {
+	Logins []HarnessLoginStatus `json:"logins"`
+}
+
+// StartSignInRequest is the document's schema.
+type StartSignInRequest struct {
+	Harness SignInHarness `json:"harness"`
+	Renew   *bool         `json:"renew,omitempty"`
+}
+
+// SubmitSignInCodeRequest is the document's schema.
+type SubmitSignInCodeRequest struct {
+	Code string `json:"code"`
+}
+
+// SignInState is the document's schema.
+type SignInState struct{ isSignInState string }
+
+// The values of SignInState. There are no others: the zero SignInState is no value, and is not written.
+var (
+	SignInStateStarting     = SignInState{"STARTING"}
+	SignInStateAwaitingCode = SignInState{"AWAITING_CODE"}
+	SignInStateCompleted    = SignInState{"COMPLETED"}
+	SignInStateFailed       = SignInState{"FAILED"}
+	SignInStateCancelled    = SignInState{"CANCELLED"}
+)
+
+// ParseSignInState is the SignInState that s names, or an *apicall.EnumError.
+func ParseSignInState(s string) (SignInState, error) {
+	switch s {
+	case "STARTING":
+		return SignInStateStarting, nil
+	case "AWAITING_CODE":
+		return SignInStateAwaitingCode, nil
+	case "COMPLETED":
+		return SignInStateCompleted, nil
+	case "FAILED":
+		return SignInStateFailed, nil
+	case "CANCELLED":
+		return SignInStateCancelled, nil
+	}
+	return SignInState{}, &apicall.EnumError{Enum: "SignInState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero SignInState.
+func (e SignInState) String() string { return e.isSignInState }
+
+// IsZero reports whether e is no value.
+func (e SignInState) IsZero() bool { return e == SignInState{} }
+
+// MarshalText refuses the zero SignInState.
+func (e SignInState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "SignInState"}
+	}
+	return []byte(e.isSignInState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *SignInState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseSignInState(string(text))
+	return err
+}
+
+// SignInStatus is the document's schema.
+type SignInStatus struct {
+	SignInID  string        `json:"signInId"`
+	Harness   SignInHarness `json:"harness"`
+	State     SignInState   `json:"state"`
+	URL       *string       `json:"url"`
+	Detail    *string       `json:"detail"`
+	StartedAt time.Time     `json:"startedAt"`
+	UpdatedAt time.Time     `json:"updatedAt"`
 }
 
 // AgentImage is the document's schema.
@@ -8027,6 +8196,194 @@ func ReleaseWorkerMemory413(body APIError) ReleaseWorkerMemoryAnswer {
 	return ReleaseWorkerMemoryAnswer{apicall.JSON(413, body)}
 }
 
+// OpListLogins is the operation listLogins.
+var OpListLogins = apicall.Operation{ID: "listLogins", Pattern: "GET /workspaces/api/logins"}
+
+// ListLoginsCall is a call of listLogins.
+type ListLoginsCall struct{ isListLoginsCall apicall.Call }
+
+// ListLoginsAnswer is an answer of listLogins. Only the functions below make one.
+type ListLoginsAnswer struct{ isListLoginsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListLoginsAnswer) With(name, value string) ListLoginsAnswer {
+	return ListLoginsAnswer{a.isListLoginsAnswer.With(name, value)}
+}
+
+// ListLogins200 answers 200. OK
+func ListLogins200(body HarnessLoginsResponse) ListLoginsAnswer {
+	return ListLoginsAnswer{apicall.JSON(200, body)}
+}
+
+// ListLogins401 answers 401. Not Authorized
+func ListLogins401() ListLoginsAnswer { return ListLoginsAnswer{apicall.Empty(401)} }
+
+// ListLogins403 answers 403. Not Allowed
+func ListLogins403() ListLoginsAnswer { return ListLoginsAnswer{apicall.Empty(403)} }
+
+// OpStartSignIn is the operation startSignIn.
+var OpStartSignIn = apicall.Operation{ID: "startSignIn", Pattern: "POST /workspaces/api/sign-ins"}
+
+// StartSignInCall is a call of startSignIn.
+type StartSignInCall struct{ isStartSignInCall apicall.Call }
+
+// Body is the call's body, of at most limit bytes.
+func (c StartSignInCall) Body(limit int64) (StartSignInRequest, error) {
+	return apicall.Body[StartSignInRequest](c.isStartSignInCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c StartSignInCall) ContentType() string { return c.isStartSignInCall.ContentType() }
+
+// StartSignInAnswer is an answer of startSignIn. Only the functions below make one.
+type StartSignInAnswer struct{ isStartSignInAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a StartSignInAnswer) With(name, value string) StartSignInAnswer {
+	return StartSignInAnswer{a.isStartSignInAnswer.With(name, value)}
+}
+
+// StartSignIn202 answers 202. Sign-in started
+func StartSignIn202(body SignInStatus) StartSignInAnswer {
+	return StartSignInAnswer{apicall.JSON(202, body)}
+}
+
+// StartSignIn400 answers 400. Invalid harness
+func StartSignIn400(body APIError) StartSignInAnswer {
+	return StartSignInAnswer{apicall.JSON(400, body)}
+}
+
+// StartSignIn409 answers 409. A sign-in is already running for this harness
+func StartSignIn409(body APIError) StartSignInAnswer {
+	return StartSignInAnswer{apicall.JSON(409, body)}
+}
+
+// StartSignIn503 answers 503. No healthy Docker node available
+func StartSignIn503(body APIError) StartSignInAnswer {
+	return StartSignInAnswer{apicall.JSON(503, body)}
+}
+
+// StartSignIn401 answers 401. Not Authorized
+func StartSignIn401() StartSignInAnswer { return StartSignInAnswer{apicall.Empty(401)} }
+
+// StartSignIn403 answers 403. Not Allowed
+func StartSignIn403() StartSignInAnswer { return StartSignInAnswer{apicall.Empty(403)} }
+
+// OpGetSignIn is the operation getSignIn.
+var OpGetSignIn = apicall.Operation{ID: "getSignIn", Pattern: "GET /workspaces/api/sign-ins/{signInId}"}
+
+// GetSignInCall is a call of getSignIn.
+type GetSignInCall struct{ isGetSignInCall apicall.Call }
+
+// SignInID is the path parameter signInId.
+func (c GetSignInCall) SignInID() string { return c.isGetSignInCall.Text("path", "signInId") }
+
+// GetSignInAnswer is an answer of getSignIn. Only the functions below make one.
+type GetSignInAnswer struct{ isGetSignInAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetSignInAnswer) With(name, value string) GetSignInAnswer {
+	return GetSignInAnswer{a.isGetSignInAnswer.With(name, value)}
+}
+
+// GetSignIn200 answers 200. OK
+func GetSignIn200(body SignInStatus) GetSignInAnswer { return GetSignInAnswer{apicall.JSON(200, body)} }
+
+// GetSignIn404 answers 404. Sign-in not found
+func GetSignIn404(body APIError) GetSignInAnswer { return GetSignInAnswer{apicall.JSON(404, body)} }
+
+// GetSignIn401 answers 401. Not Authorized
+func GetSignIn401() GetSignInAnswer { return GetSignInAnswer{apicall.Empty(401)} }
+
+// GetSignIn403 answers 403. Not Allowed
+func GetSignIn403() GetSignInAnswer { return GetSignInAnswer{apicall.Empty(403)} }
+
+// OpCancelSignIn is the operation cancelSignIn.
+var OpCancelSignIn = apicall.Operation{ID: "cancelSignIn", Pattern: "DELETE /workspaces/api/sign-ins/{signInId}"}
+
+// CancelSignInCall is a call of cancelSignIn.
+type CancelSignInCall struct{ isCancelSignInCall apicall.Call }
+
+// SignInID is the path parameter signInId.
+func (c CancelSignInCall) SignInID() string { return c.isCancelSignInCall.Text("path", "signInId") }
+
+// CancelSignInAnswer is an answer of cancelSignIn. Only the functions below make one.
+type CancelSignInAnswer struct{ isCancelSignInAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a CancelSignInAnswer) With(name, value string) CancelSignInAnswer {
+	return CancelSignInAnswer{a.isCancelSignInAnswer.With(name, value)}
+}
+
+// CancelSignIn202 answers 202. Sign-in cancelled
+func CancelSignIn202(body SignInStatus) CancelSignInAnswer {
+	return CancelSignInAnswer{apicall.JSON(202, body)}
+}
+
+// CancelSignIn404 answers 404. Sign-in not found
+func CancelSignIn404(body APIError) CancelSignInAnswer {
+	return CancelSignInAnswer{apicall.JSON(404, body)}
+}
+
+// CancelSignIn401 answers 401. Not Authorized
+func CancelSignIn401() CancelSignInAnswer { return CancelSignInAnswer{apicall.Empty(401)} }
+
+// CancelSignIn403 answers 403. Not Allowed
+func CancelSignIn403() CancelSignInAnswer { return CancelSignInAnswer{apicall.Empty(403)} }
+
+// OpSubmitSignInCode is the operation submitSignInCode.
+var OpSubmitSignInCode = apicall.Operation{ID: "submitSignInCode", Pattern: "POST /workspaces/api/sign-ins/{signInId}/code"}
+
+// SubmitSignInCodeCall is a call of submitSignInCode.
+type SubmitSignInCodeCall struct{ isSubmitSignInCodeCall apicall.Call }
+
+// SignInID is the path parameter signInId.
+func (c SubmitSignInCodeCall) SignInID() string {
+	return c.isSubmitSignInCodeCall.Text("path", "signInId")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c SubmitSignInCodeCall) Body(limit int64) (SubmitSignInCodeRequest, error) {
+	return apicall.Body[SubmitSignInCodeRequest](c.isSubmitSignInCodeCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c SubmitSignInCodeCall) ContentType() string { return c.isSubmitSignInCodeCall.ContentType() }
+
+// SubmitSignInCodeAnswer is an answer of submitSignInCode. Only the functions below make one.
+type SubmitSignInCodeAnswer struct{ isSubmitSignInCodeAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a SubmitSignInCodeAnswer) With(name, value string) SubmitSignInCodeAnswer {
+	return SubmitSignInCodeAnswer{a.isSubmitSignInCodeAnswer.With(name, value)}
+}
+
+// SubmitSignInCode202 answers 202. Code accepted
+func SubmitSignInCode202(body SignInStatus) SubmitSignInCodeAnswer {
+	return SubmitSignInCodeAnswer{apicall.JSON(202, body)}
+}
+
+// SubmitSignInCode400 answers 400. Invalid authorization code
+func SubmitSignInCode400(body APIError) SubmitSignInCodeAnswer {
+	return SubmitSignInCodeAnswer{apicall.JSON(400, body)}
+}
+
+// SubmitSignInCode404 answers 404. Sign-in not found
+func SubmitSignInCode404(body APIError) SubmitSignInCodeAnswer {
+	return SubmitSignInCodeAnswer{apicall.JSON(404, body)}
+}
+
+// SubmitSignInCode409 answers 409. Sign-in is not awaiting a code
+func SubmitSignInCode409(body APIError) SubmitSignInCodeAnswer {
+	return SubmitSignInCodeAnswer{apicall.JSON(409, body)}
+}
+
+// SubmitSignInCode401 answers 401. Not Authorized
+func SubmitSignInCode401() SubmitSignInCodeAnswer { return SubmitSignInCodeAnswer{apicall.Empty(401)} }
+
+// SubmitSignInCode403 answers 403. Not Allowed
+func SubmitSignInCode403() SubmitSignInCodeAnswer { return SubmitSignInCodeAnswer{apicall.Empty(403)} }
+
 // AdhocControllerEndpoints are the operations of the tag Adhoc Controller.
 type AdhocControllerEndpoints interface {
 	// ListAdhocAgents answers GET /workspaces/api/adhoc/agents.
@@ -8885,5 +9242,49 @@ func RegisterWorkerController(mux apicall.Mux, h WorkerControllerEndpoints, gate
 	mux.Handle(OpReleaseWorkerMemory.Pattern, gate(OpReleaseWorkerMemory, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ReleaseWorkerMemory(ctx, ReleaseWorkerMemoryCall{c})
 		return a.isReleaseWorkerMemoryAnswer, err
+	}, options...)))
+}
+
+// SignInControllerEndpoints are the operations of the tag Sign In Controller.
+type SignInControllerEndpoints interface {
+	// ListLogins answers GET /workspaces/api/logins.
+	// Shared harness login status from qits-egress
+	ListLogins(ctx context.Context, call ListLoginsCall) (ListLoginsAnswer, error)
+	// StartSignIn answers POST /workspaces/api/sign-ins.
+	// Start an interactive harness sign-in
+	StartSignIn(ctx context.Context, call StartSignInCall) (StartSignInAnswer, error)
+	// GetSignIn answers GET /workspaces/api/sign-ins/{signInId}.
+	// Read the current status of a sign-in attempt
+	GetSignIn(ctx context.Context, call GetSignInCall) (GetSignInAnswer, error)
+	// CancelSignIn answers DELETE /workspaces/api/sign-ins/{signInId}.
+	// Cancel a running sign-in attempt
+	CancelSignIn(ctx context.Context, call CancelSignInCall) (CancelSignInAnswer, error)
+	// SubmitSignInCode answers POST /workspaces/api/sign-ins/{signInId}/code.
+	// Submit an authorization code to a running sign-in
+	SubmitSignInCode(ctx context.Context, call SubmitSignInCodeCall) (SubmitSignInCodeAnswer, error)
+}
+
+// RegisterSignInController registers them on mux, each behind gate. fail is the body of a 500.
+// options, one at most, say how calls are read and answers written.
+func RegisterSignInController(mux apicall.Mux, h SignInControllerEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
+	mux.Handle(OpListLogins.Pattern, gate(OpListLogins, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListLogins(ctx, ListLoginsCall{c})
+		return a.isListLoginsAnswer, err
+	}, options...)))
+	mux.Handle(OpStartSignIn.Pattern, gate(OpStartSignIn, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.StartSignIn(ctx, StartSignInCall{c})
+		return a.isStartSignInAnswer, err
+	}, options...)))
+	mux.Handle(OpGetSignIn.Pattern, gate(OpGetSignIn, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetSignIn(ctx, GetSignInCall{c})
+		return a.isGetSignInAnswer, err
+	}, options...)))
+	mux.Handle(OpCancelSignIn.Pattern, gate(OpCancelSignIn, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.CancelSignIn(ctx, CancelSignInCall{c})
+		return a.isCancelSignInAnswer, err
+	}, options...)))
+	mux.Handle(OpSubmitSignInCode.Pattern, gate(OpSubmitSignInCode, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.SubmitSignInCode(ctx, SubmitSignInCodeCall{c})
+		return a.isSubmitSignInCodeAnswer, err
 	}, options...)))
 }

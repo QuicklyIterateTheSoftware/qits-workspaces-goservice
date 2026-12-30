@@ -99,10 +99,11 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	if _, err := db.Migrate(ctx, esdb, eventstream.Migrations, db.MigrateOptions{}); err != nil {
 		return err
 	}
-	life, err := lifecycleService(cfg, pool, tokens, trustAnchors(ctx, tokens), log)
+	life, signInSvc, err := lifecycleService(cfg, pool, tokens, trustAnchors(ctx, tokens), log)
 	if err != nil {
 		return err
 	}
+	defer signInSvc.Close(context.Background())
 	hints := hintsFor(life)
 	agentsSvc := agentService(cfg, pool, life, tokens, telemetry.Logger("agents"))
 	agentsSvc.OnChange = agentHints(hints)
@@ -147,6 +148,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	d.Daemons = daemonhost.New(pool, cfg.DaemonAPIToken, telemetry.Logger("daemonhost"))
 	life.UseDaemons(d.Daemons)
 	d.Lifecycle = life
+	d.SignIn = signInSvc
 	agentsSvc.Daemon = agents.DaemonHost{Host: d.Daemons}
 	agentsSvc.TellDaemon = d.Daemons.Registry.Send
 	d.Daemons.Registry.Listen(agentsSvc.Listener())

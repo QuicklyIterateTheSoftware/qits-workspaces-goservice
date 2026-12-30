@@ -451,7 +451,7 @@ is unchanged and stays the default.
     `/workspace` into the project's.
 
   A container keeps the volume it was made with. When an agent's next one has another volume, a Claude session comes back
-  from the held copy (`transcripthost.Restore`); an agent of Kimi or Antigravity starts a new session, as after a move to
+  from the held copy (`transcripthost.Restore`); an agent of Antigravity starts a new session, as after a move to
   another node, and the old one stays readable here.
   **Rolling back** below this version: first end the workspaces of other projects. The version before
   syncs every folder, so with a container on the shared volume it copies the memory of `qits` into that project's rows, and

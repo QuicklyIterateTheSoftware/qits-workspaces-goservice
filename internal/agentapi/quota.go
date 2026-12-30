@@ -54,7 +54,7 @@ func (a API) ListQuotas(ctx context.Context, _ apigen.ListQuotasCall) (apigen.Li
 func (a API) ListQuotaHistory(ctx context.Context, call apigen.ListQuotaHistoryCall) (none apigen.ListQuotaHistoryAnswer, _ error) {
 	harness, err := call.Harness()
 	if err != nil {
-		return apigen.ListQuotaHistory400(apigen.APIError{Message: "harness is CLAUDE, KIMI or AGY"}), nil
+		return apigen.ListQuotaHistory400(apigen.APIError{Message: "harness is CLAUDE or AGY"}), nil
 	}
 	since, err := call.Since()
 	if err != nil {

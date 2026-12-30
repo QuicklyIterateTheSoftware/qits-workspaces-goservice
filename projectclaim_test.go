@@ -13,7 +13,7 @@ func TestAgyTermsToggleIsWired(t *testing.T) {
 	cfg := config.Config{}
 	cfg.Lifecycle.SystemURL = "http://qits-system.dev.internal:8080"
 	tokens := &auth.ClientCredentials{}
-	life, err := lifecycleService(cfg, nil, tokens, nil, slog.New(slog.DiscardHandler))
+	life, _, err := lifecycleService(cfg, nil, tokens, nil, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

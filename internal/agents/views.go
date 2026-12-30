@@ -293,7 +293,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 			AgentID: a.ID.String(), WorkspaceRowID: a.WorkspaceID, RepositoryName: repo.value,
 			RepositoryProjectSlug: repo.project, RepositoryGone: enum.Set(repo.gone),
 			EntityID: a.ItemQualifiedID(), WrapperBranch: deref(a.WrapperBranch),
-			Branches: pushed[a.ID], State: enum.Of(apigen.ParseAgentState, a.State), RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), Admin: a.AdminAgent, Harness: enum.Of(apigen.ParseAgentHarness, a.Harness), SessionID: a.SessionID,
+			Branches: pushed[a.ID], State: enum.Of(apigen.ParseAgentState, a.State), RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), Admin: a.AdminAgent, Harness: harnessOrDefault(a.Harness), SessionID: a.SessionID,
 			EntityTitle: a.EntityTitle, EntityStatus: a.EntityStatus, EntityBlocked: a.EntityBlocked,
 			Activity: enum.Ptr(apigen.ParseAgentActivityState, reported), WaitingSince: a.WaitingSince, LastActivityAt: a.LastActivityAt,
 			MessageUnheard: enum.Set(a.PendingText != nil),
@@ -581,4 +581,11 @@ func (s *Service) isRepositoryOf(ctx context.Context, repositoryID string, proje
 	}
 	r, found, err := s.Repositories.Find(ctx, repositoryID)
 	return found && project.slug == workids.Slug(r.ProjectSlug), err
+}
+
+func harnessOrDefault(raw string) apigen.AgentHarness {
+	if h, err := apigen.ParseAgentHarness(raw); err == nil {
+		return h
+	}
+	return apigen.AgentHarnessClaude
 }

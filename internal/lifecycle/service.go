@@ -115,6 +115,14 @@ type Service struct {
 	// SlotCapacity, when set, reads qits-system's WORKSPACE capacity: the lease targets' part of the
 	// desk's capacity (Capacity).
 	SlotCapacity SlotCapacity
+	// Egress, when set, supplies shared Claude and Antigravity login status from qits-egress (qits-5829).
+	Egress EgressLogins
+	// LoginIssues, when set, opens/resolves qits-projects ISSUEs for qits-egress login outages (qits-5829).
+	LoginIssues LoginIssueSweeper
+	// KeepContainer, when set, reports containers owned by active sign-ins so ReconcileContainers leaves them alone.
+	KeepContainer func(containerID string) bool
+	// CleanupSignIns, when set, reaps orphaned sign-in containers during startup and container reconcile.
+	CleanupSignIns func(ctx context.Context)
 
 	// pause is the wait between two reads of an ending lease; 500ms when zero.
 	pause time.Duration
@@ -202,7 +210,7 @@ func New(s *Service) *Service {
 	s.tokenSince = map[int64]heldToken{}
 	s.refreshedTo = map[string]refreshed{}
 	s.names = map[string]heldName{}
-	s.logins = &Logins{byTarget: map[string]heldLogin{}}
+	s.logins = &Logins{}
 	s.waiting = map[int64]*Process{}
 	s.retryWaiting, s.saidWaiting = map[int64]time.Time{}, map[int64]time.Time{}
 	s.unfilled = map[string]unfilledNode{}

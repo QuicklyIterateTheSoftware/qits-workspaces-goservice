@@ -18,6 +18,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost/daemontest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/egress"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/feed/feedtest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -880,88 +881,59 @@ func TestTheLeaseListener(t *testing.T) {
 	}
 }
 
-// Sign-ins: an ABSENT harness is held since it was first seen, an older
-// report changes nothing, and the reconcile follows the target list.
-func TestLogins(t *testing.T) {
-	e := lt.New(t, "")
-	var login eventstream.Listener
-	for _, x := range e.Service.Listeners() {
-		if x.ConsumerID == lifecycle.LoginListenerID {
-			login = x
-		}
-	}
-	target := uuid.NewString()
-	send := func(claude, at string) {
-		raw, _ := json.Marshal(map[string]any{"targetId": target, "targetName": "node-1", "claude": claude, "kimi": "PRESENT", "checkedAt": at})
-		if err := login.Handle(ctx, nil, eventstream.Frame{ID: uuid.NewString(), Name: "TargetLoginChanged", Payload: string(raw), OccurredAt: time.Now()}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	send("ABSENT", "2026-01-01T00:00:10Z")
-	a, ok := e.Service.Logins().Absent(target, apigen.AgentHarnessClaude.String())
-	if !ok || a.TargetName != "node-1" || a.Harness != "claude" || !a.Since.Equal(time.Date(2026, 1, 1, 0, 0, 10, 0, time.UTC)) {
-		t.Fatalf("absence: %+v %v", a, ok)
-	}
-	send("PRESENT", "2026-01-01T00:00:05Z") // older: ignored
-	if _, ok := e.Service.Logins().Absent(target, apigen.AgentHarnessClaude.String()); !ok {
-		t.Fatal("an older report changed it")
-	}
-	if _, ok := e.Service.Logins().Absent(target, apigen.AgentHarnessKimi.String()); ok {
-		t.Fatal("kimi absent")
-	}
-	if _, ok := e.Service.Logins().Absent(target, apigen.AgentHarnessAgy.String()); ok {
-		t.Fatal("agy absent: a report without the agy field is UNKNOWN, not ABSENT")
-	}
-	// An explicit agy=ABSENT on TargetLoginChanged is recorded under "agy".
-	rawAgy, _ := json.Marshal(map[string]any{"targetId": target, "targetName": "node-1", "claude": "ABSENT", "kimi": "PRESENT", "agy": "ABSENT", "checkedAt": "2026-01-01T00:00:20Z"})
-	if err := login.Handle(ctx, nil, eventstream.Frame{ID: uuid.NewString(), Name: "TargetLoginChanged", Payload: string(rawAgy), OccurredAt: time.Now()}); err != nil {
-		t.Fatal(err)
-	}
-	a, ok = e.Service.Logins().Absent(target, apigen.AgentHarnessAgy.String())
-	if !ok || a.TargetName != "node-1" || a.Harness != "agy" || !a.Since.Equal(time.Date(2026, 1, 1, 0, 0, 20, 0, time.UTC)) {
-		t.Fatalf("agy absence: %+v %v", a, ok)
-	}
-	// ReconcileLogins reads Login.Agy from qits-system's target list too.
-	checkedAt := time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC)
-	e.System.Snapshot(func(s *lt.System) {
-		s.Targets = []leases.Target{{ID: target, Name: "node-1", Login: &leases.Login{Claude: "PRESENT", Kimi: "PRESENT", Agy: "ABSENT", CheckedAt: &checkedAt}}}
-	})
-	e.Service.ReconcileLogins(ctx)
-	if _, ok := e.Service.Logins().Absent(target, apigen.AgentHarnessClaude.String()); ok {
-		t.Fatal("claude still absent after reconcile PRESENT")
-	}
-	if a, ok := e.Service.Logins().Absent(target, apigen.AgentHarnessAgy.String()); !ok || a.Harness != "agy" || !a.Since.Equal(time.Date(2026, 1, 1, 0, 0, 20, 0, time.UTC)) {
-		t.Fatalf("agy absence after reconcile: %+v %v", a, ok)
-	}
-	e.System.Snapshot(func(s *lt.System) { s.Targets = nil })
-	e.Service.ReconcileLogins(ctx)
-	if _, ok := e.Service.Logins().Absent(target, apigen.AgentHarnessAgy.String()); ok {
-		t.Fatal("a target gone from the list still counts")
-	}
-	e.Agents.Read(func(a *lt.Agents) {
-		if a.Logins != 4 {
-			t.Fatalf("logins changed %d times", a.Logins)
-		}
-	})
+type fakeEgressLogins struct {
+	claude egress.ClaudeStatus
+	agy    egress.AgyStatus
 }
 
-// A workspace says the name of its target once qits-system has told it, and the new one after a rename.
-func TestAWorkspaceNamesItsTarget(t *testing.T) {
+func (f *fakeEgressLogins) ClaudeCredential(context.Context) (egress.ClaudeStatus, error) {
+	return f.claude, nil
+}
+func (f *fakeEgressLogins) AgyCredential(context.Context) (egress.AgyStatus, error) {
+	return f.agy, nil
+}
+
+// Sign-ins: ReconcileLogins polls qits-egress for Claude and Antigravity and
+// tracks when a shared login becomes unavailable or healthy again.
+func TestLogins(t *testing.T) {
 	e := lt.New(t, "")
-	w, l := started(t, e)
-	named := func(want string) {
-		t.Helper()
-		got, err := e.Service.Get(ctx, w.ID)
-		if target := row(t, e, w.ID).TargetID; err != nil || target == nil || got.TargetName != want {
-			t.Fatalf("target %v %q (%v), want the name %q", target, got.TargetName, err, want)
+	eg := &fakeEgressLogins{
+		claude: egress.ClaudeStatus{Held: true, Usable: false},
+		agy:    egress.AgyStatus{Held: false, Usable: false},
+	}
+	e.Service.Egress = eg
+	e.Service.ReconcileLogins(ctx)
+	a, ok := e.Service.Logins().Absent("", apigen.AgentHarnessClaude.String())
+	if !ok || a.TargetName != "qits-egress" || a.Harness != "claude" {
+		t.Fatalf("claude absence: %+v %v", a, ok)
+	}
+	if _, ok := e.Service.Logins().Absent("", apigen.AgentHarnessAgy.String()); ok {
+		t.Fatal("unheld agy should not be reported absent")
+	}
+
+	// Agy held but unusable -> absent; claude usable -> cleared.
+	eg.claude = egress.ClaudeStatus{Held: true, Usable: true}
+	eg.agy = egress.AgyStatus{Held: true, Usable: false}
+	e.Service.ReconcileLogins(ctx)
+	if _, ok := e.Service.Logins().Absent("", apigen.AgentHarnessClaude.String()); ok {
+		t.Fatal("claude still absent after becoming usable")
+	}
+	a, ok = e.Service.Logins().Absent("", apigen.AgentHarnessAgy.String())
+	if !ok || a.TargetName != "qits-egress" || a.Harness != "agy" {
+		t.Fatalf("agy absence: %+v %v", a, ok)
+	}
+
+	// Agy usable again -> cleared.
+	eg.agy = egress.AgyStatus{Held: true, Usable: true}
+	e.Service.ReconcileLogins(ctx)
+	if _, ok := e.Service.Logins().Absent("", apigen.AgentHarnessAgy.String()); ok {
+		t.Fatal("agy still absent after becoming usable")
+	}
+	e.Agents.Read(func(a *lt.Agents) {
+		if a.Logins != 3 {
+			t.Fatalf("logins changed %d times, want 3", a.Logins)
 		}
-	}
-	named("")
-	for _, name := range []string{"node-1", "node-one"} {
-		e.System.Snapshot(func(s *lt.System) { s.Targets = []leases.Target{{ID: strings.ToUpper(l.TargetID), Name: name}} })
-		e.Service.ReconcileLogins(ctx)
-		named(name)
-	}
+	})
 }
 
 // A RUNNING lease with stale resolvers on an idle slot is refreshed once per

@@ -48,3 +48,5 @@ contracts:
     qits-toggles-service: { packages: [maven] }
     # The workspace containers on nodes (qits-5341): project nodes, verified in its own release.
     nodes-control-goservice: { packages: [maven] }
+    # Shared harness login status and write-only credential hand-over (qits-5829).
+    qits-egress-service: { packages: [maven] }

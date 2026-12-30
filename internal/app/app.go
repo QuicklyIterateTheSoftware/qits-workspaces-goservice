@@ -20,6 +20,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/feed"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readapi"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/signin"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/transcripthost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
 )
@@ -75,6 +76,8 @@ type Deps struct {
 	Transcripts *transcripthost.Store
 	// Waits is the declared waits (qits-3346): the wait routes are served when it is set.
 	Waits *waits.Service
+	// SignIn is the container-backed harness sign-in plane and live egress login status (qits-5829).
+	SignIn *signin.Service
 }
 
 // Problem is the error body: a message, and a code where the refusal has a

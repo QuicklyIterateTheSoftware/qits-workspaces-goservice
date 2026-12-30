@@ -44,6 +44,19 @@ type Lifecycle struct {
 	// https://release.qits.$QITS_DOMAIN): release-request and branch-delivery
 	// waits read it. qits-projects no longer serves them.
 	ReleaseURL string
+	// EgressURL is qits-egress's origin (QITS_EGRESS_URL, else
+	// https://egress.qits.$QITS_DOMAIN): shared harness login status and
+	// write-only credential hand-over (qits-5829).
+	EgressURL string
+	// SignInMemoryMb is the memory limit in MiB for short-lived sign-in containers
+	// (QITS_WORKSPACES_SIGN_IN_MEMORY_MB, default 1024).
+	SignInMemoryMb int
+	// LoginIssues monitors qits-egress harness login health and files/resolves
+	// qits-projects ISSUEs (qits-5829).
+	LoginIssuesEnabled       bool
+	LoginIssuesProjectSlug   string
+	LoginIssuesConfirm       time.Duration
+	LoginIssuesExpiryWarning time.Duration
 	// DaemonHost is the host a workspace daemon dials home to, under
 	// qits.$QITS_DOMAIN (QITS_WORKSPACES_DAEMON_HOST, default workspaces: this
 	// service's host).
@@ -200,6 +213,9 @@ func loadLifecycle() (Lifecycle, error) {
 	if l.ReleaseURL, err = origin("QITS_WORKSPACES_RELEASE_URL", "release", l.Domain); err != nil {
 		return l, err
 	}
+	if l.EgressURL, err = origin("QITS_EGRESS_URL", "egress", l.Domain); err != nil {
+		return l, err
+	}
 	if l.NodesURL, err = nodesOrigin(l.Domain); err != nil {
 		return l, err
 	}
@@ -211,6 +227,7 @@ func loadLifecycle() (Lifecycle, error) {
 		{"QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB", "3072", &l.ProjectContainerMemoryMb},
 		{"QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB", "10240", &l.WorkerContainerMemoryMb},
 		{"QITS_WORKSPACES_FILL_MEMORY_MB", "1024", &l.FillMemoryMb},
+		{"QITS_WORKSPACES_SIGN_IN_MEMORY_MB", "1024", &l.SignInMemoryMb},
 	} {
 		if *m.to, err = strconv.Atoi(get(m.name, m.byDefault)); err != nil || *m.to < 16 || *m.to > 1048576 {
 			return l, fmt.Errorf("%s: not a number of MiB from 16 to 1048576", m.name)
@@ -243,6 +260,10 @@ func loadLifecycle() (Lifecycle, error) {
 	if l.Telemetry, err = onOff("QITS_WORKSPACES_TELEMETRY_ENABLED", "true"); err != nil {
 		return l, err
 	}
+	if l.LoginIssuesEnabled, err = onOff("QITS_WORKSPACES_LOGIN_ISSUES_ENABLED", "true"); err != nil {
+		return l, err
+	}
+	l.LoginIssuesProjectSlug = get("QITS_WORKSPACES_LOGIN_ISSUES_PROJECT_SLUG", "qits")
 	if v := get("QITS_WORKSPACES_PIDS_LIMIT", ""); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n <= 0 {
@@ -275,6 +296,8 @@ func loadLifecycle() (Lifecycle, error) {
 		{&l.PrepareTimeout, "QITS_WORKSPACES_PREPARE_TIMEOUT", 2 * time.Minute},
 		{&l.FillTimeout, "QITS_WORKSPACES_FILL_TIMEOUT", 8 * time.Minute},
 		{&l.DirectorySweep, "QITS_WORKSPACES_DIRECTORY_SWEEP_INTERVAL", 10 * time.Minute},
+		{&l.LoginIssuesConfirm, "QITS_WORKSPACES_LOGIN_ISSUES_CONFIRM", 10 * time.Minute},
+		{&l.LoginIssuesExpiryWarning, "QITS_WORKSPACES_LOGIN_ISSUES_EXPIRY_WARNING", 72 * time.Hour},
 	} {
 		if *d.to, err = duration(d.name, d.def); err != nil {
 			return l, err

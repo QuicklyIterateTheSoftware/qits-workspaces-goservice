@@ -27,6 +27,20 @@
             "numbers": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "listLogins",
+          "method": "GET",
+          "path": "/workspaces/api/logins",
+          "status": 200,
+          "file": "a-configured-workspace-image/listLogins.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },

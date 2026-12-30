@@ -1221,6 +1221,26 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.LoginIssue",
+      "table": "login_issue",
+      "marking": "technical",
+      "reason": "The open qits-projects ISSUEs filed for qits-egress harness login outages (qits-5829); bookkeeping no API hands out",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.LoginIssueSighting",
+      "table": "login_issue_sighting",
+      "marking": "technical",
+      "reason": "When a qits-egress harness login outage was first sighted, persisted across restarts for the confirmation window (qits-5829); bookkeeping no API hands out",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.PlacementNode",
       "table": "placement_node",
       "marking": "domain",

@@ -197,4 +197,10 @@ var Routes = []Route{
 	// TechnicalProcessEventsController: the server-sent events of one
 	// technical process.
 	op(apigen.OpStreamTechnicalProcess, readers...),
+	// SignInController: /logins and /sign-ins (qits-5829).
+	op(apigen.OpListLogins, readersAndSystem...),
+	op(apigen.OpStartSignIn, Admin, AdminAgent, DeskAdmin, System),
+	op(apigen.OpGetSignIn, readersAndSystem...),
+	op(apigen.OpSubmitSignInCode, Admin, AdminAgent, DeskAdmin, System),
+	op(apigen.OpCancelSignIn, Admin, AdminAgent, DeskAdmin, System),
 }
