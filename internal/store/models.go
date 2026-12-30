@@ -236,6 +236,15 @@ type BranchDeliveryNotice struct {
 	NoticedAt time.Time
 }
 
+type DeskFailure struct {
+	ID          int64
+	WorkspaceID int64
+	FailedAt    time.Time
+	LastAt      time.Time
+	Why         string
+	OverAt      *time.Time
+}
+
 type DeskMemoryWait struct {
 	WorkspaceID int64
 	Since       time.Time

@@ -1181,6 +1181,16 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.DeskFailure",
+      "table": "desk_failure",
+      "marking": "technical",
+      "reason": "When a desk was down through a fault and why, so that one that fails again and again is told of (qits-5837); bookkeeping no API hands out",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.DeskMemoryWait",
       "table": "desk_memory_wait",
       "marking": "technical",

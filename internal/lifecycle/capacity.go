@@ -380,7 +380,7 @@ func (m measured) whole(s *Service, name string) nodeRoom {
 	}
 	r := nodeRoom{free: m.resources[j].Memory.AvailableBytes - m.reserved[name]}
 	if m.targetsErr != nil {
-		r.keeps = "no room is counted: qits-system could not tell the release budget of node " + name + " (" + m.targetsErr.Error() + ")"
+		r.keeps = budgetUnread + name + " (" + m.targetsErr.Error() + ")"
 		return r
 	}
 	id := m.known[i].ID
@@ -452,6 +452,9 @@ func dockerBytes(v string) (int64, bool) {
 	}
 	return n * unit, true
 }
+
+// budgetUnread starts what a node keeps while its release budget is not known.
+const budgetUnread = "no room is counted: qits-system could not tell the release budget of node "
 
 // noRoomOn is the refusal of a start on node when the node, as this service counts it, has no room
 // for a container of size bytes beside what it keeps for qits-system; nil when it has, or when only

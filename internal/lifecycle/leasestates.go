@@ -439,6 +439,7 @@ func (s *Service) awaitDaemon(ctx context.Context, rowID int64, h home) {
 			then = func() { s.awaitDaemon(ctx, rowID, h) }
 			return nil
 		}
+		before := row
 		row.RuntimeStatus = to
 		row.RuntimeError = truncated(errText)
 		if strings.HasPrefix(errText, noDaemonDialed) && row.DaemonConnectedAt != nil {
@@ -458,6 +459,14 @@ func (s *Service) awaitDaemon(ctx context.Context, rowID int64, h home) {
 		if to == apigen.WorkspaceRuntimeStatusRunning.String() && row.ProjectAgents {
 			// Here, as it may fail again before the next look (deskwaits.go).
 			if err := q.EndDeskFailure(ctx, store.EndDeskFailureParams{WorkspaceID: rowID, OverAt: s.now().UTC()}); err != nil {
+				return err
+			}
+			if err := q.EndNotedDeskFailure(ctx, store.EndNotedDeskFailureParams{WorkspaceID: rowID, OverAt: s.now().UTC()}); err != nil {
+				return err
+			}
+		}
+		if to == apigen.WorkspaceRuntimeStatusFailed.String() {
+			if err := s.noteDeskFailure(ctx, q, before, deref(row.RuntimeError)); err != nil {
 				return err
 			}
 		}
