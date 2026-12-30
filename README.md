@@ -335,7 +335,15 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
   - *A daemon that says that its checkout failed* stays connected and never tries it again. So the FAILED row loses its
     token in the same write, the daemon its connection, and a lease ends; the next start replaces a container on a node,
     or the watch stops it. A daemon that said nothing within `QITS_WORKSPACES_PROVISION_TIMEOUT` may still be cloning: it
-    keeps its token and its container for 5 minutes (`QITS_WORKSPACES_LEASELESS_GRACE`), and the tries begin after that.
+    keeps its token and its container for 5 minutes (`QITS_WORKSPACES_LEASELESS_GRACE`) on both homes (nodes and leases)
+    and across a deploy even while the daemon is connected to the other process, so neither process starts over it or
+    requeues its agents meanwhile. If the daemon reports its provision result during those 5 minutes (including on
+    reconnect to another process), a success moves the workspace to RUNNING without restart, and a failure clears its
+    token, drops the daemon, ends its lease (or lets the container watch stop it), and starts the tries at once. If it
+    stays silent for the full 5 minutes, the reconcile clears its token (and deletes it at qits-idp), drops the daemon,
+    ends its lease on qits-system (or lets the watch stop its container on a node), and begins the tries; a container
+    that exits or fails on its node within those 5 minutes clears its token at once. A person's stop always wins in
+    every case.
   - *A work agent that never ran*, also without an instruction, when its item is open. It never ran when its row has
     neither `command_id`, `session_id`, `started_at` nor `last_activity_at`, and no `started_workspace_id` of another
     workspace: that of its own alone is a start whose answer could not be read. Its phase is PROVISIONING, with the

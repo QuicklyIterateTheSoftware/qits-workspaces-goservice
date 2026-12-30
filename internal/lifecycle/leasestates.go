@@ -225,6 +225,9 @@ func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 			a.follow = followStopped
 		}
 	}
+	if !isLive && !row.Adhoc && row.CommissionedTokenID == nil && l.State.Live() && l.State != leases.StateEnding {
+		a.endLease = true
+	}
 	if isNotRecreated(row) && row.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() {
 		row.RuntimeError = nil // it said that the old container runs on (imagefirst.go)
 	}
@@ -522,6 +525,79 @@ func (s *Service) awaitDaemon(ctx context.Context, rowID int64, h home) {
 	}
 }
 
+// provisionedLate applies a daemon's self-provision result that arrived after awaitDaemon gave up waiting
+// (or on a reconnect to another process during the 5-minute grace while the daemon was still cloning, qits-5974).
+func (s *Service) provisionedLate(ctx context.Context, rowID int64, r provisionResult) {
+	if ctx.Err() != nil {
+		return
+	}
+	var written *store.Workspace
+	var h home
+	var token string
+	err := s.tx(ctx, func(q *store.Queries) error {
+		row, err := q.LockWorkspace(ctx, rowID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		h = homeOf(row)
+		if !MayStillClone(row) || h == (home{}) {
+			return nil
+		}
+		before := row
+		if r.ok {
+			row.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String()
+			row.RuntimeError = nil
+			if row.ProjectAgents {
+				if err := q.EndDeskFailure(ctx, store.EndDeskFailureParams{WorkspaceID: rowID, OverAt: s.now().UTC()}); err != nil {
+					return err
+				}
+				if err := q.EndNotedDeskFailure(ctx, store.EndNotedDeskFailureParams{WorkspaceID: rowID, OverAt: s.now().UTC()}); err != nil {
+					return err
+				}
+			}
+		} else {
+			row.RuntimeError = truncated(provisionError(r))
+			token = clearToken(&row)
+			if err := s.noteDeskFailure(ctx, q, before, deref(row.RuntimeError)); err != nil {
+				return err
+			}
+		}
+		written = &row
+		_, err = q.UpdateWorkspace(ctx, updateOf(row))
+		return err
+	})
+	if err != nil {
+		if ctx.Err() == nil {
+			s.log().Warn("applying a late provision result failed", "workspace", rowID, "error", err)
+		}
+		return
+	}
+	if written == nil {
+		return
+	}
+	if r.ok {
+		s.log().Info("a silent workspace daemon finished provisioning within its grace; workspace is running", "workspace", rowID)
+		s.changedHint(written.Repository().Key(), written.ID)
+		s.announceStarted(ctx, *written)
+		s.Agents.Kick()
+		return
+	}
+	s.log().Warn("a silent workspace daemon reported a failed checkout within its grace", "workspace", rowID, "error", deref(written.RuntimeError))
+	s.Registry.Drop(rowID)
+	s.Tokens.Delete(ctx, token)
+	s.changedHint(written.Repository().Key(), written.ID)
+	s.announceFailed(ctx, *written)
+	if h.lease {
+		if err := s.endLease(ctx, *written, h.id.String(), "The workspace did not come up."); err != nil {
+			s.log().Warn("could not end the lease of a workspace whose late provision failed", "workspace", rowID, "error", err)
+		}
+	}
+	s.Agents.Kick()
+}
+
 // startFailed ends the narrated start process, nil when none is told, of a row that did not come up.
 func (s *Service) startFailed(rowID int64, process *Process, why string) {
 	s.forgetStart(rowID, process)
@@ -715,7 +791,10 @@ func (s *Service) endDeadStarts(ctx context.Context, grace time.Duration, now ti
 	var ended []int64
 	for _, row := range rows {
 		id := deref(row.CommissionedTokenID)
-		if id == "" || row.LeaseID != nil || live(row.RuntimeStatus) || s.placingNow(row) != nil {
+		if id == "" || live(row.RuntimeStatus) || s.placingNow(row) != nil {
+			continue
+		}
+		if row.LeaseID != nil && (row.Adhoc || row.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String()) {
 			continue
 		}
 		held, ok := s.tokenSince[row.ID]
@@ -723,7 +802,48 @@ func (s *Service) endDeadStarts(ctx context.Context, grace time.Duration, now ti
 			held = heldToken{id: id, since: now}
 		}
 		seen[row.ID] = held
-		if now.Before(held.since.Add(grace)) || now.Before(held.since.Add(s.deadStartGrace(ctx, row.ID, grace))) {
+		if s.AwaitsLateDaemon(row) || now.Before(held.since.Add(grace)) || now.Before(held.since.Add(s.deadStartGrace(ctx, row.ID, grace))) {
+			continue
+		}
+		if row.LeaseID != nil {
+			leaseID := *row.LeaseID
+			var cleared bool
+			var written store.Workspace
+			err := s.tx(ctx, func(q *store.Queries) error {
+				w, err := q.LockWorkspace(ctx, row.ID)
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				if w.Status != apigen.WorkspaceStatusActive.String() || w.Adhoc ||
+					w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() ||
+					w.LeaseID == nil || *w.LeaseID != leaseID ||
+					deref(w.CommissionedTokenID) != id {
+					return nil
+				}
+				clearToken(&w)
+				written = w
+				cleared = true
+				_, err = q.UpdateWorkspace(ctx, updateOf(w))
+				return err
+			})
+			if err != nil {
+				s.log().Warn("could not end a dead start on a lease; the next pass tries again", "workspace", row.ID, "lease", leaseID, "error", err)
+				continue
+			}
+			delete(seen, row.ID)
+			if cleared {
+				s.log().Warn("a workspace's daemon did not finish provisioning; ending its lease", "workspace", row.ID, "lease", leaseID)
+				s.Registry.Drop(row.ID)
+				s.Tokens.Delete(ctx, id)
+				s.changedHint(written.Repository().Key(), written.ID)
+				ended = append(ended, row.ID)
+				if err := s.endLease(ctx, written, leaseID.String(), "The workspace did not come up."); err != nil {
+					s.log().Warn("could not end the lease of a dead start; the next pass tries again", "workspace", row.ID, "lease", leaseID, "error", err)
+				}
+			}
 			continue
 		}
 		why := deref(row.RuntimeError)
@@ -737,6 +857,9 @@ func (s *Service) endDeadStarts(ctx context.Context, grace time.Duration, now ti
 		}
 		delete(seen, row.ID)
 		if found == startOurs {
+			if row.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() {
+				s.Registry.Drop(row.ID)
+			}
 			s.log().Warn("a workspace's start died before it had a lease", "workspace", row.ID, "runtime", row.RuntimeStatus)
 			ended = append(ended, row.ID)
 		}
@@ -777,6 +900,9 @@ func endReason(row store.Workspace, l leases.Lease) string {
 	}
 	if l.State == leases.StateExited {
 		return "the container exited, so its lease ends"
+	}
+	if l.State.Live() {
+		return "The workspace did not come up."
 	}
 	return "the target failed the lease"
 }

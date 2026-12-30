@@ -158,12 +158,12 @@ type Service struct {
 	Settings config.Agents
 	// Domain is QITS_DOMAIN: the agents' Git identity is agent-<id>@qits.<domain>.
 	// A blank or local one mints no agent token, as there is no edge.
-	Domain         string
-	DB             DB
-	Lifecycle      Lifecycle
-	Repositories   lifecycle.Repositories
-	Projects       Projects
-	Daemon         Daemon
+	Domain       string
+	DB           DB
+	Lifecycle    Lifecycle
+	Repositories lifecycle.Repositories
+	Projects     Projects
+	Daemon       Daemon
 	Tokens       Tokens
 	// TellDaemon sends a frame to a workspace's daemon; nil: none is sent.
 	TellDaemon             func(ctx context.Context, rowID int64, m daemonproto.Message) error
@@ -451,6 +451,12 @@ func (s *Service) daemonLive(rowID int64) bool {
 // awaitsLateDaemon is Lifecycle.AwaitsLateDaemon.
 func (s *Service) awaitsLateDaemon(w store.Workspace) bool {
 	return s.Lifecycle != nil && s.Lifecycle.AwaitsLateDaemon(w)
+}
+
+// holdsForDaemon tells whether the workspace's daemon may still connect late or finish cloning
+// (qits-5438, qits-5974): neither process starts a new container over it or requeues its agents.
+func (s *Service) holdsForDaemon(w store.Workspace) bool {
+	return s.awaitsLateDaemon(w) || lifecycle.MayStillClone(w)
 }
 
 func (s *Service) isStarted(id uuid.UUID) bool {

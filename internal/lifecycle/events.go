@@ -231,7 +231,7 @@ func (s *Service) awaitProvision(ctx context.Context, rowID int64) (*provisionSl
 		slot.failed = !r.ok
 		return slot, provisionError(r)
 	case <-time.After(total):
-		return slot, fmt.Sprintf("workspace-daemon self-provision failed: no result within %dms", total.Milliseconds())
+		return slot, fmt.Sprintf("%s%dms", noProvisionResult, total.Milliseconds())
 	}
 }
 
@@ -282,11 +282,20 @@ func (s *Service) ProvisionLine(rowID int64, line string) {
 
 // Provisioned is the daemon's self-provision result.
 func (s *Service) Provisioned(rowID int64, ok bool, message string) {
+	r := provisionResult{ok: ok, message: message}
 	s.mu.Lock()
 	slot := s.provisions[rowID]
+	unwaited := slot == nil || (!slot.waited && !slot.started)
 	s.mu.Unlock()
 	if slot != nil {
-		slot.say(provisionResult{ok: ok, message: message})
+		slot.say(r)
+	}
+	if unwaited {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.provisionedLate(s.background(), rowID, r)
+		}()
 	}
 }
 

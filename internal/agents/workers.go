@@ -858,6 +858,9 @@ func (s *Service) workerSlotFor(ctx context.Context, a store.AgentWorktree) *int
 		if row.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || mayHoldWorktree(a, row.ID) {
 			return &row.ID
 		}
+		if s.holdsForDaemon(*row) {
+			return nil
+		}
 		if s.othersWorkedIn(ctx, a.ID, row.ID) {
 			return nil // it is started again for them, and this one waits for it
 		}
