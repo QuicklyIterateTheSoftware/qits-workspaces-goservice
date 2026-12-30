@@ -34,6 +34,7 @@ import (
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readapi"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/signin"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/transcripthost"
@@ -316,6 +317,7 @@ func newBackend(t testing.TB, idp *testkit.Idp, systemDown bool) *backend {
 		WorkItems: b.work, Lifecycles: b.work, ProjectSlug: b.items.ProjectSlug, Twins: fakeTwins{b.agents, b.items}, Resolver: b.lookups, Settings: waits.DefaultSettings, Log: log})
 	b.agents.Waits = d.Waits
 	d.Daemons = daemonhost.New(b.pool, d.Config.DaemonAPIToken, log)
+	d.SignIn = &signin.Service{Domain: "example.test", Log: log}
 	b.deps = d
 	b.handler = server.New(d, &health.Registry{})
 	return b

@@ -224,7 +224,7 @@ func TestAgentChecks(t *testing.T) {
 	a := newAgent(t, q, "w1", 1)
 
 	_, err := q.InsertAgent(ctx, store.InsertAgentParams{ID: uuid.New(), RepositoryID: "wrapper",
-		WorkID: ptr("w1"), WrapperBranch: ptr("b"), Harness: apigen.AgentHarnessKimi.String(), CreatedAt: at(2)})
+		WorkID: ptr("w1"), WrapperBranch: ptr("b"), Harness: apigen.AgentHarnessAgy.String(), CreatedAt: at(2)})
 	refused(t, "a second ACTIVE agent of a work item", err, uniqueViolation, "uq_agent_worktree_active_work")
 	_, err = q.InsertAgent(ctx, store.InsertAgentParams{ID: uuid.New(), RepositoryID: "wrapper",
 		WorkID: ptr("w-agy"), WrapperBranch: ptr("b-agy"), Harness: apigen.AgentHarnessAgy.String(), CreatedAt: at(2)})

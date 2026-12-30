@@ -266,7 +266,7 @@ func (s *Service) workerView(ctx context.Context, w store.Worker) (Worker, error
 	if err != nil {
 		return Worker{}, err
 	}
-	v := Worker{ID: a.ID.String(), Name: deref(a.AgentName), Harness: enum.Of(apigen.ParseAgentHarness, a.Harness), State: workerState(w), CreatedAt: w.CreatedAt, CreatedBy: w.CreatedBy,
+	v := Worker{ID: a.ID.String(), Name: deref(a.AgentName), Harness: harnessOrDefault(a.Harness), State: workerState(w), CreatedAt: w.CreatedAt, CreatedBy: w.CreatedBy,
 		WorkingAt: w.WorkingAt, EndingAt: w.EndingAt, EndingBy: w.EndingBy, EndingReason: w.EndingReason, HeldBecause: w.HeldBecause,
 		LeftOver: w.LeftOver, EndedAt: w.EndedAt, OpenItems: []string{}, WorkspaceID: w.WorkspaceID,
 		RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), WaitingSince: a.WaitingSince, LastActivityAt: a.LastActivityAt,

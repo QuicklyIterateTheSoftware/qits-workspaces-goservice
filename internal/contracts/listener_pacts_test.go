@@ -68,9 +68,8 @@ func deliver(ctx context.Context, l eventstream.Listener, name string, payload [
 }
 
 // systemListenersPact is what the lifecycle's listeners read of qits-system's
-// TargetLeaseChanged (targetevents.LeaseChanged, then onLeaseChanged's lease)
-// and TargetLoginChanged (onLoginChanged). The lease listener selects this
-// service's WORKSPACE leases, so ownerApp and slotType are bound exactly.
+// TargetLeaseChanged (targetevents.LeaseChanged, then onLeaseChanged's lease).
+// The lease listener selects this service's WORKSPACE leases, so ownerApp and slotType are bound exactly.
 func systemListenersPact(t *testing.T, lb *listenerBackend) contracts.ConsumerPact {
 	gm := contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice")
 	lease := func(ctx context.Context, payload []byte) error {
@@ -82,24 +81,6 @@ func systemListenersPact(t *testing.T, lb *listenerBackend) contracts.ConsumerPa
 			Consumes: []string{"leaseId", "ownerApp", "ownerRef", "slotType", "targetId", "state", "exitCode", "detail", "oomKills", "oomScope"},
 			Exact:    []string{"ownerApp", "slotType"},
 			Handle:   lease,
-		},
-		contracts.GoldenEvent{
-			Event: targetevents.NameTargetLoginChanged, Scenario: "login-lost", Listener: lifecycle.LoginListenerID,
-			Consumes: []string{"targetId", "targetName", "claude", "kimi", "agy", "checkedAt"},
-			Handle: func(ctx context.Context, payload []byte) error {
-				var sent struct{ TargetID string }
-				if err := json.Unmarshal(payload, &sent); err != nil {
-					return err
-				}
-				life := lb.get().life.Service
-				if err := deliver(ctx, listenerNamed(t, life.Listeners(), lifecycle.LoginListenerID), targetevents.NameTargetLoginChanged, payload); err != nil {
-					return err
-				}
-				if _, absent := life.Logins().Absent(sent.TargetID, "CLAUDE"); !absent {
-					return fmt.Errorf("the lost sign-in of target %s is not held", sent.TargetID)
-				}
-				return nil
-			},
 		},
 	)
 }

@@ -8,6 +8,7 @@ package contracts_test
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"github.com/pact-foundation/pact-go/v2/models"
 	"github.com/pact-foundation/pact-go/v2/provider"
 	certificatesgoldenmasters "qits.wohlben.eu/qits-certificates-golden-masters"
+	egressgoldenmasters "qits.wohlben.eu/qits-egress-golden-masters"
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	idpgoldenmasters "qits.wohlben.eu/qits-idp-golden-masters"
@@ -36,6 +38,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	bt "qits.wohlben.eu/qits-workspaces-goservice/internal/branches/branchestest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/certificate"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/egress"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/readableids"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/server"
@@ -160,7 +163,6 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			Newest: eventstream.PactNewest, After: eventstream.PactAfter, PageSize: eventstream.PactPageSize,
 			Listeners: []contracts.CatchUpListener{
 				{ConsumerID: lifecycle.LeaseListenerID, Names: []string{targetevents.NameTargetLeaseChanged}},
-				{ConsumerID: lifecycle.LoginListenerID, Names: []string{targetevents.NameTargetLoginChanged}},
 				{ConsumerID: agents.DeskMentionsID, Names: []string{agents.NameEntityCommented}},
 				// The review-thread notices (qits-3639).
 				{ConsumerID: agents.ThreadNoticesID, Names: []string{agents.NameThreadCommented}},
@@ -184,6 +186,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		tokensPact(t),
 		lookbackPact(t),
 		projectsPact(t),
+		egressPact(t),
 		releasePact(t),
 		githostPact(t),
 		// Its path names the slug: so qits-toggles knows that the toggle is used (qits-5400).
@@ -201,6 +204,93 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		idpListenersPact(t, lb),
 	)
 }
+
+// egressPact covers the write-only credential hand-over and non-secret metadata
+// calls to qits-egress-service (qits-5829).
+func egressPact(t *testing.T) contracts.ConsumerPact {
+	gm := contracts.MustReadGoldenMasters(t, egressgoldenmasters.FS, "qits-egress-service")
+	withAuth := func(authHeader string) *http.Client {
+		return &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			req := r.Clone(r.Context())
+			if authHeader != "" {
+				req.Header.Set("Authorization", authHeader)
+			}
+			return http.DefaultTransport.RoundTrip(req)
+		})}
+	}
+	return gm.Pact(t, "qits-workspaces-goservice", nil,
+		contracts.GoldenRow{
+			Trigger:        contracts.OnOperation("listLogins"),
+			State:          "a claude credential is held",
+			OperationID:    "getClaudeCredential",
+			Client:         "internal/egress.Client.get",
+			RequestHeaders: map[string]string{"Authorization": "{authorization}"},
+			Consumes:       []string{"held", "usable", "expiresAt", "refreshExpiresAt", "source", "updatedAt", "lastRefreshAt", "lastRefreshError"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c := &egress.Client{BaseURL: base, HTTP: withAuth(op.Params["authorization"])}
+				st, err := c.ClaudeCredential(ctx)
+				if err != nil {
+					return err
+				}
+				if !st.Held {
+					return fmt.Errorf("expected held claude credential, got %+v", st)
+				}
+				return nil
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:        contracts.OnOperation("listLogins"),
+			State:          "an agy credential is held",
+			OperationID:    "getAgyCredential",
+			Client:         "internal/egress.Client.get",
+			RequestHeaders: map[string]string{"Authorization": "{authorization}"},
+			Consumes:       []string{"held", "usable", "expiresAt", "idTokenEmail", "source", "updatedAt", "lastRefreshAt", "lastRefreshError"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c := &egress.Client{BaseURL: base, HTTP: withAuth(op.Params["authorization"])}
+				st, err := c.AgyCredential(ctx)
+				if err != nil {
+					return err
+				}
+				if !st.Held {
+					return fmt.Errorf("expected held agy credential, got %+v", st)
+				}
+				return nil
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:        contracts.OnOperation("startSignIn"),
+			State:          "no claude credential is held",
+			OperationID:    "putClaudeCredential",
+			Client:         "internal/egress.Client.putReplace",
+			RequestHeaders: map[string]string{"Authorization": "{authorization}"},
+			Query:          map[string]string{"mode": "replace"},
+			Body:           json.RawMessage(`{"accessToken":"contract-access-token","refreshToken":"contract-refresh-token","expiresAt":1893456000000}`),
+			BodyType:       "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c := &egress.Client{BaseURL: base, HTTP: withAuth(op.Params["authorization"])}
+				return c.PutClaudeCredential(ctx, json.RawMessage(`{"accessToken":"contract-access-token","refreshToken":"contract-refresh-token","expiresAt":1893456000000}`))
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:        contracts.OnOperation("startSignIn"),
+			State:          "no agy credential is held",
+			OperationID:    "putAgyCredential",
+			Client:         "internal/egress.Client.putReplace",
+			RequestHeaders: map[string]string{"Authorization": "{authorization}"},
+			Query:          map[string]string{"mode": "replace"},
+			Body:           json.RawMessage(`{"accessToken":"contract-access-token","refreshToken":"contract-refresh-token","expiresAt":1893456000000}`),
+			BodyType:       "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c := &egress.Client{BaseURL: base, HTTP: withAuth(op.Params["authorization"])}
+				return c.PutAgyCredential(ctx, json.RawMessage(`{"accessToken":"contract-access-token","refreshToken":"contract-refresh-token","expiresAt":1893456000000}`))
+			},
+		},
+	)
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // lookbackPact is a declared wait's look-back (qits-3346, Java EventsLogPactTest): the recent
 // events of one name, read through qits-events' list API from a time on, oldest first.

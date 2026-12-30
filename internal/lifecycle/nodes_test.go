@@ -167,8 +167,8 @@ func TestAStartOnAListedNode(t *testing.T) {
 			}
 		}
 	}
-	if sessions != 16 {
-		t.Fatalf("%d session mounts, want 16", sessions)
+	if sessions != 14 {
+		t.Fatalf("%d session mounts, want 14", sessions)
 	}
 	prep := e.Nodes.PreparePuts()
 	if len(prep) != 1 || prep[0].Request.Node != lt.NodeLab || prep[0].Request.User != "1000" || prep[0].Request.Image != r.Image {

@@ -294,6 +294,22 @@ type KeptWorkVolume struct {
 	EndedAt     time.Time
 }
 
+type LoginIssue struct {
+	Subject     string
+	Harness     string
+	QualifiedID string
+	Title       string
+	OpenedAt    time.Time
+	ResolvedAt  *time.Time
+}
+
+type LoginIssueSighting struct {
+	Subject        string
+	Harness        string
+	FirstReadingAt time.Time
+	FirstPassAt    time.Time
+}
+
 type NodeName struct {
 	ID   string
 	Name string

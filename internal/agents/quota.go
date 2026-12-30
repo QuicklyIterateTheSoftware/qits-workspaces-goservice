@@ -260,7 +260,7 @@ func (s *Service) Quotas(ctx context.Context) (apigen.Quotas, error) {
 		if i > 0 && rows[i-1].Harness == r.Harness {
 			continue
 		}
-		h := apigen.HarnessQuotaGroup{Harness: enum.Of(apigen.ParseAgentHarness, r.Harness), Group: nil}
+		h := apigen.HarnessQuotaGroup{Harness: harnessOrDefault(r.Harness), Group: nil}
 		model, err := s.q.FindQuotaModel(ctx, r.Harness)
 		if err != nil && !isNoRows(err) {
 			return out, err
@@ -284,7 +284,7 @@ func (s *Service) QuotaHistory(ctx context.Context, harness apigen.AgentHarness,
 }
 
 func quotaView(harness, group, window string, used float64, resetsAt *time.Time, reportedAt time.Time) apigen.ProviderQuota {
-	return apigen.ProviderQuota{Harness: enum.Of(apigen.ParseAgentHarness, harness), Group: trimmed(&group),
+	return apigen.ProviderQuota{Harness: harnessOrDefault(harness), Group: trimmed(&group),
 		Window: enum.Of(apigen.ParseQuotaWindow, window), UsedPercent: used, ResetsAt: resetsAt, ReportedAt: reportedAt}
 }
 

@@ -15,3 +15,9 @@ exceptions:
     reason: the proxy to a workspace's daemon
   - route: /workspaces/agent/
     reason: the proxy to an agent in its workspace's daemon
+  - route: /workspaces/sign-in/{signInId}
+    reason: the web socket of a short-lived sign-in container authenticated by a single-use bearer token
+words:
+  - enum: AgentHarness
+    word: KIMI
+    reason: KIMI is retired (qits-5829); historical DB rows and ck_agent_worktree_harness stay intact while read paths map legacy KIMI rows so it is never answered on the wire

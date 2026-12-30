@@ -344,7 +344,7 @@ func (s *Service) ProjectAgentsOf(ctx context.Context, projectID string) ([]Proj
 			activity = &st
 		}
 		out = append(out, ProjectAgentView{AgentID: a.ID.String(), Name: deref(a.AgentName), Surface: deref(a.Surface),
-			RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), Harness: enum.Of(apigen.ParseAgentHarness, a.Harness), Model: a.Model, Effort: a.Effort, SessionID: a.SessionID, CommandID: a.CommandID, TokenSubject: a.CommissionedTokenSubject,
+			RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), Harness: harnessOrDefault(a.Harness), Model: a.Model, Effort: a.Effort, SessionID: a.SessionID, CommandID: a.CommandID, TokenSubject: a.CommissionedTokenSubject,
 			WorkspaceRowID: a.WorkspaceID, Activity: enum.Ptr(apigen.ParseAgentActivityState, activity), WaitingSince: a.WaitingSince,
 			MessageUnheard: a.PendingText != nil, StartRefusal: a.StartRefusal, EndSessionWaitsFor: s.endSessionWaitsFor(ctx, a)})
 	}

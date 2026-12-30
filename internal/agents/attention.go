@@ -87,6 +87,9 @@ func evaluateAttention(a store.AgentWorktree, waits []store.AgentWait, absence *
 	sort.SliceStable(open, func(i, j int) bool { return open[i].CreatedAt.Before(open[j].CreatedAt) })
 	if absence != nil && a.RunState == apigen.AgentRunStateRunning.String() {
 		reason := "Target " + absence.TargetName + " lost its " + absence.Harness + " sign-in"
+		if absence.TargetName == "qits-egress" {
+			reason = "qits-egress lost its " + absence.Harness + " sign-in"
+		}
 		since := absence.Since
 		if !since.IsZero() {
 			reason += " at " + hhmm(since)
@@ -332,20 +335,16 @@ func stored(a store.AgentWorktree, at *attention) bool {
 		sameString(ptr(bounded(at.reason, maxReason)), a.AttentionReason) && sameTime(micros(at.since), a.AttentionSince)
 }
 
-// absenceOf is the sign-in the agent's target lacks, nil when none.
-func (s *Service) absenceOf(a store.AgentWorktree, targets map[int64]string) *lifecycle.Absence {
+// absenceOf is the sign-in the agent's harness lacks in qits-egress, nil when none.
+func (s *Service) absenceOf(a store.AgentWorktree, _ map[int64]string) *lifecycle.Absence {
 	if a.WorkspaceID == nil || s.Lifecycle == nil {
-		return nil
-	}
-	target, ok := targets[*a.WorkspaceID]
-	if !ok {
 		return nil
 	}
 	logins := s.Lifecycle.Logins()
 	if logins == nil {
 		return nil
 	}
-	if abs, ok := logins.Absent(target, a.Harness); ok {
+	if abs, ok := logins.Absent("", a.Harness); ok {
 		return &abs
 	}
 	return nil
