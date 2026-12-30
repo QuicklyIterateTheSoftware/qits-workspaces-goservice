@@ -43,6 +43,9 @@ func agentService(cfg config.Config, pool *db.Pool, life *lifecycle.Service, tok
 		Log:              log,
 	})
 	a.ActiveProcess = func(rowID int64) string { return life.Processes.ActiveFor(rowID) }
+	if eq, ok := life.Egress.(agents.EgressQuotas); ok {
+		a.EgressQuotas = eq
+	}
 	life.Agents = a.Port()
 	life.AgentActivity = a.AgentActivity
 	life.OnWorkerMemoryApplied = a.NotifyMemoryGrantApplied

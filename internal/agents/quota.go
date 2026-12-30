@@ -162,12 +162,18 @@ func quotaMoved(was store.ProviderQuotaHistory, now store.ProviderQuota) bool {
 func writeQuota(ctx context.Context, q *store.Queries, value quotaValue, now time.Time) error {
 	r := value.ProviderQuota
 	key := store.LockProviderQuotaParams{Harness: r.Harness, QuotaGroup: r.QuotaGroup, QuotaWindow: r.QuotaWindow}
-	first, err := q.InsertProviderQuota(ctx, store.InsertProviderQuotaParams(r))
-	if err != nil {
-		return err
-	}
-	if first == 0 {
+	for {
+		first, err := q.InsertProviderQuota(ctx, store.InsertProviderQuotaParams(r))
+		if err != nil {
+			return err
+		}
+		if first > 0 {
+			break
+		}
 		stored, err := q.LockProviderQuota(ctx, key)
+		if isNoRows(err) {
+			continue // concurrently pruned between insert and lock
+		}
 		if err != nil {
 			return err
 		}
@@ -181,6 +187,7 @@ func writeQuota(ctx context.Context, q *store.Queries, value quotaValue, now tim
 			return err
 		}
 		r = next
+		break
 	}
 	was, err := q.LastProviderQuotaHistory(ctx, store.LastProviderQuotaHistoryParams(key))
 	if err != nil && !isNoRows(err) {
@@ -238,14 +245,49 @@ func (s *Service) writeQuotas(ctx context.Context, a store.AgentWorktree, sessio
 	if len(known) == 0 {
 		return nil
 	}
-	return s.tx(ctx, func(q *store.Queries) error {
+	if err := s.tx(ctx, func(q *store.Queries) error {
 		for _, r := range known {
 			if err := writeQuota(ctx, q, r, now); err != nil {
 				return err
 			}
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	return s.pruneOmittedQuotas(ctx, a.Harness, known, now)
+}
+
+// pruneOmittedQuotas drops older windows of a harness and group that a newer timed report omitted.
+// It runs outside the upsert transaction so concurrent reports cannot deadlock on row locks.
+func (s *Service) pruneOmittedQuotas(ctx context.Context, harness string, known []quotaValue, now time.Time) error {
+	for i := 0; i < len(known); {
+		group := known[i].QuotaGroup
+		var (
+			windows []string
+			freshAt time.Time
+			hasTime bool
+		)
+		for ; i < len(known) && known[i].QuotaGroup == group; i++ {
+			r := known[i]
+			windows = append(windows, r.QuotaWindow)
+			if r.timed && now.Before(quotaEnd(r.ResetsAt, r.ReportedAt, r.QuotaWindow)) && (!hasTime || r.ReportedAt.After(freshAt)) {
+				freshAt, hasTime = r.ReportedAt, true
+			}
+		}
+		if !hasTime {
+			continue
+		}
+		if _, err := s.q.DeleteOmittedProviderQuotas(ctx, store.DeleteOmittedProviderQuotasParams{
+			Harness:    harness,
+			QuotaGroup: group,
+			Windows:    windows,
+			Before:     freshAt.Add(-quotaClose),
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Quotas are the newest values of all limits, and the group each harness's workers use.

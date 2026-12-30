@@ -579,6 +579,133 @@ func (q *Queries) FindAgentByCommandInWorkspace(ctx context.Context, arg FindAge
 	return i, err
 }
 
+const findOtherActiveAgentBySessionID = `-- name: FindOtherActiveAgentBySessionID :one
+select id, workspace_id, repository_id, work_id, entity_id, ticket_id, epic_id, wrapper_branch, harness, state, run_state, session_id, command_id, entity_title, entity_status, entity_blocked, block_source, block_author, pending_text, pending_compact, commissioned_token_id, commissioned_token_subject, commissioned_token, git_refs, waiting_since, last_activity_at, cleanup_prompted_at, obsolete_at, branch_consumed_at, consumed_version, consumed_commit, start_refusal, start_refused_at, started_workspace_id, nudged_at, nudge_count, blocked_at, desk_asked_at, attention_code, attention_reason, attention_since, attention_wait_id, placed_at, started_at, queued_at, provision_failures, provision_failure_cause, provision_failure_slots, created_at, removed_at, causation_id, kind, project_slug, agent_name, surface, description, said_id, said_text, said_at, said_first_at, said_tries, token_kind, token_context, token_entity, session_name, admin_agent, work_qualified_id, token_entity_qualified_id, readable_id_unknown_at, repository_project, repository_name, repository_named_at, said_held_reason, end_session_id, end_session_asked_at, ended_session_id, quota_model, quota_model_at, usage_limit_since, usage_limit_until, usage_limit_window, usage_limit_command, usage_limit_over, adhoc_number, started_by, token_renewal_requested_at, token_renewal_requested_by, token_renewal_failures, token_renewal_failed_at, token_renewal_error, next_harness, end_session_force, ended_session_asked_at, removal_asked_at, removal_asked_by, removal_prompt, removal_kept_because, removal_heard_at, removal_idle_at, removal_seen_at, removal_claimed_at, turn_open, model, effort, next_model, next_effort from agent_worktree
+where session_id = $1::text and id <> $2 and state <> 'REMOVED'
+order by created_at desc
+limit 1
+`
+
+type FindOtherActiveAgentBySessionIDParams struct {
+	SessionID string
+	ID        uuid.UUID
+}
+
+// Another non-REMOVED agent that already owns this session_id (qits-6028).
+func (q *Queries) FindOtherActiveAgentBySessionID(ctx context.Context, arg FindOtherActiveAgentBySessionIDParams) (AgentWorktree, error) {
+	row := q.db.QueryRow(ctx, findOtherActiveAgentBySessionID, arg.SessionID, arg.ID)
+	var i AgentWorktree
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.RepositoryID,
+		&i.WorkID,
+		&i.EntityID,
+		&i.TicketID,
+		&i.EpicID,
+		&i.WrapperBranch,
+		&i.Harness,
+		&i.State,
+		&i.RunState,
+		&i.SessionID,
+		&i.CommandID,
+		&i.EntityTitle,
+		&i.EntityStatus,
+		&i.EntityBlocked,
+		&i.BlockSource,
+		&i.BlockAuthor,
+		&i.PendingText,
+		&i.PendingCompact,
+		&i.CommissionedTokenID,
+		&i.CommissionedTokenSubject,
+		&i.CommissionedToken,
+		&i.GitRefs,
+		&i.WaitingSince,
+		&i.LastActivityAt,
+		&i.CleanupPromptedAt,
+		&i.ObsoleteAt,
+		&i.BranchConsumedAt,
+		&i.ConsumedVersion,
+		&i.ConsumedCommit,
+		&i.StartRefusal,
+		&i.StartRefusedAt,
+		&i.StartedWorkspaceID,
+		&i.NudgedAt,
+		&i.NudgeCount,
+		&i.BlockedAt,
+		&i.DeskAskedAt,
+		&i.AttentionCode,
+		&i.AttentionReason,
+		&i.AttentionSince,
+		&i.AttentionWaitID,
+		&i.PlacedAt,
+		&i.StartedAt,
+		&i.QueuedAt,
+		&i.ProvisionFailures,
+		&i.ProvisionFailureCause,
+		&i.ProvisionFailureSlots,
+		&i.CreatedAt,
+		&i.RemovedAt,
+		&i.CausationID,
+		&i.Kind,
+		&i.ProjectSlug,
+		&i.AgentName,
+		&i.Surface,
+		&i.Description,
+		&i.SaidID,
+		&i.SaidText,
+		&i.SaidAt,
+		&i.SaidFirstAt,
+		&i.SaidTries,
+		&i.TokenKind,
+		&i.TokenContext,
+		&i.TokenEntity,
+		&i.SessionName,
+		&i.AdminAgent,
+		&i.WorkQualifiedID,
+		&i.TokenEntityQualifiedID,
+		&i.ReadableIDUnknownAt,
+		&i.RepositoryProject,
+		&i.RepositoryName,
+		&i.RepositoryNamedAt,
+		&i.SaidHeldReason,
+		&i.EndSessionID,
+		&i.EndSessionAskedAt,
+		&i.EndedSessionID,
+		&i.QuotaModel,
+		&i.QuotaModelAt,
+		&i.UsageLimitSince,
+		&i.UsageLimitUntil,
+		&i.UsageLimitWindow,
+		&i.UsageLimitCommand,
+		&i.UsageLimitOver,
+		&i.AdhocNumber,
+		&i.StartedBy,
+		&i.TokenRenewalRequestedAt,
+		&i.TokenRenewalRequestedBy,
+		&i.TokenRenewalFailures,
+		&i.TokenRenewalFailedAt,
+		&i.TokenRenewalError,
+		&i.NextHarness,
+		&i.EndSessionForce,
+		&i.EndedSessionAskedAt,
+		&i.RemovalAskedAt,
+		&i.RemovalAskedBy,
+		&i.RemovalPrompt,
+		&i.RemovalKeptBecause,
+		&i.RemovalHeardAt,
+		&i.RemovalIdleAt,
+		&i.RemovalSeenAt,
+		&i.RemovalClaimedAt,
+		&i.TurnOpen,
+		&i.Model,
+		&i.Effort,
+		&i.NextModel,
+		&i.NextEffort,
+	)
+	return i, err
+}
+
 const findWorkIDByQualifiedID = `-- name: FindWorkIDByQualifiedID :one
 select work_id::text from agent_worktree
 where kind = 'WORK' and work_qualified_id = $1::text and work_id is not null

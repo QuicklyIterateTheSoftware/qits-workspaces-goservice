@@ -239,6 +239,26 @@ func egressPact(t *testing.T) contracts.ConsumerPact {
 			},
 		},
 		contracts.GoldenRow{
+			Trigger:        contracts.OnSchedule("QuotaPoller.poll"),
+			State:          "a claude credential is held",
+			OperationID:    "getClaudeQuota",
+			Client:         "internal/egress.Client.get",
+			RequestHeaders: map[string]string{"Authorization": "{authorization}"},
+			Consumes:       []string{"limits[].window", "limits[].usedPercent", "limits[].resetsAt", "limits[].observedAt", "rateLimitedUntil", "refreshError"},
+			AnyLength:      []string{"limits"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c := &egress.Client{BaseURL: base, HTTP: withAuth(op.Params["authorization"])}
+				st, err := c.ClaudeQuota(ctx, false)
+				if err != nil {
+					return err
+				}
+				if len(st.Limits) == 0 {
+					return fmt.Errorf("expected claude quota limits, got %+v", st)
+				}
+				return nil
+			},
+		},
+		contracts.GoldenRow{
 			Trigger:        contracts.OnOperation("listLogins"),
 			State:          "an agy credential is held",
 			OperationID:    "getAgyCredential",

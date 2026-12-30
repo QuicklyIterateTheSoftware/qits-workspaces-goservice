@@ -291,3 +291,10 @@ update agent_worktree set
   token_renewal_error = @error::text
 where id = @id and token_renewal_requested_at is not null and state <> 'REMOVED'
 returning token_renewal_failures;
+
+-- name: FindOtherActiveAgentBySessionID :one
+-- Another non-REMOVED agent that already owns this session_id (qits-6028).
+select * from agent_worktree
+where session_id = @session_id::text and id <> @id and state <> 'REMOVED'
+order by created_at desc
+limit 1;

@@ -17,6 +17,14 @@ update provider_quota set used_percent = @used_percent, resets_at = @resets_at, 
   session_id = @session_id, agent_id = @agent_id
 where harness = @harness and quota_group = @quota_group and quota_window = @quota_window;
 
+-- name: DeleteOmittedProviderQuotas :execrows
+-- Drop older windows omitted by a newer report for the same harness and group.
+delete from provider_quota
+where harness = @harness
+  and quota_group = @quota_group
+  and not quota_window = any(@windows::text[])
+  and reported_at < @before;
+
 -- name: ListProviderQuotas :many
 select * from provider_quota order by harness, quota_group, quota_window;
 

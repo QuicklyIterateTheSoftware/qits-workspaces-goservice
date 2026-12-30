@@ -12,6 +12,35 @@ import (
 	"github.com/google/uuid"
 )
 
+const deleteOmittedProviderQuotas = `-- name: DeleteOmittedProviderQuotas :execrows
+delete from provider_quota
+where harness = $1
+  and quota_group = $2
+  and not quota_window = any($3::text[])
+  and reported_at < $4
+`
+
+type DeleteOmittedProviderQuotasParams struct {
+	Harness    string
+	QuotaGroup string
+	Windows    []string
+	Before     time.Time
+}
+
+// Drop older windows omitted by a newer report for the same harness and group.
+func (q *Queries) DeleteOmittedProviderQuotas(ctx context.Context, arg DeleteOmittedProviderQuotasParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOmittedProviderQuotas,
+		arg.Harness,
+		arg.QuotaGroup,
+		arg.Windows,
+		arg.Before,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteProviderQuotaHistory = `-- name: DeleteProviderQuotaHistory :execrows
 delete from provider_quota_history where reported_at < $1
 `
