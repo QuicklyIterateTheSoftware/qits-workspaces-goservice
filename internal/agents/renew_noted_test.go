@@ -507,9 +507,10 @@ func TestARenewalThatFailsIsTriedAgain(t *testing.T) {
 // What the token states cannot be read: that is found out before anything is stopped.
 func TestARenewalThatCannotBeReadStopsNothing(t *testing.T) {
 	b := newBusy(t)
-	b.ask(false)
+	// Before the renewal is noted: a pass that has listed the agent goes on with the row as it was (qits-5963).
 	b.exec(`update agent_worktree set kind = 'PROJECT', work_id = null, entity_id = null, ticket_id = null, epic_id = null, wrapper_branch = null, work_qualified_id = null, agent_name = 'ui-builder', surface = 'project.ui-builder', token_kind = 'named-agent', token_context = null, project_slug = 'qits' where id = $1`, b.id)
 	b.projects.set(func(f *fakeProjects) { f.slugsDown = true })
+	b.ask(false)
 	b.rests()
 	a := b.agent()
 	if b.yields() != 0 || len(b.h.launched()) != 1 || a.TokenRenewalFailures != 1 || deref(a.TokenRenewalError) == "" {
