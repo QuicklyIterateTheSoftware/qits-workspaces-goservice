@@ -134,6 +134,9 @@ func (s *Service) CancelTokenRenewal(ctx context.Context, id uuid.UUID, by strin
 		return Agent{}, err
 	}
 	if n > 0 {
+		if s.daemonHoldsRenewal(a) == apigen.EndSessionWaitDaemonUnreachable {
+			s.forget(id)
+		}
 		s.audit(a, "keeps its token: the noted renewal was taken back", by, a.RunState, a.RunState)
 		s.changed(a.Repository().Key(), a.WorkspaceID, TopicAgents)
 		s.Kick() // a message may wait for it
@@ -160,14 +163,28 @@ func (s *Service) renewTokens(ctx context.Context) {
 	}
 	s.mu.Unlock()
 	for _, a := range noted {
-		deleted, err := s.renewNoted(ctx, a)
-		s.warn("renew tokens", err)
-		s.renewalLooked(a.ID, deleted)
+		if s.renewingNow(a.ID) {
+			continue
+		}
+		if started, err := s.renewNoted(ctx, a); started {
+			continue
+		} else {
+			s.warn("renew tokens", err)
+			s.renewalLooked(a.ID, false)
+		}
 	}
 }
 
-// renewNoted renews the agent's token if it is at rest. oldTokenDeleted: it did, and the old token is gone.
-func (s *Service) renewNoted(ctx context.Context, a store.AgentWorktree) (oldTokenDeleted bool, _ error) {
+// renewingNow: the agent's noted renewal is talking to qits-idp off-pass.
+func (s *Service) renewingNow(id uuid.UUID) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.renewing[id]
+}
+
+// renewNoted checks whether the agent's noted renewal can proceed now, stops its harness if one may run, and hands
+// the qits-idp work off the pass. started: the off-pass renewal was launched and will call renewalLooked when done.
+func (s *Service) renewNoted(ctx context.Context, a store.AgentWorktree) (started bool, _ error) {
 	if !s.renewable(a) || !s.renewalDue(a) {
 		return false, nil
 	}
@@ -188,13 +205,46 @@ func (s *Service) renewNoted(ctx context.Context, a store.AgentWorktree) (oldTok
 	}
 	stopped := false
 	if s.mayRunHarness(a, w) {
-		defer s.sessionChanges(a.ID, false)
 		if stopped, err = s.stopForRenewal(ctx, a, w); err != nil || !stopped {
+			s.sessionChanges(a.ID, false)
 			return false, err
 		}
-		ctx = context.WithoutCancel(ctx) // no shutdown leaves it half done
-		defer s.forget(a.ID)             // so driveRunning starts it, on whichever token it has then
 	}
+	s.startNotedRenewal(ctx, a, stopped)
+	return true, nil
+}
+
+// startNotedRenewal runs the qits-idp mint/store/revoke tail off the scheduler pass so a slow qits-idp does not
+// hold up other agents.
+func (s *Service) startNotedRenewal(ctx context.Context, a store.AgentWorktree, stopped bool) {
+	if stopped {
+		ctx = context.WithoutCancel(ctx) // no shutdown leaves it half done
+	}
+	s.mu.Lock()
+	s.renewing[a.ID] = true
+	s.mu.Unlock()
+	s.state().renewals.Add(1)
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		defer s.state().renewals.Add(-1)
+		s.finishNotedRenewal(ctx, a, stopped)
+	}()
+}
+
+func (s *Service) finishNotedRenewal(ctx context.Context, a store.AgentWorktree, stopped bool) {
+	deleted := false
+	defer func() {
+		if stopped {
+			s.forget(a.ID) // so driveRunning starts it, on whichever token it has then
+			s.sessionChanges(a.ID, false)
+		}
+		s.mu.Lock()
+		delete(s.renewing, a.ID)
+		s.mu.Unlock()
+		s.Kick()
+		s.renewalLooked(a.ID, deleted)
+	}()
 	done, err := s.replaceToken(ctx, a.ID, deref(a.TokenRenewalRequestedBy), stopped, func(row store.AgentWorktree) error {
 		if row.State == apigen.AgentStateRemoved.String() || !sameTime(row.TokenRenewalRequestedAt, a.TokenRenewalRequestedAt) ||
 			!sameString(row.CommissionedToken, a.CommissionedToken) || !sameStart(row, a) {
@@ -206,17 +256,15 @@ func (s *Service) renewNoted(ctx context.Context, a store.AgentWorktree) (oldTok
 	case errors.Is(err, errNotToRenew):
 		s.log().Info("a noted token renewal was taken back or overtaken while the agent was stopped for it", "agent", a.ID)
 		if stopped {
-			err = s.stoppedForRenewal(ctx, a)
-		} else {
-			err = nil
+			s.warn("renew tokens", s.stoppedForRenewal(ctx, a))
 		}
-		return false, err
+		return
 	case err != nil:
-		return false, s.renewalFailed(ctx, a, stopped, err)
+		s.warn("renew tokens", s.renewalFailed(ctx, a, stopped, err))
+		return
 	}
-	deleted := s.revokeRenewed(ctx, done)
+	deleted = s.revokeRenewed(ctx, done)
 	s.settled(ctx, done.row)
-	return deleted, nil
 }
 
 // stopForRenewal has the daemon stop the agent's harness, if the request still stands and nothing is in the way.

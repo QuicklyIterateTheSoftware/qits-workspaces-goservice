@@ -281,10 +281,12 @@ type Service struct {
 	changingSession map[uuid.UUID]bool
 	// sessionEndHeld is why a session that shall end was not ended when it was tried last.
 	sessionEndHeld map[uuid.UUID]heldSessionEnd
-	// renewalHeld is why a noted token renewal was not done when it was tried last, and renewalLooks what the
-	// calls that asked for one wait on (renew_noted.go).
+	// renewalHeld is why a noted token renewal was not done when it was tried last, renewalLooks what the
+	// calls that asked for one wait on, and renewing the agents whose noted renewal is at qits-idp off-pass
+	// (renew_noted.go).
 	renewalHeld  map[uuid.UUID]heldRenewal
 	renewalLooks map[uuid.UUID]*renewalLook
+	renewing     map[uuid.UUID]bool
 	// goalLooks is what each agent's active goal was looked at with last (goal_ends.go).
 	goalLooks map[uuid.UUID]goalLook
 	// endedSessions are the sessions this process ended last.
@@ -389,6 +391,7 @@ func New(s *Service) *Service {
 	s.sessionEndHeld = map[uuid.UUID]heldSessionEnd{}
 	s.renewalHeld = map[uuid.UUID]heldRenewal{}
 	s.renewalLooks = map[uuid.UUID]*renewalLook{}
+	s.renewing = map[uuid.UUID]bool{}
 	s.goalLooks = map[uuid.UUID]goalLook{}
 	s.endedSessions = map[uuid.UUID]string{}
 	s.endedCommands = map[uuid.UUID]string{}

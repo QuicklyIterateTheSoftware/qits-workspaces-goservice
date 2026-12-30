@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -659,4 +660,120 @@ func TestAKnownResetCountsBeforeAnUnknownOne(t *testing.T) {
 	l.report(l.id, "session-1", "gemini-4-neon", limit("gemini", "FIVE_HOUR", 100, &reset), limit("gemini", "WEEKLY", 100, nil))
 	l.fails()
 	l.waits(&reset)
+}
+
+// A Claude Code project agent (desk/room) with a service-known usage limit renewed before reset keeps holding messages
+// until UsageLimitUntil, then clears the wait and delivers them once reset passes.
+func TestAProjectAgentRenewedBeforeAServiceKnownLimitReset(t *testing.T) {
+	d := newDesk(t)
+	start := time.Now().Truncate(time.Second)
+	var clockMu sync.Mutex
+	now := start
+	setNow := func(at time.Time) {
+		clockMu.Lock()
+		now = at
+		clockMu.Unlock()
+	}
+	d.svc.SetClock(func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	})
+
+	// Hit a service-known usage limit (UsageLimitCommand == nil).
+	hitAt := start.Add(time.Minute)
+	reset := start.Add(time.Hour)
+	setNow(hitAt)
+	d.report(d.id.String(), oldSession, "claude-opus-4-6", limit("", "FIVE_HOUR", 100, &reset))
+	d.sent(d.slot, daemonproto.AgentActivity{
+		AgentID: ptr(d.id.String()), CommandID: d.agentRow(d.id).CommandID, SessionID: ptr(oldSession),
+		State: ptr("IDLE"), HookEvent: ptr("Stop"), AwaitingInput: ptr(true), StoppedOnError: ptr(true), At: hitAt.UnixMilli(),
+	})
+	d.pass()
+	if a := d.agentRow(d.id); a.UsageLimitSince == nil || a.UsageLimitUntil == nil || a.UsageLimitCommand != nil {
+		t.Fatalf("wanted service-known limit: since=%v until=%v cmd=%v", a.UsageLimitSince, a.UsageLimitUntil, a.UsageLimitCommand)
+	}
+
+	// Renew before reset (after errorRest so renewal proceeds).
+	setNow(start.Add(5 * time.Minute))
+	r, err := d.svc.RenewToken(t.Context(), d.id, false, "alice")
+	if err != nil || !r.Renewed {
+		t.Fatalf("renew: %v %v", r.Renewed, err)
+	}
+	d.idle()
+	if a := d.agentRow(d.id); a.UsageLimitSince == nil || len(d.h.launched()) != 2 {
+		t.Fatalf("limit=%v launched=%v", a.UsageLimitSince, d.h.launched())
+	}
+
+	// Messages delivered before reset are still held.
+	setNow(start.Add(30 * time.Minute))
+	if _, err := d.svc.Deliver(t.Context(), d.id, "after reset", false, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	d.pass()
+	if a := d.agentRow(d.id); deref(a.PendingText) != "after reset" || len(d.h.told(oldSession)) != 0 {
+		t.Fatalf("before reset: pending=%q heard=%v", deref(a.PendingText), d.h.told(oldSession))
+	}
+
+	// Once reset passes, the wait clears without an extra restart and the held message is delivered.
+	setNow(reset)
+	d.pass()
+	if a := d.agentRow(d.id); a.UsageLimitSince != nil || a.PendingText != nil || len(d.h.launched()) != 2 {
+		t.Fatalf("after reset: limit=%v pending=%q launched=%v", a.UsageLimitSince, deref(a.PendingText), d.h.launched())
+	}
+	if got := d.h.told(oldSession); len(got) != 1 || got[0] != "after reset" {
+		t.Fatalf("heard %q", got)
+	}
+}
+
+// If a Claude Code project agent with a service-known limit was never relaunched before reset, it is restarted without
+// QuotaWakeText once wakeAt passes and its wait is cleared.
+func TestAProjectAgentNotRelaunchedBeforeAServiceKnownLimitReset(t *testing.T) {
+	d := newDesk(t)
+	start := time.Now().Truncate(time.Second)
+	var clockMu sync.Mutex
+	now := start
+	setNow := func(at time.Time) {
+		clockMu.Lock()
+		now = at
+		clockMu.Unlock()
+	}
+	d.svc.SetClock(func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	})
+	d.hello(d.slot, currentImage)
+	d.pass()
+
+	hitAt := start.Add(time.Minute)
+	reset := start.Add(time.Hour)
+	setNow(hitAt)
+	d.report(d.id.String(), oldSession, "claude-opus-4-6", limit("", "FIVE_HOUR", 100, &reset))
+	d.sent(d.slot, daemonproto.AgentActivity{
+		AgentID: ptr(d.id.String()), CommandID: d.agentRow(d.id).CommandID, SessionID: ptr(oldSession),
+		State: ptr("IDLE"), HookEvent: ptr("Stop"), AwaitingInput: ptr(true), StoppedOnError: ptr(true), At: hitAt.UnixMilli(),
+	})
+	d.pass()
+	if a := d.agentRow(d.id); a.UsageLimitSince == nil || a.UsageLimitCommand != nil {
+		t.Fatalf("wanted service-known limit: since=%v cmd=%v", a.UsageLimitSince, a.UsageLimitCommand)
+	}
+
+	// At reset + 4m (before wakeAt = reset + 5m), still waiting and not restarted.
+	setNow(reset.Add(4 * time.Minute))
+	d.pass()
+	if a := d.agentRow(d.id); a.UsageLimitSince == nil || len(d.h.launched()) != 1 {
+		t.Fatalf("before wakeAt: limit=%v launched=%v", a.UsageLimitSince, d.h.launched())
+	}
+
+	// At reset + 5m (wakeAt), restarted without QuotaWakeText and wait cleared.
+	setNow(reset.Add(5 * time.Minute))
+	d.pass()
+	d.pass()
+	if a := d.agentRow(d.id); a.UsageLimitSince != nil || a.PendingText != nil || len(d.h.launched()) != 2 {
+		t.Fatalf("after wakeAt: limit=%v pending=%q launched=%v", a.UsageLimitSince, deref(a.PendingText), d.h.launched())
+	}
+	if req := d.startRequest(d.id.String()); req.Instruction != nil {
+		t.Fatalf("unexpected instruction: %q", *req.Instruction)
+	}
 }

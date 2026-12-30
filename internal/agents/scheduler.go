@@ -19,9 +19,10 @@ import (
 // one is pending asks nothing more.
 
 type passState struct {
-	kicked  atomic.Bool
-	running atomic.Int32
-	starts  atomic.Int32
+	kicked   atomic.Bool
+	running  atomic.Int32
+	starts   atomic.Int32
+	renewals atomic.Int32
 }
 
 // Run runs the scheduler, the frame sink, the slot starter and the activity
@@ -86,7 +87,7 @@ func (s *Service) Idle() bool {
 	s.sink.mu.Lock()
 	queued := len(s.sink.queue)
 	s.sink.mu.Unlock()
-	return !st.kicked.Load() && st.running.Load() == 0 && st.starts.Load() == 0 && queued == 0 && !s.sinkBusy()
+	return !st.kicked.Load() && st.running.Load() == 0 && st.starts.Load() == 0 && st.renewals.Load() == 0 && queued == 0 && !s.sinkBusy()
 }
 
 func (s *Service) sinkBusy() bool { return s.sink.pending.Load() > 0 }

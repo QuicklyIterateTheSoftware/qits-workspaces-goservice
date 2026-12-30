@@ -27,6 +27,9 @@ func (s *Service) driveRunning(ctx context.Context) {
 }
 
 func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
+	if s.renewingNow(a.ID) {
+		return
+	}
 	w, err := s.workspace(ctx, *a.WorkspaceID)
 	if err != nil {
 		s.warn("drive", err)
