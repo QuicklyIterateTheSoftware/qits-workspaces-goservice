@@ -21,7 +21,8 @@ import (
 // everything else, and where no desk waits for its memory. A pull runs in the background and is shared by all who need the image on that node.
 //
 //	the renewal of a desk    ImageReady answers the scheduler of the agents at once. What fails is tried again, and the row says why
-//	a recreate               goes on in the background when the pull takes longer than its caller waits (recreateAfterPull)
+//	a recreate               goes on in the background when the pull takes longer than its caller waits (recreateAfterPull). When it
+//	                         ends without a new container, the row says why (noteNotRecreated)
 //
 // All of it is in memory: when the process ends during a pull, the old container runs on. The scheduler of the next process begins
 // anew, a recreate has to be asked for again, and the watch gives up the job (containerOrphanAfter).
@@ -41,6 +42,8 @@ const (
 	notRenewed = "not renewed yet"
 	// notRenewedWhy is what comes before the reason in it.
 	notRenewedWhy = "it is tried again ("
+	// notRecreatedNote starts the runtime detail of a RUNNING row whose recreate ended without a new container.
+	notRecreatedNote = "not recreated"
 	// codeImageNotPulled: the container was not recreated, since its node could not get the image.
 	codeImageNotPulled = "WORKSPACE_IMAGE_NOT_PULLED"
 )
@@ -301,7 +304,7 @@ func (s *Service) noteNotRenewed(ctx context.Context, row store.Workspace, why s
 		if err != nil || w.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || deref(w.RuntimeError) == deref(note) {
 			return err
 		}
-		if other = w.RuntimeError != nil && !isNotRenewed(w); other {
+		if other = w.RuntimeError != nil && !isNotRenewed(w) && !isNotRecreated(w); other {
 			return nil
 		}
 		w.RuntimeError, written = note, true
@@ -322,6 +325,7 @@ func (s *Service) noteNotRenewed(ctx context.Context, row store.Workspace, why s
 	}
 	if written {
 		s.changedHint(row.Repository().Key(), row.ID)
+		s.agentsOfRowChanged(ctx, row.ID)
 	}
 	return nil
 }
@@ -343,10 +347,59 @@ func (s *Service) hasItsImage(row store.Workspace) bool {
 // recreating is a recreate that waits for its image. out and err are there once done is closed.
 type recreating struct {
 	row     store.Workspace
+	asked   time.Time
 	process *Process
 	done    chan struct{}
 	out     Recreation
 	err     error
+	// why is the reason for the row where err does not say it.
+	why string
+}
+
+// isNotRecreated tells whether the row says that its last recreate ended without a new container.
+func isNotRecreated(row store.Workspace) bool {
+	return strings.HasPrefix(deref(row.RuntimeError), notRecreatedNote)
+}
+
+// noteNotRecreated has the row say why r ended without a new container, since its caller may have had the answer long before. It does so
+// only while the row still has the container of then: what a start or a stop wrote stays. So does what says the same or more: a renewal that
+// is put off, a node that is away, a maintenance. ctx may be over, as at the end of the service.
+func (s *Service) noteNotRecreated(ctx context.Context, r *recreating) {
+	why := r.why
+	if refused, ok := AsRefusal(r.err); ok && why == "" {
+		why = refused.why
+	}
+	if why == "" && r.err != nil {
+		why = strings.TrimSuffix(strings.TrimPrefix(r.err.Error(), "Cannot recreate workspace '"+r.row.WorkspaceID+"': "), ".")
+	}
+	if why == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endStartTimeout)
+	defer cancel()
+	written := false
+	err := s.tx(ctx, func(q *store.Queries) error {
+		w, err := q.LockWorkspace(ctx, r.row.ID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil || w.Status != apigen.WorkspaceStatusActive.String() || !sameRun(r.row, w) ||
+			w.RuntimeError != nil && !isNotRecreated(w) && !IsAgentKill(w.RuntimeError) {
+			return err
+		}
+		w.RuntimeError, written = truncated(fmt.Sprintf("%s (asked for %s): %s; the old container runs on. Recreate it again", notRecreatedNote,
+			r.asked.UTC().Format("2006-01-02 15:04 UTC"), why)), true
+		_, err = q.UpdateWorkspace(ctx, updateOf(w))
+		return err
+	})
+	if err != nil {
+		s.log().Warn("a workspace could not say why it was not recreated", "workspace", r.row.ID, "why", why, "error", err)
+		return
+	}
+	if written {
+		s.changedHint(r.row.Repository().Key(), r.row.ID)
+		s.agentsOfRowChanged(ctx, r.row.ID)
+	}
 }
 
 // nextNode is the node that the container of the row would go to after a recreate, as far as that can be told while the old one runs. ""
@@ -412,7 +465,7 @@ func (s *Service) recreateAfterPull(ctx context.Context, row store.Workspace, no
 	r := waits()
 	s.mu.Unlock()
 	if r == nil {
-		mine := &recreating{row: row, process: s.Processes.Begin(row.ID), done: make(chan struct{})}
+		mine := &recreating{row: row, asked: s.now(), process: s.Processes.Begin(row.ID), done: make(chan struct{})}
 		s.mu.Lock()
 		if r = waits(); r == nil {
 			r, s.recreates[row.ID] = mine, mine
@@ -431,8 +484,10 @@ func (s *Service) recreateAfterPull(ctx context.Context, row store.Workspace, no
 				defer func() {
 					if f := recover(); f != nil {
 						r.err = errors.New(s.startBroke(row.ID, f))
+						r.why = fmt.Sprintf("a fault in qits-workspaces (%v)", f)
 						r.process.FailProvision(r.err.Error())
 					}
+					s.noteNotRecreated(own, r) // before done, so that whoever gets the refusal finds it on the row
 					s.mu.Lock()
 					if s.recreates[row.ID] == mine {
 						delete(s.recreates, row.ID)
@@ -440,7 +495,7 @@ func (s *Service) recreateAfterPull(ctx context.Context, row store.Workspace, no
 					s.mu.Unlock()
 					close(r.done)
 				}()
-				r.out, r.err = s.recreateOncePulled(own, row, node, by, r.process)
+				r.out, r.err = s.recreateOncePulled(own, r, node, by)
 			}()
 		}
 	}
@@ -455,7 +510,8 @@ func (s *Service) recreateAfterPull(ctx context.Context, row store.Workspace, no
 	return Recreation{ProcessID: r.process.ID}, nil
 }
 
-func (s *Service) recreateOncePulled(ctx context.Context, row store.Workspace, node, by string, process *Process) (Recreation, error) {
+func (s *Service) recreateOncePulled(ctx context.Context, r *recreating, node, by string) (Recreation, error) {
+	row, process := r.row, r.process
 	same := Recreation{ProcessID: process.ID}
 	process.AppendLine(segQueued, "Node "+node+" gets the image of the new container. The old container runs on until it is there.")
 	p := s.imageOn(row.ID, node, s.newImage(), 0)
@@ -467,6 +523,7 @@ func (s *Service) recreateOncePulled(ctx context.Context, row store.Workspace, n
 		if ctx.Err() == nil && s.background().Err() == nil {
 			return false
 		}
+		r.why = "qits-workspaces was stopped meanwhile"
 		process.FailProvision(serviceStopped + "; the old container runs on. Recreate it again.")
 		return true
 	}
@@ -482,7 +539,7 @@ func (s *Service) recreateOncePulled(ctx context.Context, row store.Workspace, n
 		why := fmt.Sprintf("Workspace %d is not recreated, and its old container runs on: its image could not be pulled (%s)", row.ID, p.err.Error())
 		s.log().Warn("a workspace is not recreated: its image could not be pulled, and its old container runs on", "workspace", row.ID, "node", node, "why", p.err.Error())
 		process.FailProvision(why)
-		return Recreation{}, &Refusal{Status: http.StatusConflict, Code: codeImageNotPulled, Message: why}
+		return Recreation{}, &Refusal{Status: http.StatusConflict, Code: codeImageNotPulled, Message: why, why: "its image could not be pulled (" + p.err.Error() + ")"}
 	}
 	// The pull may have taken minutes.
 	now, err := s.requireActive(ctx, row.ID)
@@ -491,8 +548,8 @@ func (s *Service) recreateOncePulled(ctx context.Context, row store.Workspace, n
 		return same, nil
 	}
 	if err == nil {
-		if r := s.refusal(ctx, row.ID, "'"+row.WorkspaceID+"'", "recreate", false); r != nil {
-			err = r
+		if refused := s.refusal(ctx, row.ID, "'"+row.WorkspaceID+"'", "recreate", false); refused != nil {
+			err = refused
 		}
 	}
 	if err == nil {

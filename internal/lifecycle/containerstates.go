@@ -194,7 +194,7 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 	if away && c.State != nodescontrol.StateNodeAway {
 		row.RuntimeError = nil
 	}
-	if isNotRenewed(row) && (c.State != nodescontrol.StateRunning || s.hasItsImage(row)) {
+	if c.State != nodescontrol.StateRunning && (isNotRenewed(row) || isNotRecreated(row)) || isNotRenewed(row) && s.hasItsImage(row) {
 		row.RuntimeError = nil // it said that the old container runs on (imagefirst.go)
 	}
 	wasHeld, state := isStoppedByMaintenance(row), c.State
