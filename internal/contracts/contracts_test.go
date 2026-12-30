@@ -141,7 +141,8 @@ func TestRoles(t *testing.T) {
 			"refuseWorkerMemoryRequest qits:desk-admin": "only the platform's delivery desk may refuse worker memory, not the desk of another project",
 			"releaseWorkerMemory qits:desk-admin":       "only the platform's delivery desk may release worker memory, not the desk of another project",
 			// The placement nodes are the whole platform's (qits-5341).
-			"putPlacementNodes qits:desk-admin": "only the platform's delivery desk may change them, not the desk of another project",
+			"sayNodeIsSameMachine qits:desk-admin": "only the platform's delivery desk may say so, not the desk of another project",
+			"putPlacementNodes qits:desk-admin":    "only the platform's delivery desk may change them, not the desk of another project",
 		},
 	})
 }

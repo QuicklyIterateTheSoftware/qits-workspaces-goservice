@@ -270,6 +270,14 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 			goals[g.AgentID] = g.Since
 		}
 	}
+	transitions := map[uuid.UUID]*store.AgentTransition{}
+	if trs, err := s.q.ListAgentTransitionsByAgents(ctx, ids); err != nil {
+		return nil, err
+	} else {
+		for i := range trs {
+			transitions[trs[i].SourceAgentID] = &trs[i]
+		}
+	}
 	connected := map[int64]bool{}
 	for id := range slots {
 		connected[id] = s.daemonLive(id)
@@ -314,7 +322,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 			v.GoalDueSince = &since
 		}
 		if isAdhoc(a) {
-			v.Adhoc, v.DisplayName, v.StartedBy, v.Removal = enum.Set(true), displayName(a), enum.Or(a.StartedBy), removalView(a)
+			v.Adhoc, v.DisplayName, v.StartedBy, v.Removal, v.Transition = enum.Set(true), displayName(a), enum.Or(a.StartedBy), removalView(a), transitionView(transitions[a.ID])
 			if slot != nil {
 				v.Leader, v.Host = enum.Or(slot.Leader), enum.Or(slot.Host)
 			}

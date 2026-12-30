@@ -62,3 +62,9 @@ func Kept(s *Service) (slots, waits, late int) {
 
 // SetPullWithin sets how long a node may take for the image of a renewal or a recreate.
 func SetPullWithin(s *Service, d time.Duration) { s.pullWithin = d }
+
+// ForgetNodeNames is what a process of before the table node_name leaves to the next one.
+func ForgetNodeNames(ctx context.Context, s *Service) error {
+	_, err := s.DB.Exec(ctx, "delete from node_name")
+	return err
+}

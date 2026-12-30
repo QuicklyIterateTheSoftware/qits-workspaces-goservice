@@ -679,7 +679,9 @@ type fakeTokens struct {
 	// projectAsks are the project agents' commissions: kind, context, project, entity.
 	projectAsks [][]string
 	// named are the agent ids of the standing and project agents' commissions.
-	named []string
+	named    []string
+	onMint   func(agentID string)
+	onRevoke func(tokenID string)
 }
 
 // nth counts the commissions of key: "" for the first, "-2" for the second.
@@ -695,6 +697,12 @@ func (f *fakeTokens) nth(key string) string {
 }
 
 func (f *fakeTokens) CommissionAgent(_ context.Context, agentID, project string, gitRefs []string, admin bool, userID string) (lifecycle.Token, error) {
+	f.mu.Lock()
+	hook := f.onMint
+	f.mu.Unlock()
+	if hook != nil {
+		hook(agentID)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.projects = append(f.projects, project)
@@ -765,6 +773,12 @@ func (f *fakeTokens) Delete(_ context.Context, id string) {
 }
 
 func (f *fakeTokens) Revoke(_ context.Context, id string) error {
+	f.mu.Lock()
+	hook := f.onRevoke
+	f.mu.Unlock()
+	if hook != nil {
+		hook(id)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.revokeFail {

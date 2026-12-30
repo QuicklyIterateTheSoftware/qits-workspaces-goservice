@@ -668,6 +668,24 @@
     },
     "workspaces logins": {},
     "workspaces placement-nodes clear": {},
+    "workspaces placement-nodes same-machine": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "\u003c2\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
     "workspaces placement-nodes set": {
       "args": [
         {

@@ -17,6 +17,8 @@ const (
 	containerUnwritten = "the workspace's container could not be written: "
 	// containerUnknown begins what a row says whose container nodes-control has lost.
 	containerUnknown = "nodes-control does not know the container any more"
+	// noProvisionResult begins the runtime error of a row whose connected daemon said no result within ProvisionTimeout.
+	noProvisionResult = "workspace-daemon self-provision failed: no result within "
 )
 
 // failedStops are the beginnings of the reasons that a start, or the loss of the container, leaves on a STOPPED row. Those of
@@ -46,6 +48,15 @@ func DownByFailure(w store.Workspace) bool {
 // token is taken off, so its container ends (qits-5949). With its token the daemon may still be cloning.
 func DaemonIsOver(w store.Workspace) bool {
 	return w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() && w.CommissionedTokenID == nil
+}
+
+// MayStillClone tells whether the workspace is FAILED because its connected daemon said no result within
+// ProvisionTimeout and still holds its token, so its container may still be cloning (qits-5974).
+func MayStillClone(w store.Workspace) bool {
+	return w.Status == apigen.WorkspaceStatusActive.String() && !w.Adhoc &&
+		w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() &&
+		strings.HasPrefix(deref(w.RuntimeError), noProvisionResult) &&
+		w.CommissionedTokenID != nil
 }
 
 // stoppedMeanwhile tells whether somebody stopped the workspace, now w, since its start read it as before. It is asked while the

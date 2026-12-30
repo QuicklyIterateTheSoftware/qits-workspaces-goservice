@@ -172,6 +172,13 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 		if claimedForRemoval(row) {
 			return conflict(CodeRemoved, beingRemovedText+" Nothing was said.")
 		}
+		if isAdhoc(row) {
+			if claimed, err := claimedForTransitionTx(ctx, q, row.ID); err != nil {
+				return err
+			} else if claimed {
+				return conflict(CodeRemoved, beingTransitionedText+" Nothing was said.")
+			}
+		}
 		before = row.RunState
 		s.appendTurn(&row, said, compactFirst)
 		if row.RunState == apigen.AgentRunStateStopped.String() && by != "" && !isAdhoc(row) {

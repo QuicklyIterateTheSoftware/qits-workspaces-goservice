@@ -665,3 +665,95 @@ func TestANotedRenewalWaitsAfterAnError(t *testing.T) {
 	b.pass()
 	b.nth("-2")
 }
+
+// A slow qits-idp mint or revoke during a noted renewal runs off-pass: other agents keep moving in scheduler passes,
+// while the renewing agent is never started on its old token and restarts on the new one once qits-idp answers.
+func TestASlowIdpDuringNotedRenewalDoesNotBlockOtherAgents(t *testing.T) {
+	for _, stage := range []string{"mint", "revoke"} {
+		t.Run(stage, func(t *testing.T) {
+			b := newBusy(t)
+			otherID, otherSlot := b.placed("w-other", "first")
+			other := uuid.MustParse(otherID)
+			b.hello(otherSlot, currentImage)
+			b.pass()
+			if len(b.h.launched()) != 2 {
+				t.Fatalf("launched %v", b.h.launched())
+			}
+
+			b.ask(false)
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			b.tokens.set(func(f *fakeTokens) {
+				if stage == "mint" {
+					f.onMint = func(agentID string) {
+						if agentID == b.id.String() {
+							once.Do(func() { close(entered) })
+							<-release
+						}
+					}
+				} else {
+					f.onRevoke = func(string) {
+						once.Do(func() { close(entered) })
+						<-release
+					}
+				}
+			})
+
+			// Rest without calling b.idle(): the off-pass renewal blocks in qits-idp until release is closed.
+			b.svc.Listener().DaemonFrame(b.slot, daemonproto.AgentActivity{
+				AgentID: ptr(b.id.String()), CommandID: b.agent().CommandID, SessionID: ptr("session-1"),
+				State: ptr(apigen.AgentActivityStateIdle.String()), HookEvent: ptr("Stop"),
+				AwaitingInput: ptr(true), At: time.Now().UnixMilli(),
+			})
+			select {
+			case <-entered:
+			case <-time.After(10 * time.Second):
+				t.Fatal("off-pass renewal did not reach qits-idp")
+			}
+
+			// While qits-idp is blocked, another agent still gets its message on a scheduler pass, and the renewing
+			// agent is not started on its old token.
+			if _, err := b.svc.Deliver(t.Context(), other, "while renewing", false, "alice"); err != nil {
+				t.Fatal(err)
+			}
+			b.svc.Reconcile(t.Context())
+			if p := b.row(otherID).PendingText; p != nil {
+				t.Fatalf("other agent was stalled: pending %q", *p)
+			}
+			if got := b.h.told("session-2"); !slices.Equal(got, []string{"first", "while renewing"}) {
+				t.Fatalf("other agent heard %q", got)
+			}
+			if len(b.h.launched()) != 2 {
+				t.Fatalf("renewing agent was started while renewal was in flight: launched %v", b.h.launched())
+			}
+
+			close(release)
+			b.idle()
+			b.nth("-2")
+			if len(b.h.launched()) != 3 || b.waits() != "-" {
+				t.Fatalf("launched %v, waits for %q", b.h.launched(), b.waits())
+			}
+		})
+	}
+}
+
+// Cancelling a noted renewal after a lost yield-idle response forgets the started state so the next pass relaunches
+// (or reattaches) the harness instead of leaving it stopped.
+func TestCancellingARenewalAfterALostStopRestartsTheHarness(t *testing.T) {
+	b := newBusy(t)
+	b.ask(false)
+	b.h.set(func(h *harnesses) { h.loseIdle = true })
+	b.rests()
+	if b.waits() != "DAEMON_UNREACHABLE" || b.mints() != 1 || len(b.h.launched()) != 1 {
+		t.Fatalf("waits for %q, %d mints, launched %v", b.waits(), b.mints(), b.h.launched())
+	}
+	b.h.set(func(h *harnesses) { h.loseIdle = false })
+	if v, err := b.svc.CancelTokenRenewal(t.Context(), b.id, "alice"); err != nil || v.TokenRenewal != nil {
+		t.Fatalf("cancel: %+v %v", v.TokenRenewal, err)
+	}
+	b.pass()
+	b.nth("")
+	if b.mints() != 1 || b.waits() != "-" || len(b.h.launched()) != 2 {
+		t.Fatalf("%d mints, waits for %q, launched %v", b.mints(), b.waits(), b.h.launched())
+	}
+}

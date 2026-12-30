@@ -27,6 +27,9 @@ func (s *Service) driveRunning(ctx context.Context) {
 }
 
 func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
+	if s.renewingNow(a.ID) {
+		return
+	}
 	w, err := s.workspace(ctx, *a.WorkspaceID)
 	if err != nil {
 		s.warn("drive", err)
@@ -47,7 +50,7 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 		return
 	}
 	if w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() {
-		if s.awaitsLateDaemon(*w) {
+		if s.holdsForDaemon(*w) {
 			return
 		}
 		if !mayHoldWorktree(a, w.ID) {
@@ -692,7 +695,7 @@ func (s *Service) bringUp(ctx context.Context, a store.AgentWorktree) {
 		return
 	}
 	w, err := s.activeWorkspace(ctx, *a.WorkspaceID)
-	if err != nil || w == nil || s.daemonLive(w.ID) || s.awaitsLateDaemon(*w) {
+	if err != nil || w == nil || s.daemonLive(w.ID) || s.holdsForDaemon(*w) {
 		return
 	}
 	if w.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() || w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() {
@@ -723,7 +726,7 @@ func (s *Service) parked(ctx context.Context, a store.AgentWorktree) bool {
 // else holds its item by now.
 func (s *Service) startSlotForTurn(ctx context.Context, a store.AgentWorktree, w store.Workspace) {
 	stopped := w.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() && w.LeaseID == nil
-	if isAdhoc(a) || (!stopped && w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String()) || s.awaitsLateDaemon(w) {
+	if isAdhoc(a) || (!stopped && w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String()) || s.holdsForDaemon(w) {
 		return
 	}
 	fresh, found, err := s.getAgent(ctx, a.ID)

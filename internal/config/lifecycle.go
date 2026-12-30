@@ -125,7 +125,7 @@ type Lifecycle struct {
 	// (QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_STEP_MB, default 1024, qits-5866).
 	WorkerContainerMemoryStepMb int
 	// NodeVolumes are the shared volumes a node names otherwise than the runner's defaults
-	// (QITS_WORKSPACES_NODE_VOLUMES, JSON by node name, e.g. {"buildbox": {"m2": "shared_m2"}}): where
+	// (QITS_WORKSPACES_NODE_VOLUMES, JSON by node id or name, where only the id outlives a rename, e.g. {"buildbox": {"m2": "shared_m2"}}): where
 	// an operator set QITS_SYSTEM_RUNNER_M2_VOLUME or _PNPM_VOLUME on that node's runner. The credential
 	// volume is read from qits-system's target, and a name here wins over that too.
 	NodeVolumes map[string]NodeVolumes

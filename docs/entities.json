@@ -469,6 +469,132 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentTransition",
+      "table": "agent_transition",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AdhocAgentDto",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AgentDto",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AgentTransition",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        }
+      ],
+      "operations": [
+        {
+          "operationId": "cancelAdhocTransition",
+          "method": "DELETE",
+          "path": "/workspaces/api/adhoc/agents/{id}/transition",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getAdhocAgent",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents/{id}",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getAgent",
+          "method": "GET",
+          "path": "/workspaces/api/agents/{id}",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "keepAdhocAgent",
+          "method": "DELETE",
+          "path": "/workspaces/api/adhoc/agents/{id}/removal",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAdhocAgents",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents",
+          "dto": "AdhocAgentList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "dto": "Response2",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listWorkspaceAgents",
+          "method": "GET",
+          "path": "/workspaces/api/workspaces/{id}/agents",
+          "dto": "Response12",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "removeAdhocAgent",
+          "method": "DELETE",
+          "path": "/workspaces/api/adhoc/agents/{id}",
+          "dto": "AdhocRemoval",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "resolveAdhocRemoval",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/removal",
+          "dto": "AskedAdhocRemoval",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "startAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/start",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "stopAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/stop",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "transitionAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/transition",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentUsage",
       "table": "agent_usage",
       "marking": "domain",
@@ -825,6 +951,14 @@
       ],
       "operations": [
         {
+          "operationId": "cancelAdhocTransition",
+          "method": "DELETE",
+          "path": "/workspaces/api/adhoc/agents/{id}/transition",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "cancelAgentTokenRenewal",
           "method": "DELETE",
           "path": "/workspaces/api/agents/{id}/renew-token",
@@ -1167,6 +1301,14 @@
           "dto": "AgentDto",
           "kind": "schema",
           "cardinality": "single"
+        },
+        {
+          "operationId": "transitionAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/transition",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
         }
       ]
     },
@@ -1235,6 +1377,16 @@
       "table": "login_issue_sighting",
       "marking": "technical",
       "reason": "When a qits-egress harness login outage was first sighted, persisted across restarts for the confirmation window (qits-5829); bookkeeping no API hands out",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.NodeName",
+      "table": "node_name",
+      "marking": "technical",
+      "reason": "The nodes of nodes-control by id with the name that the rows here have for each, so that a renamed node keeps its workspaces (qits-5997); bookkeeping no API hands out",
       "projectionOf": null,
       "knownGap": null,
       "dtos": [],
@@ -1723,6 +1875,14 @@
       ],
       "operations": [
         {
+          "operationId": "cancelAdhocTransition",
+          "method": "DELETE",
+          "path": "/workspaces/api/adhoc/agents/{id}/transition",
+          "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "cancelAgentTokenRenewal",
           "method": "DELETE",
           "path": "/workspaces/api/agents/{id}/renew-token",
@@ -2079,6 +2239,14 @@
           "method": "POST",
           "path": "/workspaces/api/gc/branches",
           "dto": "BranchSweepReport",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "transitionAdhocAgent",
+          "method": "POST",
+          "path": "/workspaces/api/adhoc/agents/{id}/transition",
+          "dto": "AdhocAgentDto",
           "kind": "schema",
           "cardinality": "single"
         },

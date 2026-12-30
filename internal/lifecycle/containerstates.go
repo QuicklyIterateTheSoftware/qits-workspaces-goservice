@@ -93,12 +93,18 @@ func (s *Service) applyContainer(ctx context.Context, c nodescontrol.Container) 
 	if id == nil {
 		return noRow
 	}
+	at, err := s.followNode(ctx, c.Node)
+	if err != nil {
+		s.log().Warn("could not have a workspace follow the name of its node; the watch will", "container", c.ID, "node", c.Node.Target, "error", err)
+		return noRow
+	}
+	c.Node.Target = at // "" leaves the row's as it is
 	var a *containerApplied
 	held := ""
 	if c.StoppedByMaintenance {
 		held = s.stoppedText(ctx, c)
 	}
-	err := s.tx(ctx, func(q *store.Queries) error {
+	err = s.tx(ctx, func(q *store.Queries) error {
 		row, err := q.LockWorkspaceByContainer(ctx, *id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -122,8 +128,10 @@ func (s *Service) applyContainer(ctx context.Context, c nodescontrol.Container) 
 				return err
 			}
 		}
-		_, err = q.UpdateWorkspace(ctx, updateOf(a.row))
-		return err
+		if _, err = q.UpdateWorkspace(ctx, updateOf(a.row)); err != nil || deref(row.Node) == deref(a.row.Node) {
+			return err
+		}
+		return s.moveLost(ctx, q)
 	})
 	if err != nil {
 		if a != nil && a.follow == followAwaitDaemon {
@@ -222,8 +230,9 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 		row.RuntimeError, a.goesOn = nil, state == nodescontrol.StateRunning
 	}
 	wantedRunning := c.Wanted == "running" && !isLive && row.CommissionedTokenID == nil
-	// No daemon of a container that ended connects late (qits-5438): without its token nothing waits for it.
+	// No daemon of a container that ended connects late (qits-5438) or keeps cloning (qits-5974): without its token nothing waits for it.
 	_, late := s.lateSince(row)
+	keepsToken := late || MayStillClone(row)
 	switch state {
 	case nodescontrol.StateRunning:
 		if starting(was) && s.beginWait(row) {
@@ -246,7 +255,7 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 				row.RuntimeStatus, row.RuntimeError = apigen.WorkspaceRuntimeStatusFailed.String(), truncated(exitedText(c.ExitCode)+beforeItRan)
 				a.follow = followFailed
 			}
-		} else if late {
+		} else if keepsToken {
 			a.token = clearToken(&row)
 		}
 	case nodescontrol.StateFailed:
@@ -261,12 +270,12 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 			row.RuntimeStatus, row.QueuedAt = apigen.WorkspaceRuntimeStatusFailed.String(), nil
 			row.RuntimeError = truncated(cmp.Or(deref(c.Problem), "nodes-control could not start the container"))
 			a.follow = followFailed
-		} else if late {
+		} else if keepsToken {
 			a.token = clearToken(&row)
 		}
 	case nodescontrol.StateGone:
 		if !isLive {
-			if late {
+			if keepsToken {
 				a.token = clearToken(&row)
 			}
 			break
@@ -541,6 +550,9 @@ func (s *Service) ReconcileContainers(ctx context.Context) {
 		if listed, err := s.q.ListPlacementNodes(ctx); err != nil || len(listed) == 0 {
 			return
 		}
+	}
+	if _, err := s.followNodes(ctx); err != nil {
+		s.log().Debug("could not compare the names of the nodes; the next pass does", "error", err)
 	}
 	listed, err := s.Containers.ListContainers(ctx, Consumer)
 	if err != nil {

@@ -140,7 +140,7 @@ func (s *Service) SetPlacementNodes(ctx context.Context, names []string, by stri
 		if s.Containers == nil {
 			return nil, &Refusal{Status: http.StatusConflict, Code: codeNodesUnavailable, Message: "This service has no nodes-control to place workspaces through"}
 		}
-		known, err := s.Containers.ListNodes(ctx)
+		known, err := s.followNodes(ctx)
 		if err != nil {
 			return nil, &Refusal{Status: http.StatusConflict, Code: codeNodesUnavailable,
 				Message: "nodes-control could not be asked for its nodes: " + err.Error()}
@@ -290,7 +290,11 @@ func volumesOn(s config.Lifecycle, node nodescontrol.Node, credentials map[strin
 	if project != "" && projectName.MatchString(project) {
 		v.sessions = runnerVolume("sessions-"+project, id)
 	}
-	if o, ok := s.NodeVolumes[node.Target]; ok {
+	o, ok := s.NodeVolumes[node.ID]
+	if !ok {
+		o, ok = s.NodeVolumes[node.Target]
+	}
+	if ok {
 		v.credential, v.m2, v.pnpm = cmp.Or(o.Credential, v.credential), cmp.Or(o.M2, v.m2), cmp.Or(o.Pnpm, v.pnpm)
 	}
 	return v
@@ -466,6 +470,9 @@ func (s *Service) candidates(ctx context.Context, row store.Workspace) ([]candid
 	if err != nil {
 		return nil, nil, err
 	}
+	// Nobody can tell two nodes of one name apart in a request.
+	double := doubleNames(known)
+	known = slices.DeleteFunc(known, func(n nodescontrol.Node) bool { return double[n.Target] })
 	byName := map[string]nodescontrol.Node{}
 	for _, n := range known {
 		byName[n.Target] = n
@@ -490,6 +497,9 @@ func (s *Service) candidates(ctx context.Context, row store.Workspace) ([]candid
 	for _, n := range names {
 		node, ok := byName[n]
 		if !ok {
+			if double[n] {
+				n += " (two nodes have this name: rename one)"
+			}
 			unknown = append(unknown, n)
 			continue
 		}
@@ -609,7 +619,7 @@ func noSpaceText(refusals []*nodescontrol.Problem, unknown []string) string {
 		return noSpacePrefix + ": " + noNodeTakesIt + msg
 	}
 	if len(unknown) > 0 {
-		return noSpacePrefix + ": " + noNodeKnown + strings.Join(unknown, ", ")
+		return noSpacePrefix + ": " + noNodeKnown + strings.Join(unknown, ", ") + sayWhoIsMissing(unknown)
 	}
 	return noSpacePrefix + ": " + noNodeListed
 }
@@ -737,6 +747,17 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 			process.CompleteNoOp(segQueued, r.Message)
 		}
 		return "", r
+	}
+	// Before anything looks for the row's directory: its node can have another name since.
+	if _, err := s.followNodes(ctx); err != nil {
+		return unavailableNow(err)
+	}
+	if current.Node != nil {
+		again, err := s.q.GetWorkspace(ctx, row.ID)
+		if err != nil {
+			return unavailableNow(err)
+		}
+		current.Node = again.Node
 	}
 	id, err := s.claimContainer(ctx, current)
 	if err != nil {
@@ -930,8 +951,24 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		return "", &Refusal{Status: http.StatusConflict, Code: CodeNoSpace, Message: why}
 	}
 	s.forgetTurn(row.ID)
-	n, err := s.recordContainer(ctx, store.RecordContainerParams{ID: row.ID, ContainerID: id, Node: placed.Node.Target,
-		Generation: placed.Generation, AgentConfigurationError: truncated(unconfigured), TokenID: tokenID}, dir)
+	var n int64
+	// Renamed while the start ran: its directory is to be found under the name that is recorded, else it would end.
+	at, err := s.followNode(ctx, placed.Node)
+	if err == nil && at == "" && dir != nil {
+		err = errNotAtDirectory
+	}
+	if err == nil {
+		n, err = s.recordContainer(ctx, store.RecordContainerParams{ID: row.ID, ContainerID: id, Node: cmp.Or(at, placed.Node.Target),
+			Generation: placed.Generation, AgentConfigurationError: truncated(unconfigured), TokenID: tokenID}, dir)
+	}
+	if errors.Is(err, errNotAtDirectory) {
+		s.log().Warn("a workspace's container came to another machine than its directory, and is given up", "workspace", row.ID, "container", id, "node", placed.Node.Target)
+		if _, gone := s.Containers.GiveUpContainer(ctx, id.String()); gone != nil {
+			s.log().Warn("could not give the container up; the container watch will", "container", id, "error", gone)
+		}
+		s.forgetContainer(ctx, row.ID, id)
+		return unavailableNow(err)
+	}
 	if err != nil || n == 0 {
 		s.log().Info("a workspace moved while its container was requested", "workspace", row.ID, "container", id, "error", err)
 		giveUp()
@@ -1112,7 +1149,7 @@ func (s *Service) GiveUpPlacement(ctx context.Context, rowID int64, by string) e
 		return err
 	}
 	if row.ContainerID == nil {
-		return s.endDirectories(ctx, s.q, row.ID, "")
+		return s.endDirectories(ctx, s.q, row.ID)
 	}
 	return s.giveUp(ctx, row, reason("give-up-placement", by), false)
 }
@@ -1147,7 +1184,7 @@ func (s *Service) giveUpThen(ctx context.Context, row store.Workspace, why strin
 		if w.ContainerID == nil || *w.ContainerID != id {
 			return nil
 		}
-		if err := s.endDirectories(ctx, q, w.ID, ""); err != nil {
+		if err := s.endDirectories(ctx, q, w.ID); err != nil {
 			return err
 		}
 		again := restart(w)

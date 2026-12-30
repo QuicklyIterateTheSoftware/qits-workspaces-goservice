@@ -75,6 +75,26 @@ type AgentPromptDraft struct {
 	UpdatedAt            time.Time
 }
 
+type AgentTransition struct {
+	SourceAgentID      uuid.UUID
+	TargetHarness      *string
+	RequestedBy        string
+	Reason             *string
+	Automatic          bool
+	Status             string
+	Prompt             string
+	RequestedAt        time.Time
+	HeardAt            *time.Time
+	IdleAt             *time.Time
+	SeenAt             *time.Time
+	ClaimedAt          *time.Time
+	HandoverText       *string
+	HandoverAt         *time.Time
+	ReplacementAgentID *uuid.UUID
+	FailureReason      *string
+	CompletedAt        *time.Time
+}
+
 type AgentUsage struct {
 	AgentID             uuid.UUID
 	Model               string
@@ -284,6 +304,11 @@ type LoginIssueSighting struct {
 	Harness        string
 	FirstReadingAt time.Time
 	FirstPassAt    time.Time
+}
+
+type NodeName struct {
+	ID   string
+	Name string
 }
 
 type PlacementNode struct {

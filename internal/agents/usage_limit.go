@@ -271,10 +271,53 @@ func (s *Service) wakeFromQuota(ctx context.Context) {
 			continue
 		}
 		s.tellLimit(ctx, a)
-		if wokenAfterReset(a) {
+		switch {
+		case wokenAfterReset(a):
 			s.warn("quota", s.wake(ctx, a))
+		case isProject(a) && a.UsageLimitCommand == nil:
+			s.warn("quota", s.wakeServiceLimit(ctx, a))
 		}
 	}
+}
+
+// wakeServiceLimit ends a usage-limit wait that only this service knows of on a project agent that nobody wakes
+// (Claude Code). If its harness was launched after the stop (for example renewed or restarted before the reset), no
+// limit menu is on screen, so the wait ends once the reset passes. Otherwise, once wakeAt is reached, the harness is
+// started again without QuotaWakeText and the wait ends.
+func (s *Service) wakeServiceLimit(ctx context.Context, a store.AgentWorktree) error {
+	now := s.now()
+	if a.UsageLimitUntil == nil || now.Before(*a.UsageLimitUntil) {
+		return nil
+	}
+	if a.StartedAt != nil && a.StartedAt.After(*a.UsageLimitSince) {
+		ended := false
+		if err := s.changeLimit(ctx, a, func(q *store.Queries, row *store.AgentWorktree) error {
+			ended = true
+			return endLimit(ctx, q, row)
+		}); err != nil {
+			return err
+		}
+		if ended {
+			s.changed(a.Repository().Key(), a.WorkspaceID, TopicAgents)
+			s.Kick()
+		}
+		return nil
+	}
+	if now.Before(wakeAt(a)) {
+		return nil
+	}
+	if s.daemonLive(*a.WorkspaceID) {
+		if at := s.daemonSeen(*a.WorkspaceID).connectedAt; at.IsZero() || at.Add(limitReplay).After(now) {
+			return nil // it may have gone on while its daemon was away
+		}
+	}
+	if err := s.restartRunning(ctx, a, "the platform, as its usage limit has reset"); err != nil {
+		s.log().Debug("an agent whose usage limit has reset could not be started again yet", "agent", a.ID, "error", err)
+		return nil
+	}
+	return s.changeLimit(ctx, a, func(q *store.Queries, row *store.AgentWorktree) error {
+		return endLimit(ctx, q, row)
+	})
 }
 
 func (s *Service) wake(ctx context.Context, a store.AgentWorktree) error {

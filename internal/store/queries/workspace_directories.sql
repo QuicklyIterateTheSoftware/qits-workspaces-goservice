@@ -6,10 +6,11 @@ insert into workspace_directory (id, workspace_id, node, directory, created_at)
 values (@id, @workspace_id, @node, @directory, @created_at)
 on conflict (workspace_id, node) where ended_at is null do nothing;
 
--- name: UseWorkspaceDirectory :exec
--- A container got it: from now on it may hold work.
+-- name: UseWorkspaceDirectory :execrows
+-- A container got it: from now on it may hold work. Answers 0 when the node has none, or without filled when the one there was never used:
+-- the container is then on another machine than the directory.
 update workspace_directory set used_at = coalesce(used_at, @at::timestamptz)
-where workspace_id = @workspace_id and node = @node and ended_at is null;
+where workspace_id = @workspace_id and node = @node and ended_at is null and (used_at is not null or @filled::boolean);
 
 -- name: FindUsedWorkspaceDirectory :one
 -- The directory a workspace's next container gets again.
@@ -26,12 +27,18 @@ select exists (select 1 from workspace_directory where workspace_id = @workspace
 select exists (select 1 from workspace_directory where workspace_id = @workspace_id);
 
 -- name: EndWorkspaceDirectories :exec
--- Every directory of the workspace except the one on keep_node ("" keeps none). stamp is
--- the time in the new name, which makes it one that was never there.
+-- Every directory of the workspace, by an explicit end. stamp is the time in the new name, which makes it one that was never there.
 update workspace_directory set
   ended_at = @at::timestamptz,
   ended_directory = directory || '.ended-' || @stamp::text
-where workspace_id = @workspace_id and node <> @keep_node::text and ended_at is null;
+where workspace_id = @workspace_id and ended_at is null;
+
+-- name: EndUnusedWorkspaceDirectories :exec
+-- Those that were filled on a node that then did not take the container. One in use never ends this way.
+update workspace_directory set
+  ended_at = @at::timestamptz,
+  ended_directory = directory || '.ended-' || @stamp::text
+where workspace_id = @workspace_id and node <> @keep_node::text and used_at is null and ended_at is null;
 
 -- name: EndAbandonedWorkspaceDirectories :exec
 -- Those of workspaces that are over and name no container any more: filled, and never used.

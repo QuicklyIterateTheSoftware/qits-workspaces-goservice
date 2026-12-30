@@ -193,6 +193,11 @@ var stateSetups = map[string]stateSetup{
 		b.life.WithNodes(t)
 		b.life.PlaceOn(t, lt.NodeLab, lt.NodeNas)
 	}),
+	// The node of the list was deleted, and its machine joined again as nas (qits-5997).
+	"a-placement-node-that-joined-again": seed(func(t testing.TB, b *backend) {
+		b.life.WithNodes(t)
+		b.exec(t, `insert into placement_node (name, position, added_at) values ('gone', 1, now())`)
+	}),
 	// The desk's capacity (qits-5341): nas is the placement node, with a workspace of this service
 	// running there; qits-system's targets are lab, full and nas, whose share nas's memory replaces.
 	"workspace-capacity-on-a-placement-node-and-lease-targets": seed(func(t testing.TB, b *backend) {

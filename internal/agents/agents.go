@@ -130,6 +130,14 @@ type Sessions interface {
 	Restore(ctx context.Context, rowID int64, agentID uuid.UUID, sessionID string) (bool, string)
 }
 
+// Handovers reads an agent's final assistant message from the transcript store
+// for ad-hoc harness transitions and handover-only decommissions (qits-5989).
+type Handovers interface {
+	// LastAnswer returns the last assistant text of the agent's session (or its
+	// newest session when sessionID is ""). Empty string when none is stored.
+	LastAnswer(ctx context.Context, agentID uuid.UUID, sessionID string) (string, error)
+}
+
 // Memory syncs the project's memory files with the volume of row rowID's
 // workspace (qits-5408, internal/projectmemory). Until it is wired, an agent
 // finds the files its machine has.
@@ -158,12 +166,12 @@ type Service struct {
 	Settings config.Agents
 	// Domain is QITS_DOMAIN: the agents' Git identity is agent-<id>@qits.<domain>.
 	// A blank or local one mints no agent token, as there is no edge.
-	Domain         string
-	DB             DB
-	Lifecycle      Lifecycle
-	Repositories   lifecycle.Repositories
-	Projects       Projects
-	Daemon         Daemon
+	Domain       string
+	DB           DB
+	Lifecycle    Lifecycle
+	Repositories lifecycle.Repositories
+	Projects     Projects
+	Daemon       Daemon
 	Tokens       Tokens
 	// TellDaemon sends a frame to a workspace's daemon; nil: none is sent.
 	TellDaemon             func(ctx context.Context, rowID int64, m daemonproto.Message) error
@@ -172,6 +180,7 @@ type Service struct {
 	Bus                    lifecycle.Publisher
 	Waits                  Waits
 	Sessions               Sessions
+	Handovers              Handovers
 	Memory                 Memory
 	Branches               Branches
 	StandingReconcileEvery time.Duration
@@ -250,6 +259,8 @@ type Service struct {
 	adhocExits map[uuid.UUID]string
 	// removalAway is what an asked removal waits for, and since when (adhoc_resolve.go).
 	removalAway map[uuid.UUID]time.Time
+	// transitionAway is what an ad-hoc transition waits for, and since when (adhoc_transition.go).
+	transitionAway map[uuid.UUID]time.Time
 	// replacing: the replaces of a container that are under way, until the new
 	// container's daemon is there (replace.go).
 	replacing map[int64]replacement
@@ -281,10 +292,12 @@ type Service struct {
 	changingSession map[uuid.UUID]bool
 	// sessionEndHeld is why a session that shall end was not ended when it was tried last.
 	sessionEndHeld map[uuid.UUID]heldSessionEnd
-	// renewalHeld is why a noted token renewal was not done when it was tried last, and renewalLooks what the
-	// calls that asked for one wait on (renew_noted.go).
+	// renewalHeld is why a noted token renewal was not done when it was tried last, renewalLooks what the
+	// calls that asked for one wait on, and renewing the agents whose noted renewal is at qits-idp off-pass
+	// (renew_noted.go).
 	renewalHeld  map[uuid.UUID]heldRenewal
 	renewalLooks map[uuid.UUID]*renewalLook
+	renewing     map[uuid.UUID]bool
 	// goalLooks is what each agent's active goal was looked at with last (goal_ends.go).
 	goalLooks map[uuid.UUID]goalLook
 	// endedSessions are the sessions this process ended last.
@@ -374,6 +387,7 @@ func New(s *Service) *Service {
 	s.provisionAlarmedAt = map[string]time.Time{}
 	s.adhocExits = map[uuid.UUID]string{}
 	s.removalAway = map[uuid.UUID]time.Time{}
+	s.transitionAway = map[uuid.UUID]time.Time{}
 	s.replacing = map[int64]replacement{}
 	s.renewed = map[int64]string{}
 	s.recreateWaits = map[int64]string{}
@@ -389,6 +403,7 @@ func New(s *Service) *Service {
 	s.sessionEndHeld = map[uuid.UUID]heldSessionEnd{}
 	s.renewalHeld = map[uuid.UUID]heldRenewal{}
 	s.renewalLooks = map[uuid.UUID]*renewalLook{}
+	s.renewing = map[uuid.UUID]bool{}
 	s.goalLooks = map[uuid.UUID]goalLook{}
 	s.endedSessions = map[uuid.UUID]string{}
 	s.endedCommands = map[uuid.UUID]string{}
@@ -451,6 +466,12 @@ func (s *Service) daemonLive(rowID int64) bool {
 // awaitsLateDaemon is Lifecycle.AwaitsLateDaemon.
 func (s *Service) awaitsLateDaemon(w store.Workspace) bool {
 	return s.Lifecycle != nil && s.Lifecycle.AwaitsLateDaemon(w)
+}
+
+// holdsForDaemon tells whether the workspace's daemon may still connect late or finish cloning
+// (qits-5438, qits-5974): neither process starts a new container over it or requeues its agents.
+func (s *Service) holdsForDaemon(w store.Workspace) bool {
+	return s.awaitsLateDaemon(w) || lifecycle.MayStillClone(w)
 }
 
 func (s *Service) isStarted(id uuid.UUID) bool {

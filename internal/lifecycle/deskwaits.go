@@ -478,6 +478,8 @@ const (
 func memoryAdvice(why string) (waitsFor, advice string) {
 	has := func(part string) bool { return strings.Contains(why, part) }
 	switch {
+	case has(noNodeKnown) && has(" (before: "):
+		return "the machine that has its directory", "If a node of now is that machine, say so: `qits workspaces placement-nodes same-machine <node> '<the name with before>'`."
 	case has(noNodeListed), has(noNodeKnown):
 		return "a node", "Name one: `qits workspaces placement-nodes set <node>`."
 	case has(noNodeTakesIt):

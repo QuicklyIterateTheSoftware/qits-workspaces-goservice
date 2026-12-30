@@ -58,13 +58,45 @@ func (s *Service) endGoals(ctx context.Context) {
 }
 
 func (s *Service) endGoal(ctx context.Context, a store.AgentWorktree, g store.AgentGoal) error {
+	closing, err := s.isClosing(ctx, a)
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	looked := func(until time.Time) {
+		s.mu.Lock()
+		s.goalLooks[a.ID] = goalLook{with: deref(g.Active), until: until}
+		s.mu.Unlock()
+	}
+	var active activeGoal
+	_ = json.Unmarshal([]byte(deref(g.Active)), &active)
+	if closing {
+		with := "closing\n" + deref(g.Active)
+		s.mu.Lock()
+		last := s.goalLooks[a.ID]
+		s.mu.Unlock()
+		if last.with == with && now.Before(last.until) {
+			return nil
+		}
+		state, ended := s.clearGoalOn(ctx, *a.WorkspaceID, a.ID, active.Text)
+		if !ended {
+			s.mu.Lock()
+			s.goalLooks[a.ID] = goalLook{with: with, until: now.Add(goalEndRetry)}
+			s.mu.Unlock()
+			return nil
+		}
+		n, err := s.q.EndAgentGoal(ctx, store.EndAgentGoalParams{AgentID: a.ID, Active: g.Active})
+		if err == nil && n > 0 {
+			s.log().Info("an agent's goal has ended, since it is closing", "agent", a.ID, "name", deref(a.AgentName), "state", state)
+		}
+		return err
+	}
 	waits, err := s.pausingWaits(ctx, a)
 	if err != nil {
 		return err
 	}
 	// The items are read at each end of a turn, after a wait began or ended, and now and then, since a block, a need
 	// or a tag may come at any time.
-	now := s.now()
 	slices.Sort(waits)
 	with := deref(g.Active) + "\n" + strings.Join(waits, ",") + "\n" + s.activity.idleAt(a).String()
 	s.mu.Lock()
@@ -73,13 +105,11 @@ func (s *Service) endGoal(ctx context.Context, a store.AgentWorktree, g store.Ag
 	if last.with == with && now.Before(last.until) {
 		return nil
 	}
-	looked := func(until time.Time) {
+	looked = func(until time.Time) {
 		s.mu.Lock()
 		s.goalLooks[a.ID] = goalLook{with, until}
 		s.mu.Unlock()
 	}
-	var active activeGoal
-	_ = json.Unmarshal([]byte(deref(g.Active)), &active)
 	held, err := s.heldBy(ctx, a)
 	if err != nil {
 		looked(now.Add(goalRetry))
@@ -101,6 +131,33 @@ func (s *Service) endGoal(ctx context.Context, a store.AgentWorktree, g store.Ag
 			"paused", strings.Join(o.paused, ", "), "state", state)
 	}
 	return err
+}
+
+// isClosing reports whether the agent is ending (worker), resolving removal, or transitioning (qits-5987).
+func (s *Service) isClosing(ctx context.Context, a store.AgentWorktree) (bool, error) {
+	return s.isClosingTx(ctx, s.q, a)
+}
+
+func (s *Service) isClosingTx(ctx context.Context, q *store.Queries, a store.AgentWorktree) (bool, error) {
+	if removalGoesOn(a) {
+		return true, nil
+	}
+	if isAdhoc(a) {
+		if going, err := transitionGoesOnTx(ctx, q, a.ID); err != nil || going {
+			return going, err
+		}
+	}
+	if isWorker(a) {
+		w, err := q.GetWorker(ctx, a.ID)
+		if isNoRows(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return w.EndingAt != nil && w.EndedAt == nil, nil
+	}
+	return false, nil
 }
 
 // clearGoalOn has the daemon clear the goal text. ended: it did, or there is nothing that it can clear.
