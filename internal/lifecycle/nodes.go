@@ -573,6 +573,13 @@ func bestRefusal(refusals []*nodescontrol.Problem) *nodescontrol.Problem {
 	return best
 }
 
+// What noSpaceText says when the reason is not that the memory is used, by which the issue of a desk finds what helps (memoryAdvice).
+const (
+	noNodeTakesIt = "no node can take the workspace now: "
+	noNodeKnown   = "nodes-control knows none of the nodes "
+	noNodeListed  = "no node is listed for workspaces"
+)
+
 // noSpaceText is what the row and the caller read when no node took the container.
 func noSpaceText(refusals []*nodescontrol.Problem, unknown []string) string {
 	var open []*nodescontrol.Problem
@@ -599,12 +606,12 @@ func noSpaceText(refusals []*nodescontrol.Problem, unknown []string) string {
 			}
 			return msg
 		}
-		return "no space available: no node can take the workspace now: " + msg
+		return noSpacePrefix + ": " + noNodeTakesIt + msg
 	}
 	if len(unknown) > 0 {
-		return "no space available: nodes-control knows none of the nodes " + strings.Join(unknown, ", ")
+		return noSpacePrefix + ": " + noNodeKnown + strings.Join(unknown, ", ")
 	}
-	return "no space available: no node is listed for workspaces"
+	return noSpacePrefix + ": " + noNodeListed
 }
 
 // placing is a start on nodes-control that this process is making.

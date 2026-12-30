@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -116,6 +117,11 @@ func (s *Service) applyContainer(ctx context.Context, c nodescontrol.Container) 
 		if !a.changed {
 			return nil
 		}
+		if why, down := failedBy(row, a.row, c); down {
+			if err := s.noteDeskFailure(ctx, q, row, why); err != nil {
+				return err
+			}
+		}
 		_, err = q.UpdateWorkspace(ctx, updateOf(a.row))
 		return err
 	})
@@ -134,6 +140,11 @@ func (s *Service) applyContainer(ctx context.Context, c nodescontrol.Container) 
 		return changed
 	}
 	return unchanged
+}
+
+// saysNodeAway tells whether the row says that nothing is heard of its node.
+func saysNodeAway(row store.Workspace) bool {
+	return strings.HasPrefix(deref(row.RuntimeError), nodeAwayNote)
 }
 
 // giveBack gives up a container that was granted to a start of the row and never recorded as its placement (qits-5839): it was
@@ -190,7 +201,7 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 			a.oomRise = 1
 		}
 	}
-	away := len(deref(row.RuntimeError)) >= len(nodeAwayNote) && deref(row.RuntimeError)[:len(nodeAwayNote)] == nodeAwayNote
+	away := saysNodeAway(row)
 	if away && c.State != nodescontrol.StateNodeAway {
 		row.RuntimeError = nil
 	}

@@ -172,6 +172,9 @@ func (e *statusError) Error() string {
 
 func (e *statusError) Unwrap() error { return errStatus }
 
+// HTTPStatus is the status of the answer, for a caller that cannot name the type.
+func (e *statusError) HTTPStatus() int { return e.status }
+
 func (c *ProjectsClient) do(ctx context.Context, method, path string, body, out any) error {
 	var r io.Reader
 	if body != nil {

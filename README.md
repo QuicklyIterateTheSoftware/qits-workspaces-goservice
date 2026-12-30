@@ -625,9 +625,19 @@ A project workspace, the desk's, gets its memory before every other workspace, o
   `internal/lifecycle/deskwaits.go`): when it has waited for memory for 5 minutes, also without percentages, where its start is refused and the scheduler
   of the agents asks again; and when it has failed for 15 minutes. The issue is resolved when the desk has its memory, or runs. What cannot be resolved is
   tried again at every look, with one WARN.
+- **A desk that fails 3 times within an hour is reported at once** (qits-5837), however short each failure was: a WARN with all reasons, and one issue,
+  "fails again and again". The failures are in `desk_failure`, written with the row, so neither a look that misses one nor a restart loses it.
+  - A failure is one time that the desk is down through a fault: it became `FAILED`, or its container ended by itself after it ran. It lasts until the desk runs
+    again, so several failed starts in a row are one.
+  - No failure: a stop by a person or this service, a maintenance, a node that is away, a start refused for memory, a deploy of this service, a gone container that is started again.
+  - The issue is resolved after an hour without a failure, not while the desk is down. While it is open, the one of the 15 minutes is not filed, and it does
+    not begin while that one is there. The memory is kept as before.
+- **The issue of a desk that waits for memory advises what fits the reason**: to stop another workspace only when that can free memory for it, else the nodes, the
+  placement nodes or the percentage (`memoryAdvice`).
 - **qits-projects refuses an issue whose description has more than 280 characters** (qits-5861). So each text is made to fit: the reason and the names of the
   nodes get the room that is left, and a cut ends in "…" or "and 3 more". The WARN has all of it. An issue that is refused is asked for again every 2 minutes;
-  the reason is in the log as a WARN when it is new, in each process, and at DEBUG after that.
+  the reason is in the log as a WARN when it is new for this trouble, in each process, and at DEBUG after that. New is another status or message; another number in it
+  is not.
 
 ## Tokens without a project (qits-5404)
 

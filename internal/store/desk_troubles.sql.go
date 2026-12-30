@@ -26,9 +26,33 @@ func (q *Queries) BeginDeskTrouble(ctx context.Context, arg BeginDeskTroublePara
 	return err
 }
 
+const beginRepeatedDeskTrouble = `-- name: BeginRepeatedDeskTrouble :exec
+insert into desk_trouble (workspace_id, kind, since)
+select f.workspace_id, 'REPEATED', min(f.failed_at)::timestamptz from desk_failure f
+where f.workspace_id = $1 and f.failed_at > $2::timestamptz and not exists (
+  select 1 from desk_trouble t where t.workspace_id = f.workspace_id and t.kind = 'FAILED' and t.over_at is null and t.filing_at is not null)
+group by f.workspace_id having count(*) >= $3::bigint
+on conflict (workspace_id, kind) where over_at is null do nothing
+`
+
+type BeginRepeatedDeskTroubleParams struct {
+	WorkspaceID int64
+	After       time.Time
+	Times       int64
+}
+
+// The workspace failed the number of times after the time. Not while an issue tells that it fails already, or is asked for. The caller has
+// the workspace locked, as ClaimDeskTroubleFiling needs it, so that of two processes only one gets an issue.
+func (q *Queries) BeginRepeatedDeskTrouble(ctx context.Context, arg BeginRepeatedDeskTroubleParams) error {
+	_, err := q.db.Exec(ctx, beginRepeatedDeskTrouble, arg.WorkspaceID, arg.After, arg.Times)
+	return err
+}
+
 const claimDeskTroubleFiling = `-- name: ClaimDeskTroubleFiling :execrows
-update desk_trouble set filing_at = $1::timestamptz
-where id = $2 and over_at is null and issue is null and (filing_at is null or filing_at < $3::timestamptz)
+update desk_trouble t set filing_at = $1::timestamptz
+where t.id = $2 and t.over_at is null and t.issue is null and (t.filing_at is null or t.filing_at < $3::timestamptz)
+  and (t.kind <> 'FAILED' or not exists (
+    select 1 from desk_trouble r where r.workspace_id = t.workspace_id and r.kind = 'REPEATED' and r.over_at is null))
 `
 
 type ClaimDeskTroubleFilingParams struct {
@@ -37,13 +61,25 @@ type ClaimDeskTroubleFilingParams struct {
 	Before   time.Time
 }
 
-// 1 for the one process that asks for the issue now: nobody has since the time before.
+// 1 for the one process that asks for the issue now: nobody has since the time before. A FAILED gets none while a REPEATED tells of the
+// desk (qits-5837); the workspace is locked for that, see BeginRepeatedDeskTrouble.
 func (q *Queries) ClaimDeskTroubleFiling(ctx context.Context, arg ClaimDeskTroubleFilingParams) (int64, error) {
 	result, err := q.db.Exec(ctx, claimDeskTroubleFiling, arg.FilingAt, arg.ID, arg.Before)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteOldDeskFailures = `-- name: DeleteOldDeskFailures :exec
+delete from desk_failure f where f.over_at <= $1::timestamptz and not exists (
+  select 1 from desk_trouble t where t.workspace_id = f.workspace_id and t.kind = 'REPEATED' and t.over_at is null and t.issue is null)
+`
+
+// Those that were over before the time, but for those that an issue still has to count.
+func (q *Queries) DeleteOldDeskFailures(ctx context.Context, before time.Time) error {
+	_, err := q.db.Exec(ctx, deleteOldDeskFailures, before)
+	return err
 }
 
 const endDeskFailure = `-- name: EndDeskFailure :exec
@@ -79,6 +115,56 @@ func (q *Queries) EndDeskTrouble(ctx context.Context, arg EndDeskTroubleParams) 
 	return result.RowsAffected(), nil
 }
 
+const endNotedDeskFailure = `-- name: EndNotedDeskFailure :exec
+update desk_failure set over_at = $1::timestamptz where workspace_id = $2 and over_at is null
+`
+
+type EndNotedDeskFailureParams struct {
+	OverAt      time.Time
+	WorkspaceID int64
+}
+
+// The workspace runs.
+func (q *Queries) EndNotedDeskFailure(ctx context.Context, arg EndNotedDeskFailureParams) error {
+	_, err := q.db.Exec(ctx, endNotedDeskFailure, arg.OverAt, arg.WorkspaceID)
+	return err
+}
+
+const endNotedDeskFailureByID = `-- name: EndNotedDeskFailureByID :exec
+update desk_failure set over_at = $1::timestamptz where id = $2 and over_at is null
+`
+
+type EndNotedDeskFailureByIDParams struct {
+	OverAt time.Time
+	ID     int64
+}
+
+func (q *Queries) EndNotedDeskFailureByID(ctx context.Context, arg EndNotedDeskFailureByIDParams) error {
+	_, err := q.db.Exec(ctx, endNotedDeskFailureByID, arg.OverAt, arg.ID)
+	return err
+}
+
+const endRepeatedDeskTrouble = `-- name: EndRepeatedDeskTrouble :execrows
+update desk_trouble t set over_at = $1::timestamptz where t.id = $2 and t.over_at is null and (
+  not exists (select 1 from workspace w where w.id = t.workspace_id and w.status = 'ACTIVE')
+  or not exists (select 1 from desk_failure f where f.workspace_id = t.workspace_id and (f.over_at is null or f.over_at > $3::timestamptz)))
+`
+
+type EndRepeatedDeskTroubleParams struct {
+	OverAt time.Time
+	ID     int64
+	Before time.Time
+}
+
+// 1 for the one process that ended it: the workspace is closed, or it is not down and has not been since the time before.
+func (q *Queries) EndRepeatedDeskTrouble(ctx context.Context, arg EndRepeatedDeskTroubleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, endRepeatedDeskTrouble, arg.OverAt, arg.ID, arg.Before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const findDeskFailure = `-- name: FindDeskFailure :one
 select since from desk_trouble where workspace_id = $1 and kind = 'FAILED' and over_at is null
 `
@@ -98,6 +184,37 @@ delete from desk_trouble where id = $1
 func (q *Queries) ForgetDeskTrouble(ctx context.Context, id int64) error {
 	_, err := q.db.Exec(ctx, forgetDeskTrouble, id)
 	return err
+}
+
+const listDeskFailures = `-- name: ListDeskFailures :many
+select id, workspace_id, failed_at, last_at, why, over_at from desk_failure order by workspace_id, failed_at, id
+`
+
+func (q *Queries) ListDeskFailures(ctx context.Context) ([]DeskFailure, error) {
+	rows, err := q.db.Query(ctx, listDeskFailures)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeskFailure
+	for rows.Next() {
+		var i DeskFailure
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.FailedAt,
+			&i.LastAt,
+			&i.Why,
+			&i.OverAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listDeskTroubles = `-- name: ListDeskTroubles :many
@@ -133,6 +250,23 @@ func (q *Queries) ListDeskTroubles(ctx context.Context) ([]DeskTrouble, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const noteDeskFailure = `-- name: NoteDeskFailure :exec
+insert into desk_failure (workspace_id, failed_at, last_at, why) values ($1, $2, $2, $3)
+on conflict (workspace_id) where over_at is null do update set last_at = excluded.last_at, why = excluded.why
+`
+
+type NoteDeskFailureParams struct {
+	WorkspaceID int64
+	FailedAt    time.Time
+	Why         string
+}
+
+// The workspace is down through a fault. When it has been since the failure before, that one goes on.
+func (q *Queries) NoteDeskFailure(ctx context.Context, arg NoteDeskFailureParams) error {
+	_, err := q.db.Exec(ctx, noteDeskFailure, arg.WorkspaceID, arg.FailedAt, arg.Why)
+	return err
 }
 
 const setDeskTroubleIssue = `-- name: SetDeskTroubleIssue :exec

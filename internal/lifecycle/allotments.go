@@ -39,6 +39,13 @@ const (
 	codeTooLarge = "WORKSPACE_REQUEST_TOO_LARGE"
 )
 
+// Parts of the reasons by which the issue of a desk finds what helps (memoryAdvice).
+const (
+	noPercentage    = "the workspaces have no percentage of the memory of node "
+	percentageIsWhy = "The percentage of the workspaces on node "
+	othersHave      = "their other containers have %d MiB of it"
+)
+
 // share is what this service has of a node whose percentages apply.
 type share struct {
 	// row is nil when it has neither a percentage nor a container there: then it gets nothing.
@@ -82,7 +89,7 @@ func (h share) room(name string, res nodescontrol.Resources) nodeRoom {
 	r.room, r.left = &room, &left
 	switch {
 	case h.row == nil || h.row.AllottedMb == nil:
-		r.keeps = "the workspaces have no percentage of the memory of node " + name + ", so they get nothing there"
+		r.keeps = noPercentage + name + ", so they get nothing there"
 		return r
 	case h.row.NewPermanentMb == nil:
 		return nodeRoom{unfit: "node " + name + " takes no container now"}
@@ -96,7 +103,7 @@ func (h share) room(name string, res nodescontrol.Resources) nodeRoom {
 	if h.row.Percent != nil {
 		percent = *h.row.Percent
 	}
-	r.keeps = fmt.Sprintf("the percentage of the workspaces there is %d %%, which is %d MiB, and their other containers have %d MiB of it; the node has %d MiB free",
+	r.keeps = fmt.Sprintf("the percentage of the workspaces there is %d %%, which is %d MiB, and "+othersHave+"; the node has %d MiB free",
 		percent, *h.row.AllottedMb, h.row.UsedMb-h.ownMb, max(r.free, 0)/mib)
 	return r
 }
@@ -104,7 +111,7 @@ func (h share) room(name string, res nodescontrol.Resources) nodeRoom {
 // reasonOn says for people why a node whose percentages apply has no room.
 func reasonOn(name string, byAllotment bool) string {
 	if byAllotment {
-		return "The percentage of the workspaces on node " + name + " is the reason, not its memory"
+		return percentageIsWhy + name + " is the reason, not its memory"
 	}
 	return "The memory of node " + name + " is the reason, not the percentage of the workspaces"
 }

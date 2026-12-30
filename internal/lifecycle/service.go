@@ -163,8 +163,8 @@ type Service struct {
 	// prepare, fill or clean and were refused (allotments.go).
 	turns       map[int64]*turn
 	refusedJobs map[string]refusedJob
-	// unfiled is why no issue could be filed last, by trouble (deskwaits.go).
-	unfiled map[int64]string
+	// unfiled are the reasons why no issue could be filed that this process has said, by trouble (deskwaits.go).
+	unfiled map[int64]map[string]bool
 	wake    chan struct{}
 }
 
@@ -208,7 +208,7 @@ func New(s *Service) *Service {
 	s.unfilled = map[string]unfilledNode{}
 	s.turns, s.refusedJobs = map[int64]*turn{}, map[string]refusedJob{}
 	s.placing, s.answerWithin = map[int64]*placing{}, answerWithin
-	s.unfiled = map[int64]string{}
+	s.unfiled = map[int64]map[string]bool{}
 	s.pulls, s.pullWithin = map[string]*imagePull{}, pullLimit
 	s.recreates, s.without = map[int64]*recreating{}, map[int64]time.Time{}
 	s.notRenewedFor = map[int64]string{}
@@ -871,6 +871,7 @@ func (s *Service) endStartWaiting(ctx context.Context, read store.Workspace, tok
 			return nil
 		}
 		found, was = startOurs, w.RuntimeStatus
+		before := w
 		goesOn := cut && tokenID != "" && s.background().Err() != nil && s.placingNow(w) != nil
 		if tokenID != "" {
 			clearToken(&w)
@@ -894,6 +895,11 @@ func (s *Service) endStartWaiting(ctx context.Context, read store.Workspace, tok
 		// A row FAILED before keeps its own reason: the agents read it.
 		if to != "" || was != apigen.WorkspaceRuntimeStatusFailed.String() {
 			w.RuntimeError = truncated(why)
+		}
+		if fail {
+			if err := s.noteDeskFailure(ctx, q, before, deref(w.RuntimeError)); err != nil {
+				return err
+			}
 		}
 		row = w
 		_, err = q.UpdateWorkspace(ctx, updateOf(w))

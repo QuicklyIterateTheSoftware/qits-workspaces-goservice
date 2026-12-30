@@ -1,6 +1,7 @@
 package lifecycle_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,8 +28,9 @@ type issues struct {
 	filed []issue
 	// lost: the issue is filed, and the answer does not arrive. noResolve: none can be resolved.
 	lost, noResolve bool
-	// refuses, when it is not "", is why every issue is refused; asked counts the requests for one.
+	// refuses, when it is not "", is why every issue is refused, with status, 400 when it is 0; asked counts the requests for one.
 	refuses string
+	status  int
 	asked   int
 }
 
@@ -71,7 +73,7 @@ func (i *issues) serve(t *testing.T) *agents.ProjectsClient {
 			}
 			id, err := i.OpenIssue(r.Context(), b.Project, b.Title, b.Description)
 			if err != nil {
-				answer(400, map[string]string{"message": err.Error()})
+				answer(cmp.Or(i.status, 400), map[string]string{"message": err.Error()})
 				return
 			}
 			answer(201, map[string]string{"qualifiedId": id})
@@ -557,6 +559,21 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 	manyNodes := slices.Repeat([]string{strings.Repeat("n", 255)}, 100)
 	node, why := "ws-proof", "no space available: 10240 MiB were asked for, and the most that a fitting node has free is 512 MiB"
 	row := store.Workspace{ID: 1000178, RuntimeError: &why, Node: &node}
+	because := func(why string) string {
+		row := row
+		why = "no space available: " + why
+		row.RuntimeError = &why
+		return lifecycle.DeskIssueText(row, "MEMORY")
+	}
+	longestBecause := func(why string) string {
+		row := longest()
+		why = "no space available: " + why + *row.RuntimeError
+		row.RuntimeError = &why
+		return lifecycle.DeskIssueText(row, "MEMORY")
+	}
+	share := "10240 MiB were asked for, and the most that a fitting node has free is 1 MiB for the workspaces. The percentage of the workspaces on node ws-proof is the reason, " +
+		"not its memory: the percentage of the workspaces there is 20 %, which is 8000 MiB, and their other containers have "
+	const stopAnother = "Stop another one there: `qits workspaces list`, then `qits workspaces stop <number>`. This issue then closes by itself."
 	broken := "the image registry.example/qits-workspace:2026.1229.1 does not exist."
 	failed := store.Workspace{ID: 1000178, RuntimeError: &broken}
 	notRenewed := "not renewed yet: its new image is not on the node, and the old container runs on; it is tried again (node ws-proof has less than the 16 MiB free that a pull takes)"
@@ -569,13 +586,37 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 		cut        bool
 	}{
 		"memory": {lifecycle.DeskIssueText(row, "MEMORY"), "The desk is down: workspace 1000178 waits for memory on node ws-proof (10240 MiB were asked for, and the most that a " +
-			"fitting node has free is 512 MiB). Stopping another there helps: `qits workspaces stop <number>`. Then the desk starts and this issue closes by itself.", false},
+			"fitting node has free is 512 MiB). " + stopAnother, false},
+		"no node takes it": {because("no node can take the workspace now: the node ws-proof cannot take it: it is away: its agent has not called for a minute"),
+			"The desk is down: workspace 1000178 waits for a node (no node can take the workspace now: the node ws-proof cannot take it: it is away: its agent has not " +
+				"c…). Stopping another one does not help; `qits nodes list` shows the nodes. Once the desk starts, this issue closes by itself.", true},
+		"no node is listed": {because("no node is listed for workspaces"), "The desk is down: workspace 1000178 waits for a node (no node is listed for workspaces). " +
+			"Name one: `qits workspaces placement-nodes set <node>`. This issue then closes by itself.", false},
+		"no node is known": {because("nodes-control knows none of the nodes nas, lab"), "The desk is down: workspace 1000178 waits for a node (nodes-control knows none of the nodes nas, lab). " +
+			"Name one: `qits workspaces placement-nodes set <node>`. This issue then closes by itself.", false},
+		"no percentage": {because("10240 MiB were asked for, and the most that a fitting node has free is 0 MiB for the workspaces. The percentage of the workspaces on node ws-proof " +
+			"is the reason, not its memory: the workspaces have no percentage of the memory of node ws-proof, so they get nothing there"), "The desk is down: workspace 1000178 waits for memory " +
+			"on node ws-proof (10240 MiB were asked for, and the most that a fitting node has free is 0 MiB for the wo…). The workspaces have no percentage there: " +
+			"`qits nodes allotments set` gives them one. This issue then closes by itself.", true},
+		"small percentage": {because(share + "0 MiB of it; the node has 9000 MiB free"), "", true},
+		"used percentage":  {because(share + "20480 MiB of it; the node has 9000 MiB free"), "", true},
+		"release budget": {because("node ws-proof: no room is counted: qits-system could not tell the release budget of node ws-proof (502)"), "The desk is down: workspace 1000178 waits for memory " +
+			"on node ws-proof (node ws-proof: no room is counted: qits-system could not tell the release budget of node ws-proo…). Stopping another one does not help. It is tried again, " +
+			"and once the desk starts, this issue closes by itself.", true},
+		"repeated": {lifecycle.RepeatedIssueText(row, 12, "the container exited with code 137"), "The desk does not keep running: workspace 1000178 failed 12 times within an hour " +
+			"(the container exited with code 137). It is started again by itself; `qits workspaces show 1000178` tells more. After an hour without a failure this issue closes by itself.", false},
+		"longest repeated":         {lifecycle.RepeatedIssueText(longest(), 999, *longest().RuntimeError), "", true},
+		"longest no node takes it": {longestBecause("no node can take the workspace now: "), "", true},
+		"longest none is known":    {longestBecause("nodes-control knows none of the nodes "), "", true},
+		"longest no percentage":    {longestBecause("the workspaces have no percentage of the memory of node "), "", true},
+		"longest small percentage": {longestBecause(share + "0 MiB of it "), "", true},
+		"longest release budget":   {longestBecause("no room is counted: qits-system could not tell the release budget of node "), "", true},
 		"failed": {lifecycle.DeskIssueText(failed, "FAILED"), "The desk is down: workspace 1000178 fails to start (the image registry.example/qits-workspace:2026.1229.1 does not exist). " +
 			"It is tried again by itself. With the cause gone, `qits workspaces start 1000178` starts it at once. This issue then closes by itself.", false},
 		"failed, no reason": {lifecycle.DeskIssueText(store.Workspace{ID: 7}, "FAILED"), "The desk is down: workspace 7 fails to start. " +
 			"It is tried again by itself. With the cause gone, `qits workspaces start 7` starts it at once. This issue then closes by itself.", false},
 		"passed": {lifecycle.PassedIssueText(row, 10240, []string{"ws-proof", "workstation"}), "Workspace 1000178 has waited over 60 minutes for 10240 MiB of memory on ws-proof, workstation, " +
-			"and smaller ones may go first. Stopping one there helps: `qits workspaces stop <number>`. Then it starts and this issue closes by itself.", false},
+			"and smaller ones may go first. Stop one there: `qits workspaces list`, then `qits workspaces stop <number>`. This issue then closes by itself.", false},
 		"renewal": {lifecycle.DeskIssueText(store.Workspace{ID: 7, Node: &node, RuntimeError: &notRenewed}, "RENEWAL"), "The desk runs on an old image: workspace 7 cannot get the new one on node ws-proof " +
 			"(node ws-proof has less than the 16 MiB free that a pull takes). It is tried again. Once that works, this issue closes by itself.", false},
 		"maintenance":          {lifecycle.DeskIssueText(store.Workspace{ID: 7, Node: &node, RuntimeError: &window}, "MAINTENANCE"), waitsForWindow, false},
@@ -595,7 +636,22 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 			if c.want != "" && c.text != c.want {
 				t.Fatalf("want %s", c.want)
 			}
-			if strings.Contains(c.text, "…") != c.cut || strings.Count(c.text, "`") != map[bool]int{true: 0, false: 2}[strings.HasSuffix(name, "renewal")] || !strings.HasSuffix(c.text, " by itself.") {
+			ticks := 2
+			if strings.HasSuffix(name, "renewal") || strings.HasSuffix(name, "release budget") {
+				ticks = 0
+			} else if stops := strings.Contains(c.text, "`qits workspaces stop <number>`"); stops {
+				ticks = 4
+				if !strings.Contains(c.text, "`qits workspaces list`") {
+					t.Fatal("it does not say where the number is from")
+				}
+			}
+			if stops := map[string]bool{"memory": true, "used percentage": true, "passed": true, "longest memory": true, "longest passed": true}[name]; stops != (ticks == 4) {
+				t.Fatal("whether it advises to stop another workspace")
+			}
+			if small := strings.HasSuffix(name, "small percentage"); small != strings.Contains(c.text, "`qits nodes allotments set` raises it") {
+				t.Fatal("whether it advises a larger percentage")
+			}
+			if strings.Contains(c.text, "…") != c.cut || strings.Count(c.text, "`") != ticks || !strings.HasSuffix(c.text, " by itself.") {
 				t.Fatal("not as it should be")
 			}
 		})
@@ -644,9 +700,25 @@ func TestARefusedIssueIsLoggedOnceWithItsReason(t *testing.T) {
 		look(2*time.Minute + time.Second)
 	}
 	refused("Not here.", 1, 7)
+	// Told already, and in turn.
+	for _, why := range []string{"Not today.", "Not here."} {
+		filed.refuses = why
+		look(2*time.Minute + time.Second)
+		refused(why, 1, filed.asked)
+	}
+	// Only a number is another one.
+	for i := range 3 {
+		filed.refuses = fmt.Sprintf("dial tcp 10.0.0.7:%d: connection refused after %dms", 40000+i, 7*i)
+		look(2*time.Minute + time.Second)
+	}
+	refused("dial tcp 10.0.0.7:40000: connection refused after 0ms", 1, 12)
+	refused("dial tcp", 1, 12)
+	filed.status = http.StatusBadGateway
+	look(2*time.Minute + time.Second)
+	refused("dial tcp", 2, 13)
 	filed.refuses = ""
 	look(2*time.Minute + time.Second)
-	refused("", 2, 8)
+	refused("", 4, 14)
 	if len(filed.filed) != 1 || !strings.Contains(filed.filed[0].text, "(the image does not exist)") {
 		t.Fatalf("%+v", filed)
 	}

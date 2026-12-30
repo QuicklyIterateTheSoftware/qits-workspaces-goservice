@@ -2,9 +2,11 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,6 +25,10 @@ import (
 //	MEMORY    no node has the memory for it, whether its start waits (queued_at) or the scheduler of the agents asks again
 //	FAILED    it failed. That lasts until it runs, or is stopped, so a start in between that fails too is the same trouble. It is told
 //	          of when its memory is not kept any more (failedTooLong)
+//	REPEATED  it failed repeatedFailures times within repeatedWithin, however short each was. It is told of at once, and lasts until
+//	          the desk has not been down for repeatedWithin. Of FAILED and REPEATED only one gets an issue (the queries see to that)
+//
+// The failures that REPEATED counts are in desk_failure, written with the row, as a look misses a short one (noteDeskFailure).
 //
 // The start of any other workspace is told of in the same way when it waits where the percentages apply and others may pass it:
 //
@@ -45,6 +51,11 @@ const (
 	troubleRenewal = "RENEWAL"
 	// So it does with a MAINTENANCE.
 	troubleMaintenance = "MAINTENANCE"
+	// And with a REPEATED.
+	troubleRepeated = "REPEATED"
+	// repeatedFailures failures within repeatedWithin are told of.
+	repeatedFailures = 3
+	repeatedWithin   = time.Hour
 	// renewalAlarm is how long the renewal of a desk is put off before somebody is told: pullRefusedFor and more are over then.
 	renewalAlarm = 3 * time.Hour
 	// deskWaitAlarm is how long a project workspace waits for memory before somebody is told.
@@ -77,7 +88,92 @@ func (s *Service) TellOfDeskWaits(ctx context.Context) {
 	}
 }
 
+// failedBy tells whether the container c, which made now of the row was, has the workspace down through a fault, and why: it failed, or
+// it ended by itself after the workspace ran. One that somebody stops is no fault, and a maintenance leaves the row as it is.
+func failedBy(was, now store.Workspace, c nodescontrol.Container) (why string, down bool) {
+	if c.Wanted != "running" || now.RuntimeStatus == was.RuntimeStatus {
+		return "", false
+	}
+	switch now.RuntimeStatus {
+	case apigen.WorkspaceRuntimeStatusFailed.String():
+		return deref(now.RuntimeError), true
+	case apigen.WorkspaceRuntimeStatusStopped.String():
+		return exitedText(c.ExitCode), c.State == nodescontrol.StateExited && was.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String()
+	}
+	return "", false
+}
+
+// noteDeskFailure notes that the desk with the row was is down through a fault, in the transaction that writes the row, so that no
+// restart of this service loses it and two processes note it once. One that is down already goes on. What is seen first after its node
+// was away, or in maintenance, is no fault of the desk.
+func (s *Service) noteDeskFailure(ctx context.Context, q *store.Queries, was store.Workspace, why string) error {
+	if s.Containers == nil || !was.ProjectAgents || was.Adhoc || was.LeaseID != nil || saysNodeAway(was) || isStoppedByMaintenance(was) {
+		return nil
+	}
+	now := s.now().UTC()
+	if was.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() { // written by the version before, which ends none
+		if err := q.EndNotedDeskFailure(ctx, store.EndNotedDeskFailureParams{WorkspaceID: was.ID, OverAt: now}); err != nil {
+			return err
+		}
+	}
+	return q.NoteDeskFailure(ctx, store.NoteDeskFailureParams{WorkspaceID: was.ID, FailedAt: now, Why: why})
+}
+
+// noteOfRepeated ends the failures of the desks that run, or that nobody wants to run any more, and notes the desks that failed again and
+// again. failures were read before desks: whoever runs, or is not wanted, came to that after them.
+func (s *Service) noteOfRepeated(ctx context.Context, failures []store.DeskFailure, desks map[int64]store.Workspace, now time.Time) error {
+	after := now.Add(-repeatedWithin)
+	times := map[int64]int{}
+	for _, f := range failures {
+		desk, wanted := desks[f.WorkspaceID]
+		if f.OverAt == nil && (!wanted || desk.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String()) {
+			if err := s.q.EndNotedDeskFailureByID(ctx, store.EndNotedDeskFailureByIDParams{ID: f.ID, OverAt: now}); err != nil {
+				return err
+			}
+		}
+		if wanted && f.FailedAt.After(after) {
+			times[f.WorkspaceID]++
+		}
+	}
+	for id, n := range times {
+		if n < repeatedFailures {
+			continue
+		}
+		if err := s.tx(ctx, func(q *store.Queries) error {
+			if _, err := q.LockWorkspace(ctx, id); err != nil {
+				return err
+			}
+			return q.BeginRepeatedDeskTrouble(ctx, store.BeginRepeatedDeskTroubleParams{WorkspaceID: id, After: after, Times: repeatedFailures})
+		}); err != nil {
+			return err
+		}
+	}
+	return s.q.DeleteOldDeskFailures(ctx, after)
+}
+
+// failuresOf are the failures of the desk that are still known, the first one first.
+func (s *Service) failuresOf(ctx context.Context, id int64) ([]store.DeskFailure, error) {
+	all, err := s.q.ListDeskFailures(ctx)
+	return slices.DeleteFunc(all, func(f store.DeskFailure) bool { return f.WorkspaceID != id }), err
+}
+
+// mostWithin is the largest number of the failures, in their order, that began within repeatedWithin.
+func mostWithin(failures []store.DeskFailure) int {
+	most, first := 0, 0
+	for i, f := range failures {
+		for !failures[first].FailedAt.After(f.FailedAt.Add(-repeatedWithin)) {
+			first++
+		}
+		most = max(most, i-first+1)
+	}
+	return most
+}
+
 func (s *Service) tellOfDeskWaits(ctx context.Context) error {
+	failures, err := s.q.ListDeskFailures(ctx)
+	if err != nil {
+		return err
+	}
 	rows, err := s.q.ListWantedProjectWorkspaces(ctx)
 	if err != nil {
 		return err
@@ -103,6 +199,9 @@ func (s *Service) tellOfDeskWaits(ctx context.Context) error {
 			}
 		}
 	}
+	if err := s.noteOfRepeated(ctx, failures, desks, now); err != nil {
+		return err
+	}
 	waiting, unread, err := s.noteOfPassed(ctx, now)
 	if err != nil {
 		return err
@@ -120,6 +219,13 @@ func (s *Service) tellOfDeskWaits(ctx context.Context) error {
 			goesOn = wanted && row.QueuedAt.Equal(t.Since)
 		}
 		switch {
+		case t.OverAt == nil && t.Kind == troubleRepeated:
+			var n int64
+			if n, err = s.q.EndRepeatedDeskTrouble(ctx, store.EndRepeatedDeskTroubleParams{ID: t.ID, OverAt: now, Before: now.Add(-repeatedWithin)}); n == 1 {
+				s.settleDeskTrouble(ctx, t)
+			} else if err == nil && wanted {
+				err = s.tellOfDesk(ctx, row, t, now)
+			}
 		case t.OverAt == nil && goesOn:
 			err = s.tellOfDesk(ctx, row, t, now)
 		case t.OverAt == nil:
@@ -171,6 +277,8 @@ func (s *Service) noteOfPassed(ctx context.Context, now time.Time) (waiting map[
 // refused.
 func hasTrouble(row store.Workspace, kind string) bool {
 	switch kind {
+	case troubleRepeated:
+		return true // also while it runs shortly
 	case troubleFailed:
 		return row.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String()
 	case troublePassed:
@@ -202,9 +310,16 @@ func stillTrouble(row store.Workspace, kind string) bool {
 
 func (s *Service) tellOfDesk(ctx context.Context, row store.Workspace, t store.DeskTrouble, now time.Time) error {
 	after := map[string]time.Duration{troubleMemory: deskWaitAlarm, troubleFailed: failedKeeps, troublePassed: firstKeeps, troubleRenewal: renewalAlarm,
-		troubleMaintenance: deskWaitAlarm}[t.Kind]
+		troubleMaintenance: deskWaitAlarm, troubleRepeated: 0}[t.Kind]
 	if now.Before(t.Since.Add(after)) || t.Issue != nil || !hasTrouble(row, t.Kind) {
 		return nil
+	}
+	var failures []store.DeskFailure
+	if t.Kind == troubleRepeated {
+		var err error
+		if failures, err = s.failuresOf(ctx, row.ID); err != nil {
+			return err
+		}
 	}
 	n, err := s.q.TellDeskTrouble(ctx, store.TellDeskTroubleParams{ID: t.ID, ToldAt: now})
 	if err != nil {
@@ -225,12 +340,19 @@ func (s *Service) tellOfDesk(ctx context.Context, row store.Workspace, t store.D
 			what = "a desk runs on an old image, as its renewal has been put off for long"
 		} else if t.Kind == troubleMaintenance {
 			what = "a desk does not run, as its node is in maintenance"
+		} else if t.Kind == troubleRepeated {
+			what = "a desk fails again and again"
+			var reasons []string
+			for _, f := range failures {
+				reasons = append(reasons, f.FailedAt.UTC().Format(time.RFC3339)+" "+f.Why)
+			}
+			detail = append(detail, "times", mostWithin(failures), "failures", reasons)
 		}
 		s.log().Warn(what, detail...)
 	}
-	if err := s.fileDeskIssue(ctx, row, t, now); err != nil {
+	if err := s.fileDeskIssue(ctx, row, t, failures, now); err != nil {
 		level := slog.LevelDebug
-		if s.newRefusal(t.ID, err.Error()) {
+		if s.newRefusal(t.ID, err) {
 			level = slog.LevelWarn
 		}
 		s.log().Log(ctx, level, "no issue could be filed for the trouble of a workspace; it is tried again, and only a new reason is told of", "workspace", row.ID,
@@ -239,20 +361,39 @@ func (s *Service) tellOfDesk(ctx context.Context, row store.Workspace, t store.D
 	return nil
 }
 
-// newRefusal notes why no issue could be filed for the trouble, and tells whether this process has not just said so.
-func (s *Service) newRefusal(trouble int64, why string) bool {
+// withDigit is a word that has a digit, a port or a time say.
+var withDigit = regexp.MustCompile(`[\p{L}\p{N}_.:-]*\p{N}[\p{L}\p{N}_.:-]*`)
+
+// refusalKey is what tells one reason for no issue from another: the HTTP status, if there is one, and the message but for its numbers.
+func refusalKey(err error) string {
+	status := 0
+	var answered interface{ HTTPStatus() int }
+	if errors.As(err, &answered) {
+		status = answered.HTTPStatus()
+	}
+	return strconv.Itoa(status) + " " + withDigit.ReplaceAllString(err.Error(), "#")
+}
+
+// newRefusal notes why no issue could be filed for the trouble, and tells whether this process has not said so yet.
+func (s *Service) newRefusal(trouble int64, err error) bool {
+	key := refusalKey(err)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	last, said := s.unfiled[trouble]
-	s.unfiled[trouble] = why
-	return !said || last != why
+	if s.unfiled[trouble][key] {
+		return false
+	}
+	if s.unfiled[trouble] == nil {
+		s.unfiled[trouble] = map[string]bool{}
+	}
+	s.unfiled[trouble][key] = true
+	return true
 }
 
 // forgetRefusals forgets those of the troubles that have an issue, or are gone.
 func (s *Service) forgetRefusals(troubles []store.DeskTrouble) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	maps.DeleteFunc(s.unfiled, func(id int64, _ string) bool {
+	maps.DeleteFunc(s.unfiled, func(id int64, _ map[string]bool) bool {
 		return !slices.ContainsFunc(troubles, func(t store.DeskTrouble) bool { return t.ID == id && t.Issue == nil })
 	})
 }
@@ -271,6 +412,8 @@ func DeskIssueTitle(row store.Workspace, t store.DeskTrouble) string {
 		what = "is not renewed"
 	case troubleMaintenance:
 		what = "is stopped by the maintenance of its node"
+	case troubleRepeated:
+		what = "fails again and again"
 	}
 	return "The desk of " + deref(row.RepositoryProject) + " " + what + since
 }
@@ -304,13 +447,47 @@ func DeskIssueText(row store.Workspace, kind string) string {
 		before += " fails to start"
 		after = ". It is tried again by itself. With the cause gone, `qits workspaces start " + id + "` starts it at once. This issue then closes by itself."
 	default:
-		where := "its nodes"
-		if node := deref(row.Node); node != "" {
-			where = "node " + shortened(node, issueNodeLimit)
+		waitsFor, advice := memoryAdvice(why)
+		before += " waits for " + waitsFor
+		if waitsFor == "memory" {
+			where := "its nodes"
+			if node := deref(row.Node); node != "" {
+				where = "node " + shortened(node, issueNodeLimit)
+			}
+			before += " on " + where
 		}
-		before += " waits for memory on " + where
-		after = ". Stopping another there helps: `qits workspaces stop <number>`. Then the desk starts and this issue closes by itself."
+		after = ". " + advice
 	}
+	return withReason(before, why, after)
+}
+
+// memoryAdvice is what the desk waits for, and what helps, by the reason why no node had the memory for it: stopping another workspace
+// does so only when that has memory of which the desk gets some.
+func memoryAdvice(why string) (waitsFor, advice string) {
+	has := func(part string) bool { return strings.Contains(why, part) }
+	switch {
+	case has(noNodeListed), has(noNodeKnown):
+		return "a node", "Name one: `qits workspaces placement-nodes set <node>`. This issue then closes by itself."
+	case has(noNodeTakesIt):
+		return "a node", "Stopping another one does not help; `qits nodes list` shows the nodes. Once the desk starts, this issue closes by itself."
+	case has(noPercentage):
+		return "memory", "The workspaces have no percentage there: `qits nodes allotments set` gives them one. This issue then closes by itself."
+	case has(percentageIsWhy) && has(fmt.Sprintf(othersHave, 0)):
+		return "memory", "The percentage of the workspaces there is too small: `qits nodes allotments set` raises it. This issue then closes by itself."
+	case has(budgetUnread):
+		return "memory", "Stopping another one does not help. It is tried again, and once the desk starts, this issue closes by itself."
+	}
+	return "memory", "Stop another one there: `qits workspaces list`, then `qits workspaces stop <number>`. This issue then closes by itself."
+}
+
+// RepeatedIssueText is the description of the issue of a desk that failed that many times within an hour, the last time for the reason why.
+func RepeatedIssueText(row store.Workspace, times int, why string) string {
+	return withReason(fmt.Sprintf("The desk does not keep running: workspace %d failed %d times within an hour", row.ID, times), why,
+		fmt.Sprintf(". It is started again by itself; `qits workspaces show %d` tells more. After an hour without a failure this issue closes by itself.", row.ID))
+}
+
+// withReason is the description of an issue with the reason between before and after, in the room that is left.
+func withReason(before, why, after string) string {
 	why = strings.TrimLeft(why, ": ")
 	if why = shortened(strings.TrimRight(why, ". "), issueLimit-utf8.RuneCountInString(before+after)-len(" ()")); why != "" {
 		before += " (" + why + ")"
@@ -322,7 +499,7 @@ func DeskIssueText(row store.Workspace, kind string) string {
 // the room that is left.
 func PassedIssueText(row store.Workspace, mb int, nodes []string) string {
 	before := fmt.Sprintf("Workspace %d has waited over %d minutes for %d MiB of memory on ", row.ID, int(firstKeeps.Minutes()), mb)
-	after := ", and smaller ones may go first. Stopping one there helps: `qits workspaces stop <number>`. Then it starts and this issue closes by itself."
+	after := ", and smaller ones may go first. Stop one there: `qits workspaces list`, then `qits workspaces stop <number>`. This issue then closes by itself."
 	return before + someOf(nodes, issueLimit-utf8.RuneCountInString(before+after)) + after
 }
 
@@ -367,12 +544,21 @@ func (s *Service) passedNeeds(ctx context.Context, row store.Workspace) (mb int,
 	return mb, names, err
 }
 
-// fileDeskIssue files the issue unless it is there, or another process is at it.
-func (s *Service) fileDeskIssue(ctx context.Context, row store.Workspace, t store.DeskTrouble, now time.Time) error {
+// fileDeskIssue files the issue unless it is there, or another process is at it. failures are those of a REPEATED.
+func (s *Service) fileDeskIssue(ctx context.Context, row store.Workspace, t store.DeskTrouble, failures []store.DeskFailure, now time.Time) error {
 	if s.Issues == nil || deref(row.RepositoryProject) == "" {
 		return nil
 	}
-	n, err := s.q.ClaimDeskTroubleFiling(ctx, store.ClaimDeskTroubleFilingParams{ID: t.ID, FilingAt: now, Before: now.Add(-deskIssueRetry)})
+	var n int64
+	err := s.tx(ctx, func(q *store.Queries) (err error) {
+		if t.Kind == troubleFailed { // against a REPEATED that begins just now (BeginRepeatedDeskTrouble)
+			if _, err := q.LockWorkspace(ctx, row.ID); err != nil {
+				return err
+			}
+		}
+		n, err = q.ClaimDeskTroubleFiling(ctx, store.ClaimDeskTroubleFilingParams{ID: t.ID, FilingAt: now, Before: now.Add(-deskIssueRetry)})
+		return err
+	})
 	if err != nil || n == 0 {
 		return err
 	}
@@ -390,6 +576,12 @@ func (s *Service) fileDeskIssue(ctx context.Context, row store.Workspace, t stor
 				return err
 			}
 			text = PassedIssueText(row, mb, nodes)
+		} else if t.Kind == troubleRepeated {
+			last := store.DeskFailure{}
+			if len(failures) > 0 {
+				last = failures[len(failures)-1]
+			}
+			text = RepeatedIssueText(row, mostWithin(failures), last.Why)
 		}
 		if issue, err = s.Issues.OpenIssue(ctx, *row.RepositoryProject, title, text); err != nil {
 			return err
@@ -443,6 +635,10 @@ func whyOver(row store.Workspace, kind string) string {
 		return "The renewal of the desk is not put off any more."
 	case kind == troubleMaintenance:
 		return "The maintenance does not keep the desk from running any more."
+	case kind == troubleRepeated && row.Status != apigen.WorkspaceStatusActive.String():
+		return "The workspace of the desk is closed."
+	case kind == troubleRepeated:
+		return "The desk has not failed for an hour."
 	case kind == troubleFailed && row.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String():
 		return "The desk ran. It has failed again since, which is told of anew if it lasts."
 	case kind == troublePassed && live(row.RuntimeStatus):
