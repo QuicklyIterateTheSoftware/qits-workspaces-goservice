@@ -199,7 +199,7 @@ type turn struct {
 // readiness is what a workspace was made ready with: with anything else it is made ready again.
 type readiness struct {
 	node, image, directory string
-	volumes                nodeVolumes
+	dirs                   nodeDirectories
 }
 
 func (s *Service) turnOf(rowID int64, change func(t *turn)) {

@@ -127,7 +127,7 @@ func TestAStartOnAListedNode(t *testing.T) {
 		t.Fatalf("puts: %+v", puts)
 	}
 	r := puts[0].Request
-	if r.Consumer != "qits-workspaces" || r.Reference != "ws-"+lt.Itoa(w.ID) || r.Node != lt.NodeLab || r.User != "1000" ||
+	if r.Consumer != "qits-workspaces" || r.Project != "qits" || r.Component != "qits-workspaces" || r.Reference != "ws-"+lt.Itoa(w.ID) || r.Node != lt.NodeLab || r.User != "1000" ||
 		!r.Init || r.SharedMemoryMb != 1024 || r.MemoryMb != 6144 || r.Restart == nil || r.Restart.Policy != "no" || r.Image == "" {
 		t.Fatalf("request: %+v", r)
 	}
@@ -145,37 +145,46 @@ func TestAStartOnAListedNode(t *testing.T) {
 	if len(r.Volumes) != 1 || r.Volumes[0] != (nodescontrol.Mount{Name: "workspace", Path: "/workspace"}) {
 		t.Fatalf("volumes: %+v", r.Volumes)
 	}
-	// lab's credential volume is the one qits-system reports for it; the rest are the runner's names.
-	if m := mount(t, r.SharedVolumes, "/claude-home"); m.Name != "qits_shared_dot_claude" {
-		t.Fatalf("credential volume: %+v", m)
+	if len(r.SharedVolumes) != 0 {
+		t.Fatalf("shared volumes must be empty: %+v", r.SharedVolumes)
 	}
-	if m := mount(t, r.SharedVolumes, "/caches/m2"); m.Name != "qits-system-runner-m2-983a0438" {
-		t.Fatalf("m2: %+v", m)
+	// Shared home, caches, mirror routes and project sessions are /srv directories, never Docker volumes.
+	if d := dirMount(t, r.Directories, "/claude-home"); d != (nodescontrol.Directory{Name: "dot-claude", Path: "/claude-home"}) {
+		t.Fatalf("dot-claude: %+v", d)
 	}
-	if m := mount(t, r.SharedVolumes, "/caches/pnpm"); m.Name != "qits-system-runner-pnpm-983a0438" {
-		t.Fatalf("pnpm: %+v", m)
+	if d := dirMount(t, r.Directories, "/caches/m2"); d != (nodescontrol.Directory{Name: "m2", Path: "/caches/m2", Cache: true}) {
+		t.Fatalf("m2: %+v", d)
 	}
-	if m := mount(t, r.SharedVolumes, "/run/qits-node"); m.Name != "qits-system-runner-node-git-983a0438" || !m.ReadOnly {
-		t.Fatalf("node git: %+v", m)
+	if d := dirMount(t, r.Directories, "/caches/pnpm"); d != (nodescontrol.Directory{Name: "pnpm", Path: "/caches/pnpm", Cache: true}) {
+		t.Fatalf("pnpm: %+v", d)
 	}
+	if d := dirMount(t, r.Directories, "/run/qits-node"); d != (nodescontrol.Directory{Source: "/srv/qits/qits-mirror/node-git", Path: "/run/qits-node", ReadOnly: true, Create: true, Cache: true}) {
+		t.Fatalf("node git: %+v", d)
+	}
+	sessionsPrefix := "/srv/qits/qits-workspaces/sessions-" + lt.ProjectID + "/"
 	sessions := 0
-	for _, m := range r.SharedVolumes {
-		if m.Subpath != "" {
+	for _, d := range r.Directories {
+		if strings.HasPrefix(d.Path, "/claude-home/") {
 			sessions++
-			if m.Name != "qits-system-runner-sessions-"+lt.ProjectID+"-983a0438" || m.Path != "/claude-home/"+m.Subpath {
-				t.Fatalf("session mount: %+v", m)
+			sub := strings.TrimPrefix(d.Path, "/claude-home/")
+			if d != (nodescontrol.Directory{Source: sessionsPrefix + sub, Path: "/claude-home/" + sub}) {
+				t.Fatalf("session mount: %+v", d)
 			}
 		}
 	}
-	if sessions != 14 {
-		t.Fatalf("%d session mounts, want 14", sessions)
+	if sessions != 13 {
+		t.Fatalf("%d session mounts, want 13", sessions)
 	}
 	prep := e.Nodes.PreparePuts()
-	if len(prep) != 1 || prep[0].Request.Node != lt.NodeLab || prep[0].Request.User != "1000" || prep[0].Request.Image != r.Image {
+	if len(prep) != 1 || prep[0].Request.Node != lt.NodeLab || prep[0].Request.User != "1000" || prep[0].Request.Image != r.Image ||
+		prep[0].Request.Project != "qits" || prep[0].Request.Component != "qits-workspaces" || len(prep[0].Request.SharedVolumes) != 0 {
 		t.Fatalf("preparation: %+v", prep)
 	}
-	if m := mount(t, prep[0].Request.SharedVolumes, "/workspace"); m.Name != "qits-system-runner-sessions-"+lt.ProjectID+"-983a0438" || m.Subpath != "" {
-		t.Fatalf("the preparation's session volume: %+v", m)
+	if d := dirMount(t, prep[0].Request.Directories, "/claude-home"); d != (nodescontrol.Directory{Name: "dot-claude", Path: "/claude-home"}) {
+		t.Fatalf("the preparation's dot-claude dir: %+v", d)
+	}
+	if d := dirMount(t, prep[0].Request.Directories, "/workspace"); d != (nodescontrol.Directory{Name: "sessions-" + lt.ProjectID, Path: "/workspace"}) {
+		t.Fatalf("the preparation's session dir: %+v", d)
 	}
 	script := strings.Join(prep[0].Request.Command, " ")
 	if !strings.Contains(script, ".claude/projects") || !strings.Contains(script, "hasCompletedOnboarding") {
@@ -226,8 +235,8 @@ func TestTheNextNodeTakesWhatOneCannot(t *testing.T) {
 	if len(puts) != 1 || puts[0].Request.Node != lt.NodeNas || puts[0].ID != w.ContainerID.String() {
 		t.Fatalf("puts: %+v", puts)
 	}
-	if m := mount(t, puts[0].Request.SharedVolumes, "/claude-home"); m.Name != "qits-system-runner-dot-claude-d2616b57" {
-		t.Fatalf("credential volume: %+v", m)
+	if d := dirMount(t, puts[0].Request.Directories, "/claude-home"); d.Name != "dot-claude" {
+		t.Fatalf("dot-claude dir: %+v", d)
 	}
 
 	e2 := onNodes(t, lt.NodeLab, lt.NodeNas)

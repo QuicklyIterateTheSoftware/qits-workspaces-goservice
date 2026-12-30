@@ -53,8 +53,8 @@ func directories(t *testing.T, e *lt.Env) []store.WorkspaceDirectory {
 func inDirectory(t *testing.T, p lt.Put, id int64) {
 	t.Helper()
 	want := nodescontrol.Directory{Source: directoryOf(id), Path: "/workspace"}
-	if d := p.Request.Directories; len(d) != 1 || d[0] != want || len(p.Request.Volumes) != 0 {
-		t.Fatalf("the workspace mounts %+v and the volumes %+v", d, p.Request.Volumes)
+	if d := dirMount(t, p.Request.Directories, "/workspace"); d != want || len(p.Request.Volumes) != 0 || len(p.Request.SharedVolumes) != 0 {
+		t.Fatalf("the workspace mounts %+v, volumes %+v, shared %+v", p.Request.Directories, p.Request.Volumes, p.Request.SharedVolumes)
 	}
 }
 
@@ -114,7 +114,8 @@ func TestAWorkspaceThatIsNotFilledKeepsItsVolume(t *testing.T) {
 			change(e)
 			startedOnNodes(t, e)
 			r := e.Nodes.WorkspacePuts()[0].Request
-			if len(r.Directories) != 0 || mount(t, r.Volumes, "/workspace").Name != "workspace" || len(e.Nodes.FillPuts()) != 0 || len(directories(t, e)) != 0 {
+			hasWorkspaceDir := slices.ContainsFunc(r.Directories, func(d nodescontrol.Directory) bool { return d.Path == "/workspace" })
+			if hasWorkspaceDir || mount(t, r.Volumes, "/workspace").Name != "workspace" || len(e.Nodes.FillPuts()) != 0 || len(directories(t, e)) != 0 {
 				t.Fatalf("it mounts %+v and %+v", r.Volumes, r.Directories)
 			}
 		})
@@ -132,7 +133,9 @@ func TestAWorkspaceWithAVolumeKeepsItWhenTheFillingIsTurnedOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	puts := e.Nodes.WorkspacePuts()
-	if last := puts[len(puts)-1].Request; len(puts) != 2 || len(last.Directories) != 0 || len(last.Volumes) != 1 || len(e.Nodes.FillPuts()) != 0 {
+	last := puts[len(puts)-1].Request
+	hasWorkspaceDir := slices.ContainsFunc(last.Directories, func(d nodescontrol.Directory) bool { return d.Path == "/workspace" })
+	if len(puts) != 2 || hasWorkspaceDir || len(last.Volumes) != 1 || len(e.Nodes.FillPuts()) != 0 {
 		t.Fatalf("%d requests, the last %+v", len(puts), last)
 	}
 }
@@ -616,7 +619,7 @@ func TestLegacyWorkspaceDirectoriesAreReadAndCleanedDuringDrain(t *testing.T) {
 	}
 	puts := e.Nodes.WorkspacePuts()
 	wantMount := nodescontrol.Directory{Source: legacyDir, Path: "/workspace"}
-	if len(puts) != 1 || len(puts[0].Request.Directories) != 1 || puts[0].Request.Directories[0] != wantMount {
+	if len(puts) != 1 || dirMount(t, puts[0].Request.Directories, "/workspace") != wantMount {
 		t.Fatalf("legacy workspace mounts %+v", puts)
 	}
 	if err := e.Service.GiveUpPlacement(ctx, w.ID, "alice"); err != nil {

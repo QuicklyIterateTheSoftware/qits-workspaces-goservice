@@ -12,27 +12,42 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 )
 
-// sessionVolume is the one volume behind all session mounts of the workspace's container, and of the container
-// that made its files.
+// dirMount finds the Directory mounted at path in dirs, or fails the test.
+func dirMount(t *testing.T, dirs []nodescontrol.Directory, path string) nodescontrol.Directory {
+	t.Helper()
+	for _, d := range dirs {
+		if d.Path == path {
+			return d
+		}
+	}
+	t.Fatalf("no directory mounted at %s in %+v", path, dirs)
+	return nodescontrol.Directory{}
+}
+
+// sessionVolume is the one managed directory name behind all session mounts of the workspace's
+// container, and of the container that made its files.
 func sessionVolume(t *testing.T, e *lt.Env) string {
 	t.Helper()
 	puts, prepares := e.Nodes.WorkspacePuts(), e.Nodes.PreparePuts()
-	name, mounts := mount(t, prepares[len(prepares)-1].Request.SharedVolumes, "/workspace").Name, 0
-	for _, m := range puts[len(puts)-1].Request.SharedVolumes {
-		if m.Subpath == "" {
+	name := dirMount(t, prepares[len(prepares)-1].Request.Directories, "/workspace").Name
+	prefix := "/srv/qits/qits-workspaces/" + name + "/"
+	mounts := 0
+	for _, d := range puts[len(puts)-1].Request.Directories {
+		if !strings.HasPrefix(d.Path, "/claude-home/") {
 			continue
 		}
-		if mounts++; m != (nodescontrol.Mount{Name: name, Path: "/claude-home/" + m.Subpath, Subpath: m.Subpath}) {
-			t.Fatalf("%+v, and the files were made in %s", m, name)
+		sub := strings.TrimPrefix(d.Path, "/claude-home/")
+		if mounts++; d != (nodescontrol.Directory{Source: prefix + sub, Path: "/claude-home/" + sub}) {
+			t.Fatalf("%+v, and the files were made in %s", d, name)
 		}
 	}
-	if mounts != 14 {
+	if mounts != 13 {
 		t.Fatalf("%d session mounts", mounts)
 	}
 	return name
 }
 
-func volumeOf(project string) string { return "qits-system-runner-sessions-" + project + "-983a0438" }
+func volumeOf(project string) string { return "sessions-" + project }
 
 // inPlatformProject makes the fixture's repository the wrapper of the project qits.
 func inPlatformProject(e *lt.Env) {

@@ -3,6 +3,7 @@ package lifecycle_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -47,7 +49,9 @@ func TestAWorkersWorkspaceIsFilledWithoutTheToggle(t *testing.T) {
 		t.Fatalf("it may use %d MB", got)
 	}
 	other := startedOnNodes(t, e)
-	if puts := e.Nodes.WorkspacePuts(); len(e.Nodes.FillPuts()) != 1 || len(puts) != 2 || len(puts[1].Request.Directories) != 0 {
+	puts := e.Nodes.WorkspacePuts()
+	hasWorkspaceDir := len(puts) >= 2 && slices.ContainsFunc(puts[1].Request.Directories, func(d nodescontrol.Directory) bool { return d.Path == "/workspace" })
+	if len(e.Nodes.FillPuts()) != 1 || len(puts) != 2 || hasWorkspaceDir {
 		t.Fatalf("the workspace %d is filled too", other.ID)
 	}
 }

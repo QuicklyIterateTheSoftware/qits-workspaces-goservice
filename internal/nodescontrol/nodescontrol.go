@@ -120,12 +120,16 @@ type Mount struct {
 	Subpath  string `json:"subpath,omitempty"`
 }
 
-// Directory is a directory of the node in a request (ContainerDirectory): below /srv/<project>, with the
-// project of this service. It has to be there. nodes-control never deletes one.
+// Directory is a directory of the node in a request (ContainerDirectory): either a managed directory
+// named below /srv/<project>/<component>/<name> (Name, requiring Component on the request), or a
+// source path below /srv/<project> (Source). Mutually exclusive. nodes-control never deletes one.
 type Directory struct {
-	Source   string `json:"source"`
+	Name     string `json:"name,omitempty"`
+	Source   string `json:"source,omitempty"`
 	Path     string `json:"path"`
 	ReadOnly bool   `json:"readOnly,omitempty"`
+	Create   bool   `json:"create,omitempty"`
+	Cache    bool   `json:"cache,omitempty"`
 }
 
 // Restart is a request's restart policy (ContainerRestart).
@@ -150,6 +154,8 @@ func (RegistryLogin) LogValue() slog.Value { return slog.StringValue("***") }
 // this service sends are here.
 type Request struct {
 	Consumer  string `json:"consumer"`
+	Project   string `json:"project,omitempty"`
+	Component string `json:"component,omitempty"`
 	Reference string `json:"reference,omitempty"`
 	MemoryMb  int    `json:"memoryMb"`
 	Node      string `json:"node,omitempty"`

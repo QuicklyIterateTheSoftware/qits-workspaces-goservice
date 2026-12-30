@@ -184,7 +184,7 @@ type renames struct {
 }
 
 func (r *renames) PutContainer(ctx context.Context, id string, req nodescontrol.Request) (nodescontrol.Container, bool, error) {
-	workspace := len(req.Directories) == 1 && req.Directories[0].Path == "/workspace"
+	workspace := !req.Job && slices.ContainsFunc(req.Directories, func(d nodescontrol.Directory) bool { return d.Path == "/workspace" })
 	if workspace && r.before != nil {
 		r.before()
 	}
