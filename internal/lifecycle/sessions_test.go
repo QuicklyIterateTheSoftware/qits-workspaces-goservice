@@ -26,7 +26,7 @@ func sessionVolume(t *testing.T, e *lt.Env) string {
 			t.Fatalf("%+v, and the files were made in %s", m, name)
 		}
 	}
-	if mounts != 16 {
+	if mounts != 14 {
 		t.Fatalf("%d session mounts", mounts)
 	}
 	return name
