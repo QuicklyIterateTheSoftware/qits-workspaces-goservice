@@ -208,6 +208,6 @@ func (s *Service) firstWithRoom(ctx context.Context, row store.Workspace, room m
 }
 
 func notRecreated(rowID int64, why string) *Refusal {
-	return &Refusal{Status: http.StatusConflict, Code: codeImageNotPulled, Message: fmt.Sprintf(
+	return &Refusal{Status: http.StatusConflict, Code: codeImageNotPulled, why: why, Message: fmt.Sprintf(
 		"Workspace %d is not recreated, and its old container stays: %s. Recreate it when that is over, or stop it", rowID, why)}
 }

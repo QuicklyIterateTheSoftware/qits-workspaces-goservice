@@ -10,6 +10,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
@@ -21,8 +22,6 @@ const (
 	causeHarnessDied = "HarnessDied"
 	causeWait        = "Wait"
 	harnessEndCauses = "SessionEnd Killed OomKilled KILLED OOM_KILLED"
-	agentKilledCode  = "AGENT_KILLED"
-	agentOomKilled   = "AGENT_OOM_KILLED"
 	sigkillExitCode  = 137
 	maxFrameText     = 500
 )
@@ -133,16 +132,12 @@ func (s *Service) activityFlipped(rowID int64) {
 
 // killDescription is Java AgentKills.describe.
 func killDescription(oom bool, commandID string) string {
-	code, how := agentKilledCode, "SIGKILL"
+	code, how := lifecycle.AgentKilled, "SIGKILL"
 	if oom {
-		code, how = agentOomKilled, "the out-of-memory killer"
+		code, how = lifecycle.AgentOomKilled, "the out-of-memory killer"
 	}
 	return code + ": the coding agent (command " + commandID + ") was killed by " + how +
 		" (exit code " + itoa(sigkillExitCode) + ") before its turn finished"
-}
-
-func isAgentKill(err *string) bool {
-	return err != nil && (strings.HasPrefix(*err, agentOomKilled+": ") || strings.HasPrefix(*err, agentKilledCode+": "))
 }
 
 // recordKill is Java AgentKills.record and clear: a killed agent is said on
@@ -159,7 +154,7 @@ func (s *Service) recordKill(ctx context.Context, rowID int64, killed, oom bool,
 		}
 		if killed {
 			w.RuntimeError = ptr(cut(killDescription(oom, commandID), 2000))
-		} else if isAgentKill(w.RuntimeError) {
+		} else if lifecycle.IsAgentKill(w.RuntimeError) {
 			w.RuntimeError = nil
 		} else {
 			return nil

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"unicode/utf8"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
@@ -15,6 +16,8 @@ type Refusal struct {
 	Status  int
 	Code    string
 	Message string
+	// why is the reason alone, where the message says more around it.
+	why string
 }
 
 func (r *Refusal) Error() string { return r.Message }
@@ -63,6 +66,17 @@ func unavailable(rowID int64, verb, why string) *Refusal {
 func timeout(rowID int64, verb string) *Refusal {
 	return &Refusal{Status: http.StatusGatewayTimeout, Code: codeTargetTimeout,
 		Message: fmt.Sprintf("The previous lease of workspace %d did not finish ending in time, so it cannot %s yet; try again shortly", rowID, verb)}
+}
+
+// The codes that start a row's runtime error when a coding agent there was killed; the agent machinery writes it.
+const (
+	AgentKilled    = "AGENT_KILLED"
+	AgentOomKilled = "AGENT_OOM_KILLED"
+)
+
+// IsAgentKill tells whether a row's runtime error says that a coding agent there was killed.
+func IsAgentKill(err *string) bool {
+	return strings.HasPrefix(deref(err), AgentOomKilled+": ") || strings.HasPrefix(deref(err), AgentKilled+": ")
 }
 
 // truncate cuts s to the runtime_error column's 2000 characters.

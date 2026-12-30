@@ -186,7 +186,7 @@ func hasTrouble(row store.Workspace, kind string) bool {
 // stillTrouble tells whether a trouble that began goes on. A STOPPED row whose start does not wait and that has no reason was stopped.
 func stillTrouble(row store.Workspace, kind string) bool {
 	if kind == troubleRenewal { // its node may be away, which the row says then
-		return row.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() && row.RuntimeError != nil
+		return row.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() && row.RuntimeError != nil && !isNotRecreated(row)
 	}
 	if kind == troubleMaintenance {
 		return hasTrouble(row, kind)
