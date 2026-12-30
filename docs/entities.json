@@ -1,5 +1,5 @@
 {
-  "formatVersion": 2,
+  "formatVersion": 3,
   "application": "qits-workspaces",
   "entities": [
     {
@@ -9,6 +9,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AdhocLease",
@@ -63,6 +65,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AgentDto",
@@ -263,6 +267,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AgentDto",
@@ -393,6 +399,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.Response16",
@@ -441,6 +449,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkspacePromptDraftDto",
@@ -475,6 +485,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AdhocAgentDto",
@@ -601,6 +613,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.ModelUsageDto",
@@ -627,6 +641,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AgentDto",
@@ -869,6 +885,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AdhocAgentDto",
@@ -1319,6 +1337,8 @@
       "reason": "The branch-delivery notices each branch's agent was given, so each is given once (qits-4036); bookkeeping no API hands out",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -1329,6 +1349,8 @@
       "reason": "When a desk was down through a fault and why, so that one that fails again and again is told of (qits-5837); bookkeeping no API hands out",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -1339,6 +1361,8 @@
       "reason": "What the version before desk_trouble told of the desks that wait for memory (qits-5823); nothing uses it any more, and a later migration drops it",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -1349,6 +1373,8 @@
       "reason": "What keeps a desk, or a start that waits for long, from running and since when, so that each time is told of once and the desk's memory is not kept for ever (qits-5823); bookkeeping no API hands out",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -1359,6 +1385,8 @@
       "reason": "The work volumes that a recreate left behind and when, so that each is purged a week later (qits-5400); bookkeeping no API hands out",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -1369,6 +1397,8 @@
       "reason": "The open qits-projects ISSUEs filed for qits-egress harness login outages (qits-5829); bookkeeping no API hands out",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -1379,6 +1409,8 @@
       "reason": "When a qits-egress harness login outage was first sighted, persisted across restarts for the confirmation window (qits-5829); bookkeeping no API hands out",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -1389,6 +1421,8 @@
       "reason": "The nodes of nodes-control by id with the name that the rows here have for each, so that a renamed node keeps its workspaces (qits-5997); bookkeeping no API hands out",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -1399,6 +1433,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.PlacementNodes",
@@ -1433,6 +1469,8 @@
       "reason": "The Claude Code memory files of each project (qits-5408), which only the sync with its workspaces' volumes reads; no API hands them out",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -1443,6 +1481,8 @@
       "reason": "What each sessions volume had after its last sync of the memory files, so a deletion is told from a file that never was there (qits-5408); bookkeeping no API hands out",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -1453,6 +1493,8 @@
       "reason": "The last contents of a memory file that lost a conflict or were deleted (qits-5408); no API hands them out",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -1463,6 +1505,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.HarnessQuotaGroup",
@@ -1503,6 +1547,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.ProviderQuota",
@@ -1529,6 +1575,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AdhocWorkItem",
@@ -1617,6 +1665,8 @@
       "reason": "The operational events each standing agent was told of, so each event queues at most one turn (qits-4213); bookkeeping no API hands out",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -1627,6 +1677,8 @@
       "reason": "The review-thread comment revisions each agent was told of, so it is told once (qits-3639); bookkeeping no API hands out",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -1637,6 +1689,8 @@
       "reason": "The assistant messages already counted as usage, so each counts once per session; bookkeeping no API hands out",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -1647,6 +1701,8 @@
       "reason": "How far each branch wait has accounted for its branch's delivery, so an outcome after a join is told, and once (qits-5060); bookkeeping no API hands out",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -1657,6 +1713,8 @@
       "reason": "The joined branches each preset wait's holder was told of, so it is told once (qits-3651); bookkeeping no API hands out",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -1667,6 +1725,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.Worker",
@@ -1709,6 +1769,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.ReleaseWorkerMemoryResult",
@@ -1805,6 +1867,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AdhocAgentDto",
@@ -2267,6 +2331,8 @@
       "reason": "The directories of the workspaces on the nodes and when each ended, so that it is deleted a week later (qits-5400); bookkeeping no API hands out",
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [],
       "operations": []
     },
@@ -2277,6 +2343,8 @@
       "reason": null,
       "projectionOf": null,
       "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
       "dtos": [
         {
           "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkspaceEventDto",
