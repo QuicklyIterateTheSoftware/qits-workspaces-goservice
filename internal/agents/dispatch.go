@@ -721,6 +721,13 @@ func (s *Service) discard(ctx context.Context, a store.AgentWorktree, force bool
 
 // mayDiscard asks the daemon what the agent leaves, and refuses, without force, what would be lost.
 func (s *Service) mayDiscard(ctx context.Context, a store.AgentWorktree, force bool) (cleanupAnswer, error) {
+	return s.mayDiscardWithScope(ctx, a, force, nil)
+}
+
+// mayDiscardWithScope is mayDiscard with an optional override for the daemon's whole query parameter.
+// Passing ptr(false) restricts the check to the agent's own worktree when the workspace stays alive
+// (e.g. an in-place ad-hoc harness transition before the replacement agent is created, qits-6030).
+func (s *Service) mayDiscardWithScope(ctx context.Context, a store.AgentWorktree, force bool, wholeOverride *bool) (cleanupAnswer, error) {
 	id := a.ID
 	if a.WorkspaceID != nil && s.Daemon != nil {
 		whole, shares := ptr(false), false // with force only whether the daemon knows the agent counts
@@ -731,7 +738,11 @@ func (s *Service) mayDiscard(ctx context.Context, a store.AgentWorktree, force b
 					return cleanupAnswer{}, err
 				}
 			}
-			whole = s.endsWith(ctx, a)
+			if wholeOverride != nil {
+				whole = wholeOverride
+			} else {
+				whole = s.endsWith(ctx, a)
+			}
 		}
 		var answer cleanupAnswer
 		if shares {

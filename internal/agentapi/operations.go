@@ -16,7 +16,7 @@ func (a API) GetMe(ctx context.Context, call apigen.GetMeCall) (apigen.GetMeAnsw
 
 // ListAgents answers GET /workspaces/api/agents.
 func (a API) ListAgents(ctx context.Context, call apigen.ListAgentsCall) (apigen.ListAgentsAnswer, error) {
-	return calls.Refusals[apigen.ListAgentsAnswer]{404: apigen.ListAgents404, 503: apigen.ListAgents503}.Of(a.listAgents(ctx, call))
+	return calls.Refusals[apigen.ListAgentsAnswer]{400: apigen.ListAgents400, 404: apigen.ListAgents404, 503: apigen.ListAgents503}.Of(a.listAgents(ctx, call))
 }
 
 // GetAgent answers GET /workspaces/api/agents/{id}.

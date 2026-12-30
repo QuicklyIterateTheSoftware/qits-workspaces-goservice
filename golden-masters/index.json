@@ -5344,6 +5344,47 @@
           }
         }
       ]
+    },
+    {
+      "name": "a project with archived agents",
+      "slug": "a-project-with-archived-agents",
+      "params": {
+        "agentActive": "00000000-0000-4000-8000-0000000000a1",
+        "agentObsolete": "00000000-0000-4000-8000-0000000000a2",
+        "agentRemoved": "00000000-0000-4000-8000-0000000000a3"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listAgents",
+          "method": "GET",
+          "path": "/workspaces/api/agents",
+          "query": {
+            "state": "ARCHIVED",
+            "limit": "20",
+            "offset": "0"
+          },
+          "status": 200,
+          "file": "a-project-with-archived-agents/listAgents.json",
+          "frozen": {
+            "ids": [
+              "$.agents[*].agentId"
+            ],
+            "instants": [
+              "$.agents[*].branches[*].pushedAt",
+              "$.agents[*].lastActivityAt",
+              "$.agents[*].createdAt",
+              "$.agents[*].obsoleteAt",
+              "$.agents[*].removedAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.agents[*].workspaceRowId"
+            ],
+            "listFilteredTo": "$.agents"
+          }
+        }
+      ]
     }
   ],
   "scenarios": [

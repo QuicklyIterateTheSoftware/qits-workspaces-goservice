@@ -392,44 +392,142 @@ func (s *Service) Get(ctx context.Context, id uuid.UUID) (Agent, error) {
 	return s.view(ctx, a)
 }
 
+// ListFilter is the optional filters and pagination of Search.
+type ListFilter struct {
+	WorkID      *string
+	WorkspaceID *int64
+	State       *string
+	Kind        *string
+	Harness     *string
+	ProjectID   string
+	Query       string
+	Limit       *int
+	Offset      *int
+}
+
+// ListPage is the answer of Search: the page of agents and, when Limit was set, whether more exist.
+type ListPage struct {
+	Agents  []Agent
+	HasMore *bool
+}
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+func likePattern(raw string) *string {
+	q := strings.TrimSpace(raw)
+	if q == "" {
+		return nil
+	}
+	return ptr("%" + likeEscaper.Replace(q) + "%")
+}
+
 // List are the agents, newest first, each filter optional; projectID keeps
-// those whose repository is in that project.
+// those of that project.
 func (s *Service) List(ctx context.Context, workID *string, workspaceID *int64, state *string, projectID string) ([]Agent, error) {
-	in := store.SearchAgentsParams{ByWork: workID != nil, WorkspaceID: workspaceID, State: state}
-	if workID != nil {
-		work, err := s.workRef(ctx, *workID)
+	page, err := s.Search(ctx, ListFilter{WorkID: workID, WorkspaceID: workspaceID, State: state, ProjectID: projectID})
+	return page.Agents, err
+}
+
+// Search lists agents matching f, newest first, with optional project filtering and pagination.
+func (s *Service) Search(ctx context.Context, f ListFilter) (ListPage, error) {
+	in := store.SearchAgentsParams{
+		ByWork:        f.WorkID != nil,
+		WorkspaceID:   f.WorkspaceID,
+		State:         f.State,
+		Kind:          f.Kind,
+		Harness:       f.Harness,
+		SearchPattern: likePattern(f.Query),
+	}
+	if f.WorkID != nil {
+		work, err := s.workRef(ctx, *f.WorkID)
 		if err != nil {
-			return nil, err
+			return ListPage{}, err
 		}
 		in.QualifiedID, in.WorkID = work.QualifiedID, work.WorkID
 	}
+	wanted := strings.TrimSpace(f.ProjectID)
+	if wanted == "" {
+		if f.Limit != nil {
+			lim := int32(*f.Limit + 1)
+			in.RowLimit = &lim
+		}
+		if f.Offset != nil && *f.Offset > 0 {
+			off := int32(*f.Offset)
+			in.RowOffset = &off
+		}
+	}
 	rows, err := s.q.SearchAgents(ctx, in)
 	if err != nil {
-		return nil, err
+		return ListPage{}, err
 	}
 	nameItems(rows, workids.Ref{QualifiedID: in.QualifiedID, WorkID: in.WorkID})
-	if wanted := strings.TrimSpace(projectID); wanted != "" {
+	if wanted != "" {
 		project, err := s.projectNamed(ctx, projectRefOf(wanted, ""))
 		if err != nil {
 			s.log().Warn("the project's slug could not be read; the list leaves its agents out", "project", wanted, "error", err)
 		}
-		in := map[string]bool{}
+		type repoCheck struct {
+			found bool
+			slug  string
+			err   error
+		}
+		repos := map[string]repoCheck{}
 		kept := rows[:0]
-		for _, a := range rows {
-			ok, seen := in[a.Repository().Key()]
-			if !seen {
-				if ok, err = s.isRepositoryOf(ctx, a.Repository().Key(), project); err != nil {
-					s.log().Warn("the project of an agent's repository could not be read; the list leaves the agent out", "agent", a.ID, "error", err)
+		if project.slug != "" {
+			for _, a := range rows {
+				if a.ProjectSlug != nil && workids.Slug(*a.ProjectSlug) == project.slug {
+					kept = append(kept, a)
+					continue
 				}
-				in[a.Repository().Key()] = ok
-			}
-			if ok {
-				kept = append(kept, a)
+				key := a.Repository().Key()
+				if key == "" {
+					continue
+				}
+				res, seen := repos[key]
+				if !seen {
+					if s.Repositories != nil {
+						r, found, err := s.Repositories.Find(ctx, key)
+						res = repoCheck{found: found, slug: r.ProjectSlug, err: err}
+					}
+					repos[key] = res
+				}
+				if res.err != nil {
+					s.log().Warn("the project of an agent's repository could not be read; the list leaves the agent out", "agent", a.ID, "error", res.err)
+					continue
+				}
+				if res.found {
+					if project.slug == workids.Slug(res.slug) {
+						kept = append(kept, a)
+					}
+					continue
+				}
+				if a.RepositoryProject != nil && workids.Slug(*a.RepositoryProject) == project.slug {
+					kept = append(kept, a)
+				}
 			}
 		}
 		rows = kept
+		if f.Offset != nil && *f.Offset > 0 {
+			if *f.Offset >= len(rows) {
+				rows = nil
+			} else {
+				rows = rows[*f.Offset:]
+			}
+		}
 	}
-	return s.views(ctx, rows)
+	var hasMore *bool
+	if f.Limit != nil {
+		more := len(rows) > *f.Limit
+		if more {
+			rows = rows[:*f.Limit]
+		}
+		hasMore = &more
+	}
+	list, err := s.views(ctx, rows)
+	if err != nil {
+		return ListPage{}, err
+	}
+	return ListPage{Agents: list, HasMore: hasMore}, nil
 }
 
 // ListLiveInWorkspace are the live agents of a workspace row, oldest first.

@@ -1087,6 +1087,13 @@ components:
       - ACTIVE
       - OBSOLETE
       - REMOVED
+    AgentStateFilter:
+      type: string
+      enum:
+      - ACTIVE
+      - OBSOLETE
+      - REMOVED
+      - ARCHIVED
     AgentWaitState:
       type: string
       enum:
@@ -2058,6 +2065,9 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AgentDto"
+        hasMore:
+          type: boolean
+          description: "True when more matching agents exist past limit and offset. Omitted when limit is not set."
     Response3:
       type: object
       required: [technicalProcessId]
@@ -4361,17 +4371,43 @@ paths:
             entityTitle]
       parameters:
       - name: projectId
-        description: "The project: its slug (qits) or name. Only the agents whose repository is
-          its own; a repository whose project cannot be named is in none."
+        description: "The project: its slug (qits) or name. Matches agents whose project or repository belongs to it."
         in: query
         schema:
           type: string
       - name: state
-        description: "Only the agents in this state, in any case. How each runs is its runState, not a
-          filter."
+        description: "Only the agents in this state, in any case (`ARCHIVED` matches `REMOVED` and `OBSOLETE`). How each runs is its runState, not a filter."
         in: query
         schema:
-          $ref: "#/components/schemas/AgentState"
+          $ref: "#/components/schemas/AgentStateFilter"
+      - name: kind
+        description: "Only the agents of this kind, in any case."
+        in: query
+        schema:
+          $ref: "#/components/schemas/AgentKind"
+      - name: harness
+        description: "Only the agents of this harness, in any case."
+        in: query
+        schema:
+          $ref: "#/components/schemas/AgentHarness"
+      - name: q
+        description: "Case-insensitive substring search across name, session name, work item id, title, wrapper branch, and agent id."
+        in: query
+        schema:
+          type: string
+      - name: limit
+        description: "Maximum number of agents to return (1..200). When omitted, all matching agents are returned."
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+      - name: offset
+        description: "Number of matching agents to skip (0 or more)."
+        in: query
+        schema:
+          type: integer
+          minimum: 0
       - name: workId
         description: "The work item: its qualified id (qits-123). Only its agents."
         in: query
@@ -4391,6 +4427,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Response2"
+        "400":
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "401":
           description: Not Authorized
         "403":

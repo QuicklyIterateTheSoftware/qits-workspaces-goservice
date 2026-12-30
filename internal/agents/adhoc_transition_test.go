@@ -198,9 +198,92 @@ func TestAdhocHandoverOnlyDecommissionPreservesHandover(t *testing.T) {
 	}
 }
 
-func TestAdhocTransitionLeftoverWorkFailsAndStays(t *testing.T) {
+func TestAdhocInPlaceTransitionUsesWholeFalseAndDecommissionUsesWholeTrue(t *testing.T) {
+	// 1. In-place harness transition (targetHarness != nil): daemon must receive whole=false
+	// on both cleanup-check and DELETE so base clones / sibling dirs do not block replacement (qits-6030).
+	r := newResolving(t)
+	r.svc.Handovers = fakeHandovers{text: "Clean own worktree handover."}
+	var checkQueries, deleteQueries []string
+	r.daemon.on(func(c call) (*daemonhostAnswer, error) {
+		switch {
+		case strings.HasSuffix(c.path, "/cleanup-check"):
+			checkQueries = append(checkQueries, c.query)
+			if c.query != "whole=false" {
+				// Simulate dirty base clones / ../build dirs that would fail whole=true.
+				return answer(200, leftCheck), nil
+			}
+			return answer(200, resolvedCheck), nil
+		case c.method == http.MethodDelete && strings.HasPrefix(c.path, "agent-worktrees/"):
+			deleteQueries = append(deleteQueries, c.query)
+			if c.query != "whole=false" {
+				return answer(409, leftCheck), nil
+			}
+			return answer(200, `{}`), nil
+		case c.body["messageId"] != nil:
+			return answer(200, r.message.Load().(string)), nil
+		case c.method == http.MethodGet:
+			return answer(200, `{"harnessRunning":true}`), nil
+		}
+		return nil, nil
+	})
+
+	if _, err := r.svc.TransitionAdhoc(context.Background(), agents.AdhocPerson(alice), "fox", ptr(apigen.AgentHarnessAgy.String()), "quota", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	r.pass()
+	r.works()
+	r.ends()
+	r.pass()
+
+	oldView, err := r.svc.Get(context.Background(), uuid.MustParse(r.a.AgentID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldView.Transition == nil || oldView.Transition.Status != apigen.AgentTransitionStatusCompleted {
+		t.Fatalf("in-place transition = %+v, want COMPLETED (checkQueries=%v, deleteQueries=%v)", oldView.Transition, checkQueries, deleteQueries)
+	}
+	if len(checkQueries) == 0 || checkQueries[0] != "whole=false" {
+		t.Fatalf("cleanup-check queries = %v, want [whole=false]", checkQueries)
+	}
+	if len(deleteQueries) == 0 || deleteQueries[0] != "whole=false" {
+		t.Fatalf("DELETE queries = %v, want [whole=false]", deleteQueries)
+	}
+
+	// 2. Handover-only decommission (targetHarness == nil, last agent in workspace):
+	// daemon must still receive whole=true because the workspace ends with this agent.
+	r2 := newResolving(t)
+	r2.svc.Handovers = fakeHandovers{text: "Decommission handover."}
+	var decommChecks []string
+	r2.daemon.on(func(c call) (*daemonhostAnswer, error) {
+		switch {
+		case strings.HasSuffix(c.path, "/cleanup-check"):
+			decommChecks = append(decommChecks, c.query)
+			return answer(200, resolvedCheck), nil
+		case c.body["messageId"] != nil:
+			return answer(200, r2.message.Load().(string)), nil
+		case c.method == http.MethodGet:
+			return answer(200, `{"harnessRunning":true}`), nil
+		}
+		return nil, nil
+	})
+	if _, err := r2.svc.TransitionAdhoc(context.Background(), agents.AdhocPerson(alice), "fox", nil, "all throttled", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	r2.pass()
+	r2.works()
+	r2.ends()
+	r2.pass()
+	if len(decommChecks) == 0 || decommChecks[0] != "whole=true" {
+		t.Fatalf("decommission cleanup-check queries = %v, want [whole=true]", decommChecks)
+	}
+}
+
+func TestAdhocTransitionLeftoverWorkNudgesOnceThenCompletesOrFails(t *testing.T) {
+	// Case 1: First handover turn ends with leftover work (e.g. interrupted mid-turn) -> nudged once;
+	// agent cleans up on the retry turn and transition completes (qits-6030).
 	r := newResolving(t)
 	r.check.Store(leftCheck)
+	r.svc.Handovers = fakeHandovers{text: "Final handover after cleanup."}
 
 	if _, err := r.svc.TransitionAdhoc(context.Background(), agents.AdhocPerson(alice), "fox", ptr(apigen.AgentHarnessAgy.String()), "", "alice"); err != nil {
 		t.Fatal(err)
@@ -210,12 +293,55 @@ func TestAdhocTransitionLeftoverWorkFailsAndStays(t *testing.T) {
 	r.ends()
 	r.pass()
 
-	if row := r.row(r.a.AgentID); row.State != apigen.AgentStateActive.String() {
-		t.Fatalf("agent should stay ACTIVE when work is left over")
-	}
+	// Still HANDOVER (not FAILED), and a nudge turn naming the leftover work was queued/delivered.
 	v := r.adhocOf(r.a.AgentID)
-	if v.Transition == nil || v.Transition.Status != apigen.AgentTransitionStatusFailed || !strings.Contains(v.Transition.FailureReason, "uncommitted changes") {
-		t.Fatalf("transition = %+v", v.Transition)
+	if v.Transition == nil || v.Transition.Status != apigen.AgentTransitionStatusHandover {
+		t.Fatalf("after first leftover check: transition = %+v, want HANDOVER", v.Transition)
+	}
+	r.pass()
+	turns := r.daemon.turns()
+	if len(turns) < 2 || !strings.Contains(turns[len(turns)-1], "uncommitted changes") {
+		t.Fatalf("expected leftover-work nudge turn, got turns=%q", turns)
+	}
+
+	// Agent finishes cleaning up on the nudge turn -> transition completes.
+	r.works()
+	r.check.Store(resolvedCheck)
+	r.ends()
+	r.pass()
+
+	oldView, err := r.svc.Get(context.Background(), uuid.MustParse(r.a.AgentID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldView.State != apigen.AgentStateRemoved || oldView.Transition == nil ||
+		oldView.Transition.Status != apigen.AgentTransitionStatusCompleted ||
+		oldView.Transition.Handover != "Final handover after cleanup." {
+		t.Fatalf("after cleanup retry: state=%s transition=%+v", oldView.State, oldView.Transition)
+	}
+
+	// Case 2: Work is STILL left over after the nudge turn -> transition fails and agent stays ACTIVE.
+	r2 := newResolving(t)
+	r2.check.Store(leftCheck)
+
+	if _, err := r2.svc.TransitionAdhoc(context.Background(), agents.AdhocPerson(alice), "fox", ptr(apigen.AgentHarnessAgy.String()), "", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	r2.pass()
+	r2.works()
+	r2.ends()
+	r2.pass() // queues nudge
+	r2.pass() // delivers nudge
+	r2.works()
+	r2.ends()
+	r2.pass() // still dirty -> FAILED
+
+	if row := r2.row(r2.a.AgentID); row.State != apigen.AgentStateActive.String() {
+		t.Fatalf("agent should stay ACTIVE when work is left over after nudge")
+	}
+	v2 := r2.adhocOf(r2.a.AgentID)
+	if v2.Transition == nil || v2.Transition.Status != apigen.AgentTransitionStatusFailed || !strings.Contains(v2.Transition.FailureReason, "uncommitted changes") {
+		t.Fatalf("transition = %+v", v2.Transition)
 	}
 }
 
