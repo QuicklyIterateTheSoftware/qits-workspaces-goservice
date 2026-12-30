@@ -35,6 +35,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/egress"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/feed"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -154,6 +155,11 @@ type Branches interface {
 	HoldsNothingBeyond(ctx context.Context, repositoryID, branch, main string) (nothing, ok bool)
 }
 
+// EgressQuotas reads Claude usage limits captured or refreshed by qits-egress (qits-6027).
+type EgressQuotas interface {
+	ClaudeQuota(ctx context.Context, refresh bool) (egress.ClaudeQuotaStatus, error)
+}
+
 // The change hint topics (Java WorkspaceChangeHint.Topic).
 const (
 	TopicAgents        = "AGENTS"
@@ -183,6 +189,7 @@ type Service struct {
 	Handovers              Handovers
 	Memory                 Memory
 	Branches               Branches
+	EgressQuotas           EgressQuotas
 	StandingReconcileEvery time.Duration
 	// ImageVersion is the workspace image's tag a new lease gets now: the
 	// version of the daemon baked into it (config.Lifecycle.ImageVersion).
@@ -306,6 +313,10 @@ type Service struct {
 	endedCommands map[uuid.UUID]string
 	// agyAlarms is what was logged last as an ERROR of a project's agent that does not run on Antigravity (agy.go).
 	agyAlarms map[uuid.UUID]string
+	// Egress quota polling throttle state (quota_poll.go, qits-6027).
+	egressQuotaPassiveAt    time.Time
+	egressQuotaRefreshAt    time.Time
+	egressQuotaBackoffUntil time.Time
 }
 
 type backoff struct {

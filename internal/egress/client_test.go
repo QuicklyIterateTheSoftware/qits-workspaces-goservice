@@ -78,3 +78,29 @@ func TestPutCredentialErrorNeverLeaksSecret(t *testing.T) {
 		t.Fatalf("error leaked secret: %v", err)
 	}
 }
+
+func TestClientClaudeQuota(t *testing.T) {
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/egress/api/claude-quota" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		queries = append(queries, r.URL.RawQuery)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"limits":[{"window":"WEEKLY","usedPercent":98,"resetsAt":"2027-01-03T20:00:00Z","observedAt":"2026-12-30T16:20:00Z"}],"rateLimitedUntil":null,"refreshError":null}`))
+	}))
+	defer srv.Close()
+
+	c := &Client{BaseURL: srv.URL, HTTP: srv.Client()}
+	snap, err := c.ClaudeQuota(context.Background(), false)
+	if err != nil || len(snap.Limits) != 1 || snap.Limits[0].UsedPercent != 98 {
+		t.Fatalf("ClaudeQuota(false): %+v %v", snap, err)
+	}
+	if _, err := c.ClaudeQuota(context.Background(), true); err != nil {
+		t.Fatalf("ClaudeQuota(true): %v", err)
+	}
+	if len(queries) != 2 || queries[0] != "" || queries[1] != "refresh=true" {
+		t.Fatalf("unexpected queries: %v", queries)
+	}
+}

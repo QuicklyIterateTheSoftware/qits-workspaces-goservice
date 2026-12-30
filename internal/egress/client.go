@@ -45,6 +45,21 @@ type AgyStatus struct {
 	LastRefreshError *string    `json:"lastRefreshError"`
 }
 
+// ClaudeQuotaLimit is one observed Claude usage window reported by qits-egress (qits-6026).
+type ClaudeQuotaLimit struct {
+	Window      string     `json:"window"`
+	UsedPercent float64    `json:"usedPercent"`
+	ResetsAt    *time.Time `json:"resetsAt"`
+	ObservedAt  time.Time  `json:"observedAt"`
+}
+
+// ClaudeQuotaStatus is qits-egress's ClaudeQuotaStatus response.
+type ClaudeQuotaStatus struct {
+	Limits           []ClaudeQuotaLimit `json:"limits"`
+	RateLimitedUntil *time.Time         `json:"rateLimitedUntil"`
+	RefreshError     *string            `json:"refreshError"`
+}
+
 // Client calls qits-egress's credential status and replace endpoints.
 type Client struct {
 	BaseURL string
@@ -70,6 +85,19 @@ func (c *Client) ClaudeCredential(ctx context.Context) (ClaudeStatus, error) {
 func (c *Client) AgyCredential(ctx context.Context) (AgyStatus, error) {
 	var out AgyStatus
 	err := c.get(ctx, "/egress/api/agy-credential", &out)
+	return out, err
+}
+
+// ClaudeQuota reads the latest observed Claude usage limits from qits-egress.
+// When refresh is true, qits-egress actively polls Anthropic's OAuth usage endpoint
+// using its held login while honoring HTTP 429 backoff (qits-6027).
+func (c *Client) ClaudeQuota(ctx context.Context, refresh bool) (ClaudeQuotaStatus, error) {
+	var out ClaudeQuotaStatus
+	path := "/egress/api/claude-quota"
+	if refresh {
+		path += "?refresh=true"
+	}
+	err := c.get(ctx, path, &out)
 	return out, err
 }
 

@@ -8,6 +8,142 @@
         "references": {
           "qits-call": {
             "app": "qits-egress-service",
+            "operationId": "getClaudeQuota"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "schedule",
+            "schedule": "QuotaPoller.poll"
+          }
+        }
+      },
+      "description": "QuotaPoller.poll: getClaudeQuota",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a claude credential is held",
+          "params": {
+            "authorization": "Bearer contract-qits-target-runner"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-target-runner"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/egress/api/claude-quota"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "limits": [
+              {
+                "observedAt": "2026-01-01T00:00:00Z",
+                "resetsAt": "2026-01-01T00:00:00Z",
+                "usedPercent": 37,
+                "window": "FIVE_HOUR"
+              }
+            ],
+            "rateLimitedUntil": null,
+            "refreshError": null
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.limits": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 0
+                }
+              ]
+            },
+            "$.limits[*].observedAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.limits[*].resetsAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.limits[*].usedPercent": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.limits[*].window": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-egress-service",
             "operationId": "getAgyCredential"
           },
           "qits-trigger": {

@@ -134,6 +134,7 @@ func (s *Service) Reconcile(ctx context.Context) {
 	s.noteAgyTurns(ctx)
 	s.nameSessions(ctx)
 	s.reportUnheard(ctx)
+	s.pollEgressQuotas(ctx)
 	s.sweepAdhoc(ctx)
 	s.obsoleteDropped(ctx)
 	s.obsoleteReleasedClosed(ctx)
