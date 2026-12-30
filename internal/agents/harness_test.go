@@ -826,9 +826,12 @@ type fakeProjects struct {
 	// What ListProjects, Repositories and ListAssignedWork answer.
 	decls    []agents.ProjectDecl
 	repos    []lifecycle.Repository
-	assigned map[string][]agents.WorkItem
-	workErr  error                        // what ListAssignedWork and ListHeldWork fail with
-	held     map[string][]agents.WorkItem // what ListHeldWork answers, by the agent's id
+	assigned    map[string][]agents.WorkItem
+	workErr     error                        // what ListAssignedWork and ListHeldWork fail with
+	held        map[string][]agents.WorkItem // what ListHeldWork answers, by the agent's id
+	reassigned  []reassignCall
+	reassignErr error
+	onReassign  func(reassignCall) error
 	// slugs are the projects' slugs by their UUIDs; slugsDown: they cannot be told, either way.
 	slugs      map[string]string
 	slugsDown  bool
@@ -838,6 +841,14 @@ type fakeProjects struct {
 type waitingReport struct {
 	workID string
 	agents.Waiting
+}
+
+type reassignCall struct {
+	ref         string
+	fromAgentID uuid.UUID
+	fromName    string
+	fromHasID   bool
+	toAgentID   uuid.UUID
 }
 
 func newProjects() *fakeProjects {
@@ -937,13 +948,63 @@ func (f *fakeProjects) ListProjects(context.Context) ([]agents.ProjectDecl, erro
 func (f *fakeProjects) ListAssignedWork(_ context.Context, _ string, _ uuid.UUID, name string) ([]agents.WorkItem, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.assigned[name], f.workErr
+	return slices.Clone(f.assigned[name]), f.workErr
 }
 
 func (f *fakeProjects) ListHeldWork(_ context.Context, agent uuid.UUID) ([]agents.WorkItem, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.held[agent.String()]), f.workErr
+}
+
+func (f *fakeProjects) ReassignWork(_ context.Context, ref string, fromAgentID uuid.UUID, fromName string, fromHasID bool, toAgentID uuid.UUID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	call := reassignCall{ref: ref, fromAgentID: fromAgentID, fromName: fromName, fromHasID: fromHasID, toAgentID: toAgentID}
+	if f.onReassign != nil {
+		if err := f.onReassign(call); err != nil {
+			return err
+		}
+	}
+	if f.reassignErr != nil {
+		return f.reassignErr
+	}
+	f.reassigned = append(f.reassigned, call)
+	// Move matching item off old agent in assigned/held maps so retries see the updated state.
+	matches := func(w agents.WorkItem) bool {
+		return w.QualifiedID == ref || w.ID == ref
+	}
+	if list, ok := f.assigned[fromName]; ok {
+		kept := make([]agents.WorkItem, 0, len(list))
+		for _, w := range list {
+			if !matches(w) {
+				kept = append(kept, w)
+			}
+		}
+		f.assigned[fromName] = kept
+	}
+	if list, ok := f.held[fromAgentID.String()]; ok {
+		kept := make([]agents.WorkItem, 0, len(list))
+		for _, w := range list {
+			if matches(w) {
+				w.AssigneeID = ptr(toAgentID.String())
+				if f.held == nil {
+					f.held = map[string][]agents.WorkItem{}
+				}
+				f.held[toAgentID.String()] = append(f.held[toAgentID.String()], w)
+			} else {
+				kept = append(kept, w)
+			}
+		}
+		f.held[fromAgentID.String()] = kept
+	}
+	return nil
+}
+
+func (f *fakeProjects) reassignments() []reassignCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.reassigned)
 }
 
 func (f *fakeProjects) reports() []waitingReport {

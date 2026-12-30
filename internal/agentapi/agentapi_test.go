@@ -441,5 +441,8 @@ func (f *fakeProjects) ListAssignedWork(context.Context, string, uuid.UUID, stri
 func (f *fakeProjects) ListHeldWork(context.Context, uuid.UUID) ([]agents.WorkItem, error) {
 	return nil, nil
 }
+func (f *fakeProjects) ReassignWork(context.Context, string, uuid.UUID, string, bool, uuid.UUID) error {
+	return nil
+}
 
 func mustUUID(s string) uuid.UUID { return uuid.MustParse(s) }

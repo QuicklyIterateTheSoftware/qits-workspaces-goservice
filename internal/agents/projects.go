@@ -119,6 +119,11 @@ type Projects interface {
 	ListAssignedWork(ctx context.Context, project string, agentID uuid.UUID, name string) ([]WorkItem, error)
 	// ListHeldWork is ListAssignedWork by the agent's id alone, for an agent without a name.
 	ListHeldWork(ctx context.Context, agentID uuid.UUID) ([]WorkItem, error)
+	// ReassignWork transfers a work item from its current agent holder to toAgentID
+	// (PATCH /projects/api/work/{ref}), guarded by expectedAssigneeId (when fromHasID)
+	// or expectedAssignee ("agent:"+fromName). Missing items (404) and assignee
+	// conflicts (409) return nil so concurrent moves and retries stay safe (qits-6036).
+	ReassignWork(ctx context.Context, ref string, fromAgentID uuid.UUID, fromName string, fromHasID bool, toAgentID uuid.UUID) error
 }
 
 // ProjectsClient calls qits-projects, as the Java HttpWorkItemLookup,
@@ -475,6 +480,38 @@ func (c *ProjectsClient) ListAssignedWork(ctx context.Context, project string, a
 func (c *ProjectsClient) ListHeldWork(ctx context.Context, agentID uuid.UUID) ([]WorkItem, error) {
 	return c.assignedWork(ctx, "/projects/api/work", url.Values{"assigneeId": {agentID.String()}},
 		func(w WorkItem) bool { return w.holder().isAgent(agentID) })
+}
+
+// ReassignWork transfers a work item to toAgentID when it is still held by the
+// departing agent (PATCH /projects/api/work/{ref}, qits-6036). A 404 for the
+// item or a 409 (assignee already changed or status froze it) is treated as a
+// no-op so retries and concurrent updates do not fail the transition.
+func (c *ProjectsClient) ReassignWork(ctx context.Context, ref string, fromAgentID uuid.UUID, fromName string, fromHasID bool, toAgentID uuid.UUID) error {
+	if !lifecycle.PathRef(ref) {
+		return errors.New("not a work item's id: " + cut(ref, 200))
+	}
+	if toAgentID == uuid.Nil {
+		return errors.New("replacement agent id is required to reassign " + ref)
+	}
+	body := map[string]any{
+		"assigneeType": assigneeAgent,
+		"assigneeId":   toAgentID.String(),
+	}
+	switch {
+	case fromHasID && fromAgentID != uuid.Nil:
+		body["expectedAssigneeId"] = fromAgentID.String()
+	case strings.TrimSpace(fromName) != "":
+		body["expectedAssignee"] = "agent:" + strings.TrimSpace(fromName)
+	default:
+		return errors.New("previous holder id or name is required to reassign " + ref)
+	}
+	if err := c.do(ctx, http.MethodPatch, "/projects/api/work/"+url.PathEscape(ref), body, nil); err != nil {
+		if noSuchItem(err, ref) || statusOf(err) == http.StatusConflict {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 // assignedWork lists the work items at path that query asks for and keep

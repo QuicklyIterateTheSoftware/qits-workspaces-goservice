@@ -199,6 +199,18 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				}
 				return err
 			}},
+		// Reassign open work items from a departing ad-hoc agent to its replacement during harness transitions (qits-6036).
+		contracts.GoldenRow{Trigger: reconcile, State: "an implementing ticket an agent holds and another needs",
+			OperationID: "patchWork", Client: agentsProjects,
+			Body: mustJSON(t, map[string]any{
+				"assigneeType":       "AGENT",
+				"assigneeId":         developerID(t).String(),
+				"expectedAssigneeId": developerID(t).String(),
+			}),
+			BodyType: "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				return (&agents.ProjectsClient{URL: base}).ReassignWork(ctx, op.Params["qualifiedId"], developerID(t), "developer", true, developerID(t))
+			}},
 		// The one read of a project's id: the token's claim and the lease name a project by it (qits-4964).
 		contracts.GoldenRow{Trigger: contracts.OnOperation("ensureWorkspaceContainer"), State: "two projects exist", OperationID: "listProjects",
 			Variant: "(the UUID for a token and a lease)", Client: agentsProjects,

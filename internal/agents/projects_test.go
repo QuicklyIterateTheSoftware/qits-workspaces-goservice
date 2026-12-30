@@ -2,6 +2,7 @@ package agents_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -151,11 +152,74 @@ func TestTextThatIsNoIDIsNotAskedFor(t *testing.T) {
 		if _, err := c.Block(t.Context(), ref, "why"); err == nil {
 			t.Errorf("block %q was taken", ref)
 		}
+		if err := c.ReassignWork(t.Context(), ref, uuid.New(), "fox", true, uuid.New()); err == nil {
+			t.Errorf("reassign %q was taken", ref)
+		}
 	}
 	if len(asked) != 0 {
 		t.Error("asked", asked)
 	}
 	if _, found, err := c.WorkItem(t.Context(), "qits-1"); !found || err != nil || len(asked) != 1 {
 		t.Error("a qualified id", found, err, asked)
+	}
+}
+
+func TestReassignWork(t *testing.T) {
+	fromID, toID := uuid.New(), uuid.New()
+	var gotMethod, gotPath, gotContentType string
+	var gotBody map[string]any
+	status := http.StatusOK
+	respBody := `{"qualifiedId":"qits-42"}`
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath, gotContentType = r.Method, r.URL.Path, r.Header.Get("Content-Type")
+		gotBody = nil
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(respBody))
+	}))
+	defer srv.Close()
+
+	c := &agents.ProjectsClient{URL: srv.URL}
+	ctx := t.Context()
+
+	// By assigneeId: sends assigneeType, assigneeId, expectedAssigneeId.
+	if err := c.ReassignWork(ctx, "qits-42", fromID, "fox", true, toID); err != nil {
+		t.Fatalf("by id: %v", err)
+	}
+	if gotMethod != http.MethodPatch || gotPath != "/projects/api/work/qits-42" || gotContentType != "application/json" {
+		t.Fatalf("req = %s %s (%s)", gotMethod, gotPath, gotContentType)
+	}
+	if gotBody["assigneeType"] != "AGENT" || gotBody["assigneeId"] != toID.String() || gotBody["expectedAssigneeId"] != fromID.String() || gotBody["expectedAssignee"] != nil {
+		t.Fatalf("by id body = %+v", gotBody)
+	}
+
+	// Legacy name-only assignment: sends expectedAssignee "agent:<name>".
+	if err := c.ReassignWork(ctx, "qits-42", fromID, "fox", false, toID); err != nil {
+		t.Fatalf("by name: %v", err)
+	}
+	if gotBody["expectedAssignee"] != "agent:fox" || gotBody["expectedAssigneeId"] != nil {
+		t.Fatalf("by name body = %+v", gotBody)
+	}
+
+	// 409 ASSIGNEE_CHANGED (already moved concurrently) is treated as a no-op.
+	status = http.StatusConflict
+	respBody = `{"message":"assigned to somebody else","error":"ASSIGNEE_CHANGED"}`
+	if err := c.ReassignWork(ctx, "qits-42", fromID, "fox", true, toID); err != nil {
+		t.Fatalf("409 should succeed as no-op, got: %v", err)
+	}
+
+	// 404 NO_SUCH_ENTITY is treated as a no-op.
+	status = http.StatusNotFound
+	respBody = `{"code":"NO_SUCH_ENTITY","message":"Work item not found: qits-42"}`
+	if err := c.ReassignWork(ctx, "qits-42", fromID, "fox", true, toID); err != nil {
+		t.Fatalf("404 NO_SUCH_ENTITY should succeed as no-op, got: %v", err)
+	}
+
+	// 503 transient error is returned so finishTransition retries.
+	status = http.StatusServiceUnavailable
+	respBody = `{"message":"try again"}`
+	if err := c.ReassignWork(ctx, "qits-42", fromID, "fox", true, toID); err == nil {
+		t.Fatal("503 should return error")
 	}
 }

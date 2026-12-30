@@ -2,6 +2,7 @@ package agents_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -614,5 +615,163 @@ func TestAdhocTransitionWaitsForTranscriptToSettleBeforeCapturingHandover(t *tes
 	wantHint := "qits agents transcript " + oldID.String() + " " + sessID
 	if !strings.Contains(seed, finalHandover) || !strings.Contains(seed, wantHint) {
 		t.Fatalf("replacement seed = %q, want handover %q and hint %q", seed, finalHandover, wantHint)
+	}
+}
+
+func TestAdhocTransitionReassignsOpenWorkItemsBeforeRemovingOldAgent(t *testing.T) {
+	r := newResolving(t)
+	r.check.Store(resolvedCheck)
+	r.svc.Handovers = fakeHandovers{text: "Handover with open work items."}
+
+	oldID := uuid.MustParse(r.a.AgentID)
+	var oldStateAtReassign []apigen.AgentState
+	r.projects.set(func(p *fakeProjects) {
+		p.assigned = map[string][]agents.WorkItem{
+			"fox": {
+				{ID: uuid.NewString(), QualifiedID: "qits-7001", Status: "IMPLEMENTING", Archetype: "TICKET", ProjectSlug: "qits",
+					Assignee: ptr("fox"), AssigneeType: ptr("AGENT"), AssigneeID: ptr(oldID.String())},
+				{ID: uuid.NewString(), QualifiedID: "qits-7002", Status: "REPORTED", Archetype: "TICKET", ProjectSlug: "qits",
+					Assignee: ptr("fox")}, // legacy name-only assignment
+				{ID: uuid.NewString(), QualifiedID: "qits-7003", Status: "VERIFIED", Archetype: "TICKET", ProjectSlug: "qits",
+					Assignee: ptr("fox"), AssigneeType: ptr("AGENT"), AssigneeID: ptr(oldID.String())},
+				{ID: uuid.NewString(), QualifiedID: "qits-7004", Status: "DONE", Archetype: "TICKET", ProjectSlug: "qits",
+					Assignee: ptr("fox"), AssigneeType: ptr("AGENT"), AssigneeID: ptr(oldID.String())},
+				{ID: uuid.NewString(), QualifiedID: "qits-7005", Status: "DROPPED", Archetype: "TICKET", ProjectSlug: "qits",
+					Assignee: ptr("fox"), AssigneeType: ptr("AGENT"), AssigneeID: ptr(oldID.String())},
+			},
+		}
+		p.onReassign = func(c reassignCall) error {
+			// Verify old agent is STILL ACTIVE in Postgres when reassignment happens (before AgentRemoved!).
+			v, err := r.svc.Get(context.Background(), oldID)
+			if err != nil {
+				return err
+			}
+			oldStateAtReassign = append(oldStateAtReassign, v.State)
+			return nil
+		}
+	})
+
+	if _, err := r.svc.TransitionAdhoc(context.Background(), agents.AdhocPerson(alice), "fox", ptr(apigen.AgentHarnessAgy.String()), "quota", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	r.pass()
+	r.works()
+	r.ends()
+	r.pass()
+
+	oldView, err := r.svc.Get(context.Background(), oldID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldView.State != apigen.AgentStateRemoved || oldView.Transition == nil ||
+		oldView.Transition.Status != apigen.AgentTransitionStatusCompleted {
+		t.Fatalf("old state=%s transition=%+v", oldView.State, oldView.Transition)
+	}
+	replID := uuid.MustParse(oldView.Transition.ReplacementAgentID)
+
+	calls := r.projects.reassignments()
+	if len(calls) != 2 {
+		t.Fatalf("reassigned %d items (%+v), want 2 open items only", len(calls), calls)
+	}
+	if calls[0].ref != "qits-7001" || calls[0].fromAgentID != oldID || !calls[0].fromHasID || calls[0].toAgentID != replID {
+		t.Fatalf("call[0] = %+v", calls[0])
+	}
+	if calls[1].ref != "qits-7002" || calls[1].fromName != "fox" || calls[1].fromHasID || calls[1].toAgentID != replID {
+		t.Fatalf("call[1] = %+v", calls[1])
+	}
+	for i, st := range oldStateAtReassign {
+		if st != apigen.AgentStateActive {
+			t.Fatalf("old agent state at reassign[%d] = %s, want ACTIVE (must transfer before removing old)", i, st)
+		}
+	}
+}
+
+func TestAdhocTransitionRetriesTransientWorkTransferError(t *testing.T) {
+	r := newResolving(t)
+	r.check.Store(resolvedCheck)
+	r.svc.Handovers = fakeHandovers{text: "Handover retry test."}
+
+	oldID := uuid.MustParse(r.a.AgentID)
+	r.projects.set(func(p *fakeProjects) {
+		p.assigned = map[string][]agents.WorkItem{
+			"fox": {
+				{ID: uuid.NewString(), QualifiedID: "qits-7010", Status: "IMPLEMENTING", Archetype: "TICKET", ProjectSlug: "qits",
+					Assignee: ptr("fox"), AssigneeType: ptr("AGENT"), AssigneeID: ptr(oldID.String())},
+			},
+		}
+		p.reassignErr = errors.New("qits-projects answered 503: try again")
+	})
+
+	if _, err := r.svc.TransitionAdhoc(context.Background(), agents.AdhocPerson(alice), "fox", ptr(apigen.AgentHarnessAgy.String()), "quota", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	r.pass()
+	r.works()
+	r.ends()
+
+	// First finish pass creates replacement, fails transfer -> keeps old ACTIVE in REPLACING (does not remove!).
+	r.pass()
+	v := r.adhocOf(r.a.AgentID)
+	if v.Transition == nil || v.Transition.Status != apigen.AgentTransitionStatusReplacing || v.Transition.ReplacementAgentID == "" {
+		t.Fatalf("after failed transfer: expected REPLACING with replacement created, got %+v", v.Transition)
+	}
+	firstReplID := v.Transition.ReplacementAgentID
+	if oldView, err := r.svc.Get(context.Background(), oldID); err != nil || oldView.State != apigen.AgentStateActive {
+		t.Fatalf("old agent should remain ACTIVE while transfer retries, got %+v (err=%v)", oldView.State, err)
+	}
+
+	// Clear transient error and run next pass -> transfers to SAME replacement and completes!
+	r.projects.set(func(p *fakeProjects) { p.reassignErr = nil })
+	r.pass()
+
+	oldView, err := r.svc.Get(context.Background(), oldID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldView.State != apigen.AgentStateRemoved || oldView.Transition == nil ||
+		oldView.Transition.Status != apigen.AgentTransitionStatusCompleted ||
+		oldView.Transition.ReplacementAgentID != firstReplID {
+		t.Fatalf("after retry: state=%s transition=%+v (want repl=%s)", oldView.State, oldView.Transition, firstReplID)
+	}
+	calls := r.projects.reassignments()
+	if len(calls) != 1 || calls[0].ref != "qits-7010" || calls[0].toAgentID.String() != firstReplID {
+		t.Fatalf("reassignments = %+v", calls)
+	}
+}
+
+func TestAdhocHandoverOnlyDecommissionDoesNotReassignWork(t *testing.T) {
+	r := newResolving(t)
+	r.check.Store(resolvedCheck)
+	r.svc.Handovers = fakeHandovers{text: "Handover-only decommission."}
+
+	oldID := uuid.MustParse(r.a.AgentID)
+	r.projects.set(func(p *fakeProjects) {
+		p.assigned = map[string][]agents.WorkItem{
+			"fox": {
+				{ID: uuid.NewString(), QualifiedID: "qits-7020", Status: "IMPLEMENTING", Archetype: "TICKET", ProjectSlug: "qits",
+					Assignee: ptr("fox"), AssigneeType: ptr("AGENT"), AssigneeID: ptr(oldID.String())},
+			},
+		}
+	})
+
+	if _, err := r.svc.TransitionAdhoc(context.Background(), agents.AdhocPerson(alice), "fox", nil, "decommission", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	r.pass()
+	r.works()
+	r.ends()
+	r.pass()
+
+	oldView, err := r.svc.Get(context.Background(), oldID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldView.State != apigen.AgentStateRemoved || oldView.Transition == nil ||
+		oldView.Transition.Status != apigen.AgentTransitionStatusCompleted ||
+		oldView.Transition.ReplacementAgentID != "" {
+		t.Fatalf("unexpected decommission result: state=%s transition=%+v", oldView.State, oldView.Transition)
+	}
+	if calls := r.projects.reassignments(); len(calls) != 0 {
+		t.Fatalf("handover-only decommission should not reassign work, got %+v", calls)
 	}
 }

@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"slices"
@@ -598,6 +599,19 @@ func (s *Service) finishTransition(ctx context.Context, a store.AgentWorktree, t
 		tr.ReplacementAgentID = &repl.ID
 	}
 
+	// 2.5. Reassign open work items held by the departing agent to the replacement in qits-projects
+	// BEFORE removing the old agent, otherwise EndedAgentsConsumer unassigns them on AgentRemoved (qits-6036).
+	if tr.ReplacementAgentID != nil {
+		if err := s.transferAdhocWork(ctx, a, *tr.ReplacementAgentID); err != nil {
+			if why := s.transitionAwayTooLong(a.ID, now, "could not transfer assigned work items to replacement agent: "+err.Error()); why != "" {
+				return s.failTransition(ctx, a.ID, why)
+			}
+			s.log().Warn("retrying ad-hoc work transfer before removing old agent", "agent", a.ID, "replacement", *tr.ReplacementAgentID, "error", err)
+			return nil
+		}
+		s.transitionAnswers(a.ID)
+	}
+
 	// 3. Remove the old ad-hoc agent (workspace stays alive when replacement exists).
 	stopped := false
 	if s.daemonLive(w.ID) {
@@ -723,6 +737,50 @@ func (s *Service) spawnAdhocReplacement(ctx context.Context, old store.AgentWork
 	}
 	s.settled(ctx, repl)
 	return repl, nil
+}
+
+// transferAdhocWork reassigns every open work item currently held by old in qits-projects
+// to replID so that removing old (which emits AgentRemoved/DISCARDED) does not cause
+// qits-projects' EndedAgentsConsumer to unassign them (qits-6036).
+func (s *Service) transferAdhocWork(ctx context.Context, old store.AgentWorktree, replID uuid.UUID) error {
+	if s.Projects == nil {
+		return nil
+	}
+	proj := strings.TrimSpace(deref(old.ProjectSlug))
+	name := strings.TrimSpace(deref(old.AgentName))
+	var (
+		items []WorkItem
+		err   error
+	)
+	if proj != "" && name != "" {
+		items, err = s.Projects.ListAssignedWork(ctx, proj, old.ID, name)
+	} else {
+		items, err = s.Projects.ListHeldWork(ctx, old.ID)
+	}
+	if err != nil {
+		return err
+	}
+	transferred := 0
+	for _, item := range items {
+		if atAnEnd(item.Status) {
+			continue
+		}
+		ref := cmp.Or(strings.TrimSpace(item.QualifiedID), strings.TrimSpace(item.ID))
+		if ref == "" {
+			continue
+		}
+		hasID := item.AssigneeID != nil && strings.TrimSpace(*item.AssigneeID) != ""
+		if err := s.Projects.ReassignWork(ctx, ref, old.ID, name, hasID, replID); err != nil {
+			return err
+		}
+		transferred++
+	}
+	if transferred > 0 {
+		s.log().Info("transferred open work items to replacement ad-hoc agent",
+			"agent", old.ID, "replacement", replID, "count", transferred)
+		s.syncStandingAgentByID(ctx, replID)
+	}
+	return nil
 }
 
 func (s *Service) failTransition(ctx context.Context, id uuid.UUID, reason string) error {
