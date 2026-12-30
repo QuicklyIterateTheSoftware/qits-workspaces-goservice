@@ -171,6 +171,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	agentsSvc.Branches = mirrorBranches{mirrors: d.Branches.Mirrors}
 	agentsSvc.Sessions = sessionRestore{store: transcripts, daemons: d.Daemons.Client}
 	agentsSvc.Handovers = newTranscriptHandovers(pool, transcripts)
+	agentsSvc.HandoverSettle = 5 * time.Second
 	agentsSvc.Memory = memory
 	life.BeforeEnd = memory.BeforeEnd
 	agentsSvc.Run(sweepCtx)
