@@ -117,26 +117,27 @@ type AgentDto struct {
 	// asks it to bring its items to VERIFIED. It is sent once the agent has been idle for a
 	// while, if an item can go on then. Left out when none is due, and until the time for the
 	// next one after a goal.
-	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
-	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
-	Removal        *AgentRemoval  `json:"removal,omitempty"`
-	TokenRenewal   *TokenRenewal  `json:"tokenRenewal,omitempty"`
-	LastActivityAt *time.Time     `json:"lastActivityAt"`
-	CreatedAt      Instant        `json:"createdAt"`
-	ObsoleteAt     *time.Time     `json:"obsoleteAt"`
-	RemovedAt      *time.Time     `json:"removedAt"`
-	StartRefusal   *string        `json:"startRefusal"`
-	StartRefusedAt *time.Time     `json:"startRefusedAt"`
-	Waits          []WaitView     `json:"waits"`
-	Attention      *Attention     `json:"attention"`
-	BlockedAt      *time.Time     `json:"blockedAt"`
-	DeskAskedAt    *time.Time     `json:"deskAskedAt"`
-	Phase          *AgentPhase    `json:"phase"`
-	PhaseSince     *time.Time     `json:"phaseSince"`
-	PhaseDetail    *string        `json:"phaseDetail"`
-	Slot           AgentSlot      `json:"slot"`
-	Kind           AgentKind      `json:"kind,omitzero"`
-	Name           string         `json:"name,omitempty"`
+	GoalDueSince   *time.Time       `json:"goalDueSince,omitempty"`
+	WaitsForQuota  *WaitsForQuota   `json:"waitsForQuota,omitempty"`
+	Removal        *AgentRemoval    `json:"removal,omitempty"`
+	Transition     *AgentTransition `json:"transition,omitempty"`
+	TokenRenewal   *TokenRenewal    `json:"tokenRenewal,omitempty"`
+	LastActivityAt *time.Time       `json:"lastActivityAt"`
+	CreatedAt      Instant          `json:"createdAt"`
+	ObsoleteAt     *time.Time       `json:"obsoleteAt"`
+	RemovedAt      *time.Time       `json:"removedAt"`
+	StartRefusal   *string          `json:"startRefusal"`
+	StartRefusedAt *time.Time       `json:"startRefusedAt"`
+	Waits          []WaitView       `json:"waits"`
+	Attention      *Attention       `json:"attention"`
+	BlockedAt      *time.Time       `json:"blockedAt"`
+	DeskAskedAt    *time.Time       `json:"deskAskedAt"`
+	Phase          *AgentPhase      `json:"phase"`
+	PhaseSince     *time.Time       `json:"phaseSince"`
+	PhaseDetail    *string          `json:"phaseDetail"`
+	Slot           AgentSlot        `json:"slot"`
+	Kind           AgentKind        `json:"kind,omitzero"`
+	Name           string           `json:"name,omitempty"`
 	// What to show an ad-hoc agent as: `Ad hoc 1`, or its name when a person gave it. The number
 	// is the agent's until it is removed, and another agent may get it then. Everything that
 	// names an agent to the platform takes `name`. Left out for any other agent.
@@ -217,26 +218,27 @@ type AdhocAgentDto struct {
 	// asks it to bring its items to VERIFIED. It is sent once the agent has been idle for a
 	// while, if an item can go on then. Left out when none is due, and until the time for the
 	// next one after a goal.
-	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
-	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
-	Removal        *AgentRemoval  `json:"removal,omitempty"`
-	TokenRenewal   *TokenRenewal  `json:"tokenRenewal,omitempty"`
-	LastActivityAt *time.Time     `json:"lastActivityAt"`
-	CreatedAt      Instant        `json:"createdAt"`
-	ObsoleteAt     *time.Time     `json:"obsoleteAt"`
-	RemovedAt      *time.Time     `json:"removedAt"`
-	StartRefusal   *string        `json:"startRefusal"`
-	StartRefusedAt *time.Time     `json:"startRefusedAt"`
-	Waits          []WaitView     `json:"waits"`
-	Attention      *Attention     `json:"attention"`
-	BlockedAt      *time.Time     `json:"blockedAt"`
-	DeskAskedAt    *time.Time     `json:"deskAskedAt"`
-	Phase          *AgentPhase    `json:"phase"`
-	PhaseSince     *time.Time     `json:"phaseSince"`
-	PhaseDetail    *string        `json:"phaseDetail"`
-	Slot           AgentSlot      `json:"slot"`
-	Kind           AgentKind      `json:"kind,omitzero"`
-	Name           string         `json:"name,omitempty"`
+	GoalDueSince   *time.Time       `json:"goalDueSince,omitempty"`
+	WaitsForQuota  *WaitsForQuota   `json:"waitsForQuota,omitempty"`
+	Removal        *AgentRemoval    `json:"removal,omitempty"`
+	Transition     *AgentTransition `json:"transition,omitempty"`
+	TokenRenewal   *TokenRenewal    `json:"tokenRenewal,omitempty"`
+	LastActivityAt *time.Time       `json:"lastActivityAt"`
+	CreatedAt      Instant          `json:"createdAt"`
+	ObsoleteAt     *time.Time       `json:"obsoleteAt"`
+	RemovedAt      *time.Time       `json:"removedAt"`
+	StartRefusal   *string          `json:"startRefusal"`
+	StartRefusedAt *time.Time       `json:"startRefusedAt"`
+	Waits          []WaitView       `json:"waits"`
+	Attention      *Attention       `json:"attention"`
+	BlockedAt      *time.Time       `json:"blockedAt"`
+	DeskAskedAt    *time.Time       `json:"deskAskedAt"`
+	Phase          *AgentPhase      `json:"phase"`
+	PhaseSince     *time.Time       `json:"phaseSince"`
+	PhaseDetail    *string          `json:"phaseDetail"`
+	Slot           AgentSlot        `json:"slot"`
+	Kind           AgentKind        `json:"kind,omitzero"`
+	Name           string           `json:"name,omitempty"`
 	// What to show an ad-hoc agent as: `Ad hoc 1`, or its name when a person gave it. The number
 	// is the agent's until it is removed, and another agent may get it then. Everything that
 	// names an agent to the platform takes `name`. Left out for any other agent.
@@ -460,6 +462,85 @@ type AgentRemoval struct {
 	AskedAt Instant `json:"askedAt"`
 	// Why the agent stayed, in words: the removal is over. Left out while it goes on.
 	KeptBecause string `json:"keptBecause,omitempty"`
+}
+
+// AgentTransitionStatus is the document's schema.
+type AgentTransitionStatus struct{ isAgentTransitionStatus string }
+
+// The values of AgentTransitionStatus. There are no others: the zero AgentTransitionStatus is no value, and is not written.
+var (
+	AgentTransitionStatusHandover  = AgentTransitionStatus{"HANDOVER"}
+	AgentTransitionStatusReplacing = AgentTransitionStatus{"REPLACING"}
+	AgentTransitionStatusCompleted = AgentTransitionStatus{"COMPLETED"}
+	AgentTransitionStatusFailed    = AgentTransitionStatus{"FAILED"}
+	AgentTransitionStatusCancelled = AgentTransitionStatus{"CANCELLED"}
+)
+
+// ParseAgentTransitionStatus is the AgentTransitionStatus that s names, or an *apicall.EnumError.
+func ParseAgentTransitionStatus(s string) (AgentTransitionStatus, error) {
+	switch s {
+	case "HANDOVER":
+		return AgentTransitionStatusHandover, nil
+	case "REPLACING":
+		return AgentTransitionStatusReplacing, nil
+	case "COMPLETED":
+		return AgentTransitionStatusCompleted, nil
+	case "FAILED":
+		return AgentTransitionStatusFailed, nil
+	case "CANCELLED":
+		return AgentTransitionStatusCancelled, nil
+	}
+	return AgentTransitionStatus{}, &apicall.EnumError{Enum: "AgentTransitionStatus", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero AgentTransitionStatus.
+func (e AgentTransitionStatus) String() string { return e.isAgentTransitionStatus }
+
+// IsZero reports whether e is no value.
+func (e AgentTransitionStatus) IsZero() bool { return e == AgentTransitionStatus{} }
+
+// MarshalText refuses the zero AgentTransitionStatus.
+func (e AgentTransitionStatus) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "AgentTransitionStatus"}
+	}
+	return []byte(e.isAgentTransitionStatus), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *AgentTransitionStatus) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseAgentTransitionStatus(string(text))
+	return err
+}
+
+// AgentTransition: A harness transition or handover-only decommission of an ad-hoc agent.
+// Left out when none was asked for.
+type AgentTransition struct {
+	// The target harness of the replacement agent. Left out for a handover-only decommission.
+	TargetHarness AgentHarness          `json:"targetHarness,omitzero"`
+	Status        AgentTransitionStatus `json:"status"`
+	RequestedAt   Instant               `json:"requestedAt"`
+	RequestedBy   string                `json:"requestedBy"`
+	// Why the transition was asked for. Left out when none was given.
+	Reason string `json:"reason,omitempty"`
+	// True when started by the automatic weekly-quota sweep.
+	Automatic bool `json:"automatic"`
+	// The agent's final structured handover message, persisted once captured.
+	Handover   string   `json:"handover,omitempty"`
+	HandoverAt *Instant `json:"handoverAt,omitempty"`
+	// The UUID of the replacement ad-hoc agent created in the same workspace, once spawned.
+	ReplacementAgentID string `json:"replacementAgentId,omitempty"`
+	// Why the transition failed, when status is FAILED.
+	FailureReason string   `json:"failureReason,omitempty"`
+	CompletedAt   *Instant `json:"completedAt,omitempty"`
+}
+
+// TransitionAdhocAgentRequest: Starts a harness transition (when harness is set) or a
+// handover-only decommission (when harness is omitted or null).
+type TransitionAdhocAgentRequest struct {
+	Harness *AgentHarness `json:"harness"`
+	// Optional reason for the transition or handover.
+	Reason string `json:"reason,omitempty"`
 }
 
 // AskedAdhocRemoval: One of the two: the agent is removed, or it was told to resolve what it
@@ -1919,26 +2000,27 @@ type RenewedToken struct {
 	// asks it to bring its items to VERIFIED. It is sent once the agent has been idle for a
 	// while, if an item can go on then. Left out when none is due, and until the time for the
 	// next one after a goal.
-	GoalDueSince   *time.Time     `json:"goalDueSince,omitempty"`
-	WaitsForQuota  *WaitsForQuota `json:"waitsForQuota,omitempty"`
-	Removal        *AgentRemoval  `json:"removal,omitempty"`
-	TokenRenewal   *TokenRenewal  `json:"tokenRenewal,omitempty"`
-	LastActivityAt *time.Time     `json:"lastActivityAt"`
-	CreatedAt      Instant        `json:"createdAt"`
-	ObsoleteAt     *time.Time     `json:"obsoleteAt"`
-	RemovedAt      *time.Time     `json:"removedAt"`
-	StartRefusal   *string        `json:"startRefusal"`
-	StartRefusedAt *time.Time     `json:"startRefusedAt"`
-	Waits          []WaitView     `json:"waits"`
-	Attention      *Attention     `json:"attention"`
-	BlockedAt      *time.Time     `json:"blockedAt"`
-	DeskAskedAt    *time.Time     `json:"deskAskedAt"`
-	Phase          *AgentPhase    `json:"phase"`
-	PhaseSince     *time.Time     `json:"phaseSince"`
-	PhaseDetail    *string        `json:"phaseDetail"`
-	Slot           AgentSlot      `json:"slot"`
-	Kind           AgentKind      `json:"kind,omitzero"`
-	Name           string         `json:"name,omitempty"`
+	GoalDueSince   *time.Time       `json:"goalDueSince,omitempty"`
+	WaitsForQuota  *WaitsForQuota   `json:"waitsForQuota,omitempty"`
+	Removal        *AgentRemoval    `json:"removal,omitempty"`
+	Transition     *AgentTransition `json:"transition,omitempty"`
+	TokenRenewal   *TokenRenewal    `json:"tokenRenewal,omitempty"`
+	LastActivityAt *time.Time       `json:"lastActivityAt"`
+	CreatedAt      Instant          `json:"createdAt"`
+	ObsoleteAt     *time.Time       `json:"obsoleteAt"`
+	RemovedAt      *time.Time       `json:"removedAt"`
+	StartRefusal   *string          `json:"startRefusal"`
+	StartRefusedAt *time.Time       `json:"startRefusedAt"`
+	Waits          []WaitView       `json:"waits"`
+	Attention      *Attention       `json:"attention"`
+	BlockedAt      *time.Time       `json:"blockedAt"`
+	DeskAskedAt    *time.Time       `json:"deskAskedAt"`
+	Phase          *AgentPhase      `json:"phase"`
+	PhaseSince     *time.Time       `json:"phaseSince"`
+	PhaseDetail    *string          `json:"phaseDetail"`
+	Slot           AgentSlot        `json:"slot"`
+	Kind           AgentKind        `json:"kind,omitzero"`
+	Name           string           `json:"name,omitempty"`
 	// What to show an ad-hoc agent as: `Ad hoc 1`, or its name when a person gave it. The number
 	// is the agent's until it is removed, and another agent may get it then. Everything that
 	// names an agent to the platform takes `name`. Left out for any other agent.
@@ -3454,6 +3536,122 @@ func KeepAdhocAgent401() KeepAdhocAgentAnswer { return KeepAdhocAgentAnswer{apic
 // asks for itself. AGENT_REMOVED: nothing of it was left, and it is being removed now.
 func KeepAdhocAgent409(body APIError) KeepAdhocAgentAnswer {
 	return KeepAdhocAgentAnswer{apicall.JSON(409, body)}
+}
+
+// OpTransitionAdhocAgent is the operation transitionAdhocAgent.
+var OpTransitionAdhocAgent = apicall.Operation{ID: "transitionAdhocAgent", Pattern: "POST /workspaces/api/adhoc/agents/{id}/transition"}
+
+// TransitionAdhocAgentCall is a call of transitionAdhocAgent.
+type TransitionAdhocAgentCall struct{ isTransitionAdhocAgentCall apicall.Call }
+
+// ID is the path parameter id. The agent, by its id or its name.
+func (c TransitionAdhocAgentCall) ID() string { return c.isTransitionAdhocAgentCall.Text("path", "id") }
+
+// Body is the call's body, of at most limit bytes.
+func (c TransitionAdhocAgentCall) Body(limit int64) (*TransitionAdhocAgentRequest, error) {
+	return apicall.OptionalBody[TransitionAdhocAgentRequest](c.isTransitionAdhocAgentCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c TransitionAdhocAgentCall) ContentType() string {
+	return c.isTransitionAdhocAgentCall.ContentType()
+}
+
+// TransitionAdhocAgentAnswer is an answer of transitionAdhocAgent. Only the functions below make one.
+type TransitionAdhocAgentAnswer struct{ isTransitionAdhocAgentAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a TransitionAdhocAgentAnswer) With(name, value string) TransitionAdhocAgentAnswer {
+	return TransitionAdhocAgentAnswer{a.isTransitionAdhocAgentAnswer.With(name, value)}
+}
+
+// TransitionAdhocAgent200 answers 200. The transition or handover-only decommission has
+// started.
+func TransitionAdhocAgent200(body AdhocAgentDto) TransitionAdhocAgentAnswer {
+	return TransitionAdhocAgentAnswer{apicall.JSON(200, body)}
+}
+
+// TransitionAdhocAgent400 answers 400. Invalid harness.
+func TransitionAdhocAgent400(body APIError) TransitionAdhocAgentAnswer {
+	return TransitionAdhocAgentAnswer{apicall.JSON(400, body)}
+}
+
+// TransitionAdhocAgent404 answers 404. No such ad-hoc agent.
+func TransitionAdhocAgent404(body APIError) TransitionAdhocAgentAnswer {
+	return TransitionAdhocAgentAnswer{apicall.JSON(404, body)}
+}
+
+// TransitionAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: neither a person's own sign-in nor
+// an admin agent. ADHOC_NOT_LEADER: another person leads it. ADHOC_OTHER_WORKSPACE: an admin
+// agent asks for one outside its own workspace. ADHOC_ADMIN_ONLY: an admin agent, and its
+// leader no longer has qits:admin.
+func TransitionAdhocAgent403(body APIError) TransitionAdhocAgentAnswer {
+	return TransitionAdhocAgentAnswer{apicall.JSON(403, body)}
+}
+
+// TransitionAdhocAgent401 answers 401. Not Authorized
+func TransitionAdhocAgent401() TransitionAdhocAgentAnswer {
+	return TransitionAdhocAgentAnswer{apicall.Empty(401)}
+}
+
+// TransitionAdhocAgent409 answers 409. ADHOC_SAME_HARNESS: target harness matches the agent's
+// current harness. ADHOC_CANNOT_TRANSITION: agent is stopped, waits for quota, is already
+// removing or transitioning, or its workspace is not running. ADHOC_ITSELF: an admin agent
+// asks for itself. AGENT_REMOVED: the agent is being removed.
+func TransitionAdhocAgent409(body APIError) TransitionAdhocAgentAnswer {
+	return TransitionAdhocAgentAnswer{apicall.JSON(409, body)}
+}
+
+// TransitionAdhocAgent413 answers 413. Request body is too large.
+func TransitionAdhocAgent413(body APIError) TransitionAdhocAgentAnswer {
+	return TransitionAdhocAgentAnswer{apicall.JSON(413, body)}
+}
+
+// OpCancelAdhocTransition is the operation cancelAdhocTransition.
+var OpCancelAdhocTransition = apicall.Operation{ID: "cancelAdhocTransition", Pattern: "DELETE /workspaces/api/adhoc/agents/{id}/transition"}
+
+// CancelAdhocTransitionCall is a call of cancelAdhocTransition.
+type CancelAdhocTransitionCall struct{ isCancelAdhocTransitionCall apicall.Call }
+
+// ID is the path parameter id. The agent, by its id or its name.
+func (c CancelAdhocTransitionCall) ID() string {
+	return c.isCancelAdhocTransitionCall.Text("path", "id")
+}
+
+// CancelAdhocTransitionAnswer is an answer of cancelAdhocTransition. Only the functions below make one.
+type CancelAdhocTransitionAnswer struct{ isCancelAdhocTransitionAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a CancelAdhocTransitionAnswer) With(name, value string) CancelAdhocTransitionAnswer {
+	return CancelAdhocTransitionAnswer{a.isCancelAdhocTransitionAnswer.With(name, value)}
+}
+
+// CancelAdhocTransition200 answers 200. The transition is cancelled and the agent stays.
+func CancelAdhocTransition200(body AdhocAgentDto) CancelAdhocTransitionAnswer {
+	return CancelAdhocTransitionAnswer{apicall.JSON(200, body)}
+}
+
+// CancelAdhocTransition404 answers 404. No such ad-hoc agent.
+func CancelAdhocTransition404(body APIError) CancelAdhocTransitionAnswer {
+	return CancelAdhocTransitionAnswer{apicall.JSON(404, body)}
+}
+
+// CancelAdhocTransition403 answers 403. ADHOC_PERSON_ONLY: neither a person's own sign-in nor
+// an admin agent. ADHOC_NOT_LEADER: another person leads it. ADHOC_OTHER_WORKSPACE: an admin
+// agent asks for one outside its own workspace.
+func CancelAdhocTransition403(body APIError) CancelAdhocTransitionAnswer {
+	return CancelAdhocTransitionAnswer{apicall.JSON(403, body)}
+}
+
+// CancelAdhocTransition401 answers 401. Not Authorized
+func CancelAdhocTransition401() CancelAdhocTransitionAnswer {
+	return CancelAdhocTransitionAnswer{apicall.Empty(401)}
+}
+
+// CancelAdhocTransition409 answers 409. The name names several agents. ADHOC_ITSELF: an admin
+// agent asks for itself. AGENT_REMOVED: replacement has already begun.
+func CancelAdhocTransition409(body APIError) CancelAdhocTransitionAnswer {
+	return CancelAdhocTransitionAnswer{apicall.JSON(409, body)}
 }
 
 // OpStartAdhocAgent is the operation startAdhocAgent.
@@ -8047,6 +8245,12 @@ type AdhocControllerEndpoints interface {
 	// KeepAdhocAgent answers DELETE /workspaces/api/adhoc/agents/{id}/removal.
 	// Call off the removal of an ad-hoc agent
 	KeepAdhocAgent(ctx context.Context, call KeepAdhocAgentCall) (KeepAdhocAgentAnswer, error)
+	// TransitionAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/transition.
+	// Transition an ad-hoc agent to another harness, or run a handover-only decommission
+	TransitionAdhocAgent(ctx context.Context, call TransitionAdhocAgentCall) (TransitionAdhocAgentAnswer, error)
+	// CancelAdhocTransition answers DELETE /workspaces/api/adhoc/agents/{id}/transition.
+	// Cancel an in-progress ad-hoc agent transition
+	CancelAdhocTransition(ctx context.Context, call CancelAdhocTransitionCall) (CancelAdhocTransitionAnswer, error)
 	// StartAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/start.
 	// Start an ad-hoc agent again
 	StartAdhocAgent(ctx context.Context, call StartAdhocAgentCall) (StartAdhocAgentAnswer, error)
@@ -8093,6 +8297,14 @@ func RegisterAdhocController(mux apicall.Mux, h AdhocControllerEndpoints, gate a
 	mux.Handle(OpKeepAdhocAgent.Pattern, gate(OpKeepAdhocAgent, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.KeepAdhocAgent(ctx, KeepAdhocAgentCall{c})
 		return a.isKeepAdhocAgentAnswer, err
+	}, options...)))
+	mux.Handle(OpTransitionAdhocAgent.Pattern, gate(OpTransitionAdhocAgent, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.TransitionAdhocAgent(ctx, TransitionAdhocAgentCall{c})
+		return a.isTransitionAdhocAgentAnswer, err
+	}, options...)))
+	mux.Handle(OpCancelAdhocTransition.Pattern, gate(OpCancelAdhocTransition, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.CancelAdhocTransition(ctx, CancelAdhocTransitionCall{c})
+		return a.isCancelAdhocTransitionAnswer, err
 	}, options...)))
 	mux.Handle(OpStartAdhocAgent.Pattern, gate(OpStartAdhocAgent, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.StartAdhocAgent(ctx, StartAdhocAgentCall{c})

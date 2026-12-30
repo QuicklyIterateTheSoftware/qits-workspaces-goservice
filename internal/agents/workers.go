@@ -64,6 +64,16 @@ const WorkerHandoverText = "You are being ended, and another agent takes your wo
 	"one item belongs in your memory files. Do not give the items back. Cancel your open waits, stop your subagents once they " +
 	"have pushed, and end your turn when all of that is done."
 
+// agyCancelGoalHint is appended to closing/handover prompts for Antigravity, where the daemon cannot clear /goal (qits-5987).
+const agyCancelGoalHint = " If you have an active goal, cancel it (do not complete it) once handover is done, then end your turn."
+
+func workerHandoverText(harness string) string {
+	if harness == apigen.AgentHarnessAgy.String() {
+		return WorkerHandoverText + agyCancelGoalHint
+	}
+	return WorkerHandoverText
+}
+
 // workerLeftoverText tells an ending worker what its worktrees still hold.
 func workerLeftoverText(what string) string {
 	return "You are being ended, but you cannot go yet. " + what + " Push it to the branch of its item, or remove it if nobody " +
@@ -567,7 +577,7 @@ func (s *Service) tendWorker(ctx context.Context, w store.Worker) error {
 			return s.holdWorker(ctx, w, cmp.Or(deref(a.StartRefusal), "It has not taken yet what it was told last."))
 		case w.ToldAt == nil || (a.StartedAt != nil && a.StartedAt.After(*w.ToldAt)):
 			// Also when its harness was started again since: a turn that died with the last one is not taken up.
-			return s.tellWorker(ctx, w, WorkerHandoverText, nil, "It was told to hand its items over.")
+			return s.tellWorker(ctx, w, workerHandoverText(a.Harness), nil, "It was told to hand its items over.")
 		case !idleAfter(a, *w.ToldAt, now):
 			return s.holdWorker(ctx, w, "It is still at work on what it was told for its end.")
 		}
