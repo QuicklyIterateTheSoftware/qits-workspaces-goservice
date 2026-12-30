@@ -710,6 +710,16 @@ func TestTheMemoryIssueAdvisesWhatHelps(t *testing.T) {
 		"node, others too little": {[]int{50}, 0, func(e *lt.Env) { ours(e, "c1", 300); service(e, nas, 38000) }, "node nas", notEnough, false},
 		"node, others enough":     {[]int{50}, 0, func(e *lt.Env) { ours(e, "c1", 6000); service(e, nas, 33000) }, "node nas", stop, true},
 
+		// The node gave away more than it has: what is missing comes first.
+		"node given away twice, others too little":     {[]int{50}, 0, func(e *lt.Env) { ours(e, "c1", 4000); service(e, nas, 39000) }, "node nas", notEnough, false},
+		"node given away twice, more than others have": {[]int{50}, 0, func(e *lt.Env) { ours(e, "c1", 4000); service(e, nas, 45000) }, "node nas", notEnough, false},
+		"node full, others enough":                     {[]int{50}, 0, func(e *lt.Env) { ours(e, "c1", 6000); service(e, nas, 34000) }, "node nas", stop, true},
+		"node full, nodes-control tells no more": {[]int{50}, 0, func(e *lt.Env) {
+			share(e, func(s *lt.Share) { s.FreeOnly = true })
+			ours(e, "c1", 6000)
+			service(e, nas, 34000)
+		}, "node nas", unknown, true},
+
 		"refused by nodes-control, others nothing": {[]int{50}, 0, refuses, "node nas", unknown, false},
 		"refused by nodes-control, others enough":  {[]int{50}, 0, func(e *lt.Env) { refuses(e); ours(e, "c1", 6000) }, "node nas", unknown, false},
 

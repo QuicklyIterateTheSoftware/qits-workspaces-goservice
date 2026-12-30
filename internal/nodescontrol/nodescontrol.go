@@ -312,8 +312,21 @@ type Resources struct {
 
 // ContainerMemory is a node's memory for containers (MemoryForContainers).
 type ContainerMemory struct {
-	// FreeBytes is what a new container can have there, whoever asks.
+	// FreeBytes is what a new container can have there, whoever asks. It is never below 0.
 	FreeBytes int64 `json:"freeBytes"`
+	// UsableBytes is what containers may use, LimitsBytes the limits of those there, and OthersBytes what everything else there uses.
+	// Each is nil when it is not told.
+	UsableBytes *int64 `json:"usableBytes"`
+	LimitsBytes *int64 `json:"limitsBytes"`
+	OthersBytes *int64 `json:"othersBytes"`
+}
+
+// Balance is FreeBytes, but below 0 on a node that gave away more than it has. ok is false when it is not told.
+func (m *ContainerMemory) Balance() (bytes int64, ok bool) {
+	if m == nil || m.UsableBytes == nil || m.LimitsBytes == nil || m.OthersBytes == nil {
+		return 0, false
+	}
+	return *m.UsableBytes - *m.LimitsBytes - *m.OthersBytes, true
 }
 
 // PutContainer requests container id, or changes its request (PUT
