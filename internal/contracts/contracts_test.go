@@ -341,7 +341,7 @@ func lookbackPact(t *testing.T) contracts.ConsumerPact {
 // The calls the lifecycle makes through the leases client (qits-3341).
 var leaseCalls = []leasepact.Call{
 	leasepact.CreateLease, leasepact.GetLease, leasepact.EndLease, leasepact.ListLeases,
-	leasepact.RefreshLease, leasepact.PurgeWorkVolume, leasepact.ListTargets, leasepact.TargetCapacity,
+	leasepact.RefreshLease, leasepact.PurgeWorkVolume, leasepact.TargetCapacity,
 }
 
 // endReads is what Stop and Delete read of an ended lease: its id and state.
@@ -357,7 +357,6 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 		remove    = contracts.OnOperation("deleteWorkspaceContainer")
 		reconcile = contracts.OnSchedule("TargetLeaseEvents.reconcile")
 		sweep     = contracts.OnSchedule("StaleResolverSweep.sweep")
-		logins    = contracts.OnSchedule("TargetLoginEvents.reconcile")
 	)
 	p := leasepact.Pact(t, systemgoldenmasters.FS,
 		leasepact.Row{Trigger: start, State: leasepact.QueuedWorkspaceLease, Call: leasepact.CreateLease},
@@ -375,7 +374,6 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 		leasepact.Row{Trigger: remove, State: leasepact.NoSuchWorkVolume, Call: leasepact.PurgeWorkVolume},
 		leasepact.Row{Trigger: sweep, State: leasepact.RunningWorkspaceLease, Call: leasepact.ListLeases},
 		leasepact.Row{Trigger: sweep, State: leasepact.RunningWorkspaceLease, Call: leasepact.RefreshLease},
-		leasepact.Row{Trigger: logins, State: leasepact.DeclaredTarget, Call: leasepact.ListTargets},
 		// The lease targets' part of the desk's capacity (qits-5341).
 		leasepact.Row{Trigger: contracts.OnOperation("getWorkspaceCapacity"), State: leasepact.ConnectedTargetWithLeases, Call: leasepact.TargetCapacity},
 	)

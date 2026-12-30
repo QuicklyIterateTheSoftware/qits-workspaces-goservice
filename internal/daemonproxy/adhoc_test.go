@@ -25,6 +25,7 @@ func (f *fixture) adhocSlot(leader, subject string) int64 {
 	f.exec(`update workspace set commissioned_token_id = 'token', commissioned_token_subject = $2, daemon_api_token = $3 where id = $1`,
 		w.ID, subject, ownSecret)
 	f.subjects[w.ID] = subject
+	f.tokens[w.ID] = ownSecret
 	return w.ID
 }
 
@@ -80,9 +81,39 @@ func TestAPersonsMachineOpensForItsLeaderOnly(t *testing.T) {
 			t.Errorf("%s, the agent: %d %s", c.name, a.status, a.body)
 		}
 	}
-	for _, path := range []string{fmt.Sprintf("/workspaces/container/%d/terminal/commands/c-1", ws), fmt.Sprintf("/workspaces/agent/%s/terminal", agent)} {
+	for _, path := range []string{
+		fmt.Sprintf("/workspaces/container/%d/terminal/commands/c-1", ws),
+		fmt.Sprintf("/workspaces/agent/%s/terminal", agent),
+		fmt.Sprintf("/workspaces/agent/%s/audio", agent),
+	} {
 		if _, status, _ := f.dial(path, as("bob", nil, "qits:admin")); status != 403 {
-			t.Errorf("another admin's terminal at %s: %d", path, status)
+			t.Errorf("another admin's socket at %s: %d", path, status)
+		}
+	}
+	audioPath := fmt.Sprintf("/workspaces/agent/%s/audio", agent)
+	wantAudioURI := fmt.Sprintf("/workspaces/container/%d/audio/agent-worktrees/%s", ws, agent)
+	for _, allowed := range []struct{ name, bearer string }{
+		{"the leader", as("alice", nil, "qits:admin")},
+		{"the platform", f.system()},
+		{"the agent itself", as("tok-agent-fox", nil, "qits:agent")},
+	} {
+		conn, status, body := f.dial(audioPath, allowed.bearer)
+		if conn == nil {
+			t.Errorf("%s audio: %d %s", allowed.name, status, body)
+			continue
+		}
+		if got := read(t, conn); got != wantAudioURI {
+			t.Errorf("%s audio: daemon saw %s, want %s", allowed.name, got, wantAudioURI)
+		}
+	}
+	for _, denied := range []struct{ name, bearer string }{
+		{"the desk", as("desk", nil, "qits:desk")},
+		{"the desk admin", as("desk", nil, "qits:desk-admin")},
+		{"another agent", as("tok-agent-owl", nil, "qits:agent")},
+		{"a delegate of the leader", as("alice", map[string]any{"act": map[string]any{"sub": "svc"}}, "qits:admin")},
+	} {
+		if _, status, _ := f.dial(audioPath, denied.bearer); status != 403 {
+			t.Errorf("%s audio: %d, want 403", denied.name, status)
 		}
 	}
 }

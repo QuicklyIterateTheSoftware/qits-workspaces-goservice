@@ -11,7 +11,7 @@ import (
 // SetClock sets the service's clock, for the sweeps' ages.
 func SetClock(s *Service, now func() time.Time) { s.setClock(now) }
 
-// CleanCommand is the command that cleans up what ended, below root instead of /srv/qits/workspaces.
+// CleanCommand is the command that cleans up what ended, below root instead of workspacefill.Workspaces.
 func CleanCommand(root string, args ...string) []string {
 	return append([]string{"bash", "-c", strings.ReplaceAll(cleanScript, workspacefill.Workspaces, root), "qits-workspace-clean"}, args...)
 }

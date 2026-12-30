@@ -35,12 +35,14 @@ func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCrede
 		Confirm:       cfg.Lifecycle.LoginIssuesConfirm,
 		ExpiryWarning: cfg.Lifecycle.LoginIssuesExpiryWarning,
 	}, projects, egressClient, log)
+	targets := &lifecycle.TargetVolumeClient{URL: cfg.Lifecycle.SystemURL, HTTP: httpx.NewClient(tokens)}
 	svc := &lifecycle.Service{
 		Settings: cfg.Lifecycle,
 		DB:       pool,
 		Leases:   l,
 		// The lease targets' part of the desk's capacity (qits-5341).
 		SlotCapacity: l,
+		TargetNames:  targets,
 		Tokens: &lifecycle.TokenClient{IdpURL: auth.IdpURL(), ClientID: tokens.ClientID, ClientSecret: tokens.ClientSecret,
 			HTTP: httpx.NewClient(nil), Patience: cfg.Lifecycle.CommissionPatience, Log: log},
 		Repositories:        &lifecycle.RepositoryClient{URL: cfg.Git.HostURL, HTTP: httpx.NewClient(tokens), ProjectID: projects.ProjectID},
@@ -61,7 +63,6 @@ func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCrede
 		nc = nodescontrol.New(cfg.Lifecycle.NodesURL, tokens)
 		svc.Containers = nc
 		svc.Subject = tokens.ClientID // idp's subject of a service's token
-		targets := &lifecycle.TargetVolumeClient{URL: cfg.Lifecycle.SystemURL, HTTP: httpx.NewClient(tokens)}
 		svc.CredentialVolumes, svc.TargetReserves = targets, targets
 		svc.FillProjects, svc.ProjectID = projects.FillProjects, projects.ProjectID
 		svc.Issues = projects

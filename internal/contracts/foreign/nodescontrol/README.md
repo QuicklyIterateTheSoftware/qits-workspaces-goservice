@@ -1,7 +1,7 @@
 # nodes-control golden masters (copy)
 
-- Committed copy of nodes-control-goservice's golden masters, release `2026.1230.160517`
-  (module `qits.wohlben.eu/nodes-control-golden-masters` at v0.20261230.160517), project `nodes`.
+- Committed copy of nodes-control-goservice's golden masters, release `2026.1230.193018`
+  (module `qits.wohlben.eu/nodes-control-golden-masters` at v0.20261230.193018), project `nodes`.
 - A copy because no repository of the project qits may name a module of another
   project in go.mod (qits-5163).
 - nodes-control-goservice verifies this service's published pact in its own

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -100,7 +101,11 @@ func LeftDirectoryIssueText(d store.WorkspaceDirectory) string {
 	ended := deref(d.EndedDirectory)
 	where := ended
 	if d.MovedAt == nil && d.Directory != "" {
-		where = d.Directory + " (then " + ended + ")"
+		if strings.HasPrefix(ended, d.Directory+".") {
+			where = ended + " (not yet renamed)"
+		} else {
+			where = d.Directory + " (then " + ended + ")"
+		}
 	}
 	text := fmt.Sprintf("Workspace %d left node %s in maintenance. Old /workspace: %s. May hold unpushed work; kept 7 days after this notice.",
 		d.WorkspaceID, node, where)

@@ -29,10 +29,12 @@ type fixture struct {
 	pumped atomic.Int64
 	// subjects are the token subjects of the workspaces that hold one.
 	subjects map[int64]string
+	// tokens are the per-workspace daemon API tokens when different from the default.
+	tokens map[int64]string
 }
 
 func start(t *testing.T) *fixture {
-	return &fixture{t: t, env: testkit.Start(t), subjects: map[int64]string{}}
+	return &fixture{t: t, env: testkit.Start(t), subjects: map[int64]string{}, tokens: map[int64]string{}}
 }
 
 // slot inserts an ACTIVE workspace; with a subject it holds a token with that subject.
@@ -88,7 +90,7 @@ func (f *fixture) agent(workspace int64, runState, command, subject string) uuid
 
 // connect connects a fake daemon for the workspace, serving the echo API. A workspace holding a
 // token dials back with that token's bearer, as through the edge.
-func (f *fixture) connect(id int64) *daemontest.Daemon { return f.connectWith(id, f.api()) }
+func (f *fixture) connect(id int64) *daemontest.Daemon { return f.connectWith(id, f.api(id)) }
 
 func (f *fixture) connectWith(id int64, api http.Handler) *daemontest.Daemon {
 	f.t.Helper()
@@ -105,7 +107,11 @@ func (f *fixture) connectWith(id int64, api http.Handler) *daemontest.Daemon {
 // api is the fake daemon's API: it echoes the request it got; a WebSocket gets its path as the
 // first message and then echoes; ".../gone" refuses the upgrade; ".../flood" writes until it
 // is stopped.
-func (f *fixture) api() http.Handler {
+func (f *fixture) api(workspaceID int64) http.Handler {
+	wantToken := "qits-workspace-daemon"
+	if tok := f.tokens[workspaceID]; tok != "" {
+		wantToken = tok
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 			if strings.HasSuffix(r.URL.Path, "/gone") {
@@ -114,7 +120,7 @@ func (f *fixture) api() http.Handler {
 				_, _ = io.WriteString(w, `{"message":"No such command"}`)
 				return
 			}
-			if r.Header.Get("Authorization") != "Bearer qits-workspace-daemon" {
+			if r.Header.Get("Authorization") != "Bearer "+wantToken {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}

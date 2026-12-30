@@ -31,6 +31,7 @@ func TestAgentRoutesMapOntoTheDaemon(t *testing.T) {
 	for sub, want := range map[string]string{
 		"terminal?cols=80": base + "terminal/commands/c-1?cols=80",
 		"chat":             base + "chat/commands/c-1",
+		"audio":            base + "audio/agent-worktrees/" + agent.String(),
 	} {
 		conn, status, body := f.dial(at(sub), f.system())
 		if conn == nil {
@@ -67,12 +68,16 @@ func TestAgentRoutesFollowTheAgentsState(t *testing.T) {
 		t.Errorf("refinement: %d %s", r.status, r.body)
 	}
 	// The sockets need a running session, and the refusal names the run state.
-	if _, status, body := f.dial(at(parked, "terminal"), f.system()); status != 409 ||
-		body != `{"message":"The agent has no running session (runState STOPPED)"}`+"\n" {
-		t.Errorf("terminal of a stopped agent: %d %s", status, body)
+	for _, sub := range []string{"terminal", "audio"} {
+		if _, status, body := f.dial(at(parked, sub), f.system()); status != 409 ||
+			body != `{"message":"The agent has no running session (runState STOPPED)"}`+"\n" {
+			t.Errorf("%s of a stopped agent: %d %s", sub, status, body)
+		}
 	}
-	if _, status, _ := f.dial(at(noCommand, "chat"), f.system()); status != 409 {
-		t.Errorf("chat with no command: %d", status)
+	for _, sub := range []string{"chat", "audio"} {
+		if _, status, _ := f.dial(at(noCommand, sub), f.system()); status != 409 {
+			t.Errorf("%s with no command: %d", sub, status)
+		}
 	}
 	if r := f.do("GET", at(noCommand, "log"), f.system(), ""); r.status != 409 {
 		t.Errorf("log with no command: %d", r.status)
@@ -84,8 +89,10 @@ func TestAgentRoutesFollowTheAgentsState(t *testing.T) {
 			t.Errorf("%s of a queued agent: %d %s", sub, r.status, r.body)
 		}
 	}
-	if _, status, _ := f.dial(at(queued, "terminal"), f.system()); status != 409 {
-		t.Errorf("terminal of a queued agent: %d", status)
+	for _, sub := range []string{"terminal", "audio"} {
+		if _, status, _ := f.dial(at(queued, sub), f.system()); status != 409 {
+			t.Errorf("%s of a queued agent: %d", sub, status)
+		}
 	}
 	// An agent moved to another workspace is reached there.
 	if r := f.do("GET", at(relocated, "files"), f.system(), ""); r.status != 200 ||
@@ -102,7 +109,7 @@ func TestAgentRoutesRefuseWhatIsNoRoute(t *testing.T) {
 	removed := f.agent(ws, "STOPPED", "", "")
 	f.exec(`update agent_worktree set state = 'REMOVED' where id = $1`, removed)
 	at := func(sub string) string { return fmt.Sprintf("/workspaces/agent/%s/%s", agent, sub) }
-	for _, sub := range []string{"", "terminal", "chat", "commands", "files/", "files/a/../../x",
+	for _, sub := range []string{"", "terminal", "chat", "audio", "commands", "files/", "files/a/../../x",
 		"files/%2e%2e/x", "files/a%2F..%2F..%2Fx", "files/a%5C..", "logs"} {
 		if r := f.do("GET", at(sub), f.system(), ""); r.status != 404 || r.message() != "No such agent route" {
 			t.Errorf("%q: %d %s", sub, r.status, r.body)
@@ -166,13 +173,21 @@ func TestAgentCallers(t *testing.T) {
 			}
 		})
 	}
-	if conn, status, _ := f.dial(at(mine, "terminal"), agent("tok-agent-mine")); conn == nil {
-		t.Errorf("its own terminal: %d", status)
-	}
-	if _, status, _ := f.dial(at(mine, "terminal"), desk); status != 403 {
-		t.Errorf("the desk's terminal: %d", status)
-	}
-	if _, status, _ := f.dial(at(mine, "terminal"), ""); status != 401 {
-		t.Errorf("an anonymous terminal: %d", status)
+	for _, sub := range []string{"terminal", "audio"} {
+		if conn, status, _ := f.dial(at(mine, sub), agent("tok-agent-mine")); conn == nil {
+			t.Errorf("its own %s: %d", sub, status)
+		}
+		if _, status, _ := f.dial(at(other, sub), agent("tok-agent-mine")); status != 403 {
+			t.Errorf("another agent's %s: %d", sub, status)
+		}
+		if _, status, _ := f.dial(at(mine, sub), desk); status != 403 {
+			t.Errorf("the desk's %s: %d", sub, status)
+		}
+		if _, status, _ := f.dial(at(mine, sub), deskAdmin); status != 403 {
+			t.Errorf("the desk admin's %s: %d", sub, status)
+		}
+		if _, status, _ := f.dial(at(mine, sub), ""); status != 401 {
+			t.Errorf("an anonymous %s: %d", sub, status)
+		}
 	}
 }

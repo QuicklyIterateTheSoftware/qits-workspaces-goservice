@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
+	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
 	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
 	nodescontrolgm "qits.wohlben.eu/qits-workspaces-goservice/internal/contracts/foreign/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -39,20 +40,21 @@ var pullLogin = &nodescontrol.RegistryLogin{Username: "token", Password: "qits_t
 // internal/lifecycle/nodes.go), pinned to node unless it is "": the provider's states answer by the
 // container, and only the shape is this service's promise. 2048 MiB, as the states record, so a node
 // with Docker has the room.
+// Source-based directories (/workspace, /run/qits-node, sessions) are added by inDirectory for the
+// project-qits provider state because admin states have no caller project.
 func workspaceRequest(node string) nodescontrol.Request {
 	return nodescontrol.Request{
-		Consumer: lifecycle.Consumer, Reference: "ws-1", MemoryMb: 2048, Node: node,
+		Consumer: lifecycle.Consumer, Project: lifecycle.PlatformProject, Component: lifecycle.Consumer,
+		Reference: "ws-1", MemoryMb: 2048, Node: node,
 		Image: "registry.qits.example.test/qits/workspace:2026.1226.120000", RegistryLogin: pullLogin, User: "1000",
 		Environment: map[string]string{"CLAUDE_CONFIG_DIR": "/claude-home/.claude", "QITS_WORKSPACE_DAEMON_WORKSPACE_ID": "ws-1"},
 		Secrets:     map[string]string{"QITS_TOKEN": "qits_tok_contract"},
 		Restart:     &nodescontrol.Restart{Policy: "no"}, Init: true, SharedMemoryMb: 1024,
 		Volumes: []nodescontrol.Mount{{Name: "workspace", Path: "/workspace"}},
-		SharedVolumes: []nodescontrol.Mount{
-			{Name: "qits-system-runner-dot-claude-00000000", Path: "/claude-home"},
-			{Name: "qits-system-runner-m2-00000000", Path: "/caches/m2"},
-			{Name: "qits-system-runner-pnpm-00000000", Path: "/caches/pnpm"},
-			{Name: "qits-system-runner-node-git-00000000", Path: "/run/qits-node", ReadOnly: true},
-			{Name: "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000", Path: "/claude-home/.claude/projects", Subpath: ".claude/projects"},
+		Directories: []nodescontrol.Directory{
+			{Name: "dot-claude", Path: "/claude-home"},
+			{Name: "m2", Path: "/caches/m2", Cache: true},
+			{Name: "pnpm", Path: "/caches/pnpm", Cache: true},
 		},
 	}
 }
@@ -60,22 +62,33 @@ func workspaceRequest(node string) nodescontrol.Request {
 // prepareRequest is the preparation container before a start (prepareRequest in nodes.go).
 func prepareRequest(node string) nodescontrol.Request {
 	return nodescontrol.Request{
-		Consumer: lifecycle.Consumer, Reference: "ws-1 preparation", MemoryMb: 512, Node: node,
+		Consumer: lifecycle.Consumer, Project: lifecycle.PlatformProject, Component: lifecycle.Consumer,
+		Reference: "ws-1 preparation", MemoryMb: 512, Node: node,
 		Image: "registry.qits.example.test/qits/workspace:2026.1226.120000", RegistryLogin: pullLogin, Entrypoint: []string{"bash"},
 		Command: []string{"-c", "set -u", "qits-prepare", ".claude/projects"}, User: "1000",
 		Environment: map[string]string{"HOME": "/claude-home", "CLAUDE_CONFIG_DIR": "/claude-home/.claude"},
 		Restart:     &nodescontrol.Restart{Policy: "no"},
 		Job:         true,
-		SharedVolumes: []nodescontrol.Mount{
-			{Name: "qits-system-runner-dot-claude-00000000", Path: "/claude-home"},
-			{Name: "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000", Path: "/workspace"},
+		Directories: []nodescontrol.Directory{
+			{Name: "dot-claude", Path: "/claude-home"},
+			{Name: "sessions-00000000-0000-4000-8000-00000000000e", Path: "/workspace"},
 		},
 	}
 }
 
-// inDirectory is a workspace container's request whose /workspace is a directory of its node (qits-5400).
+// inDirectory is a workspace container's request whose /workspace, mirror routes and session
+// subdirectories are /srv directories of its node (qits-5400, qits-5999).
 func inDirectory(r nodescontrol.Request, source string) nodescontrol.Request {
-	r.Volumes, r.Directories = nil, []nodescontrol.Directory{{Source: source, Path: "/workspace"}}
+	r.Volumes = nil
+	r.Directories = append([]nodescontrol.Directory{
+		{Source: source, Path: "/workspace"},
+	}, r.Directories...)
+	if strings.HasPrefix(source, "/srv/qits/") {
+		r.Directories = append(r.Directories,
+			nodescontrol.Directory{Source: "/srv/qits/qits-mirror/node-git", Path: "/run/qits-node", ReadOnly: true, Create: true, Cache: true},
+			nodescontrol.Directory{Source: "/srv/qits/qits-workspaces/sessions-00000000-0000-4000-8000-00000000000e/.claude/projects", Path: "/claude-home/.claude/projects"},
+		)
+	}
 	return r
 }
 
@@ -85,9 +98,9 @@ func directoriesRequest(reference string, args ...string) nodescontrol.Request {
 	return nodescontrol.Request{
 		Consumer: lifecycle.Consumer, Reference: reference, MemoryMb: 1024,
 		Image: "registry.qits.example.test/qits/workspace:2026.1226.120000", RegistryLogin: pullLogin, Entrypoint: []string{"bash"},
-		Command: append([]string{"-c", "set -u"}, args...), User: "0", Environment: map[string]string{"HOME": "/root"},
+		Command: append([]string{"-c", "set -u"}, args...), User: "1000:1000",
 		Restart:     &nodescontrol.Restart{Policy: "no"},
-		Directories: []nodescontrol.Directory{{Source: "/srv/qits", Path: "/srv/qits"}},
+		Directories: []nodescontrol.Directory{{Source: workspacefill.Root, Path: workspacefill.Root}},
 		Job:         true,
 	}
 }
@@ -254,7 +267,7 @@ func nodesControlPact(t *testing.T) contracts.ConsumerPact {
 		// Both with a directory of the node: only a service of the project qits gets one below /srv/qits.
 		put(ofQits, "(the filling container)", "container", directoriesRequest("ws-1 filling", "qits-workspace-fill", "ws-1"), ""),
 		put(ofQits, "(a new workspace container, in the directory that was filled)", "container",
-			inDirectory(workspaceRequest(""), "/srv/qits/workspaces/ws-1"), ""),
+			inDirectory(workspaceRequest(""), workspacefill.Directory("ws-1")), ""),
 		put(notOfQits, "(a directory of another project)", "container", inDirectory(workspaceRequest(""), "/srv/other/data"), nodescontrol.CodeDirectoryRefused),
 		put(running, "(the same container again, with a new token)", "container", workspaceRequest("laptop"), ""),
 		put(running, "(renewing a running workspace container in place)", "container", renewRequest, ""),

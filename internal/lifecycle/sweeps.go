@@ -241,18 +241,10 @@ func (s *Service) ReconcileLogins(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	if s.Leases != nil {
-		if targets, err := s.Leases.ListTargets(ctx); err != nil {
+	if s.TargetNames != nil {
+		if names, err := s.TargetNames.TargetNames(ctx); err != nil {
 			s.log().Warn("could not list the targets; the next pass tries again", "error", err)
 		} else {
-			names := make(map[string]string, len(targets))
-			for _, t := range targets {
-				key := t.ID
-				if id := parseUUID(t.ID); id != nil {
-					key = id.String()
-				}
-				names[key] = t.Name
-			}
 			s.logins.setTargetNames(names)
 		}
 	}

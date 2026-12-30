@@ -47,6 +47,11 @@ type TargetReserves interface {
 	TargetReserves(ctx context.Context) ([]TargetReserve, error)
 }
 
+// TargetNames tells each qits-system target's name by its id. *TargetVolumeClient is one.
+type TargetNames interface {
+	TargetNames(ctx context.Context) (map[string]string, error)
+}
+
 // target is a target of qits-system's list, the fields this service reads.
 type target struct {
 	ID               string `json:"id"`
@@ -105,6 +110,23 @@ func (c *TargetVolumeClient) CredentialVolumes(ctx context.Context) (map[string]
 		}
 	}
 	return out, nil
+}
+
+// TargetNames are the targets' names by their ids.
+func (c *TargetVolumeClient) TargetNames(ctx context.Context) (map[string]string, error) {
+	list, err := c.targets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]string, len(list))
+	for _, t := range list {
+		key := t.ID
+		if id := parseUUID(t.ID); id != nil {
+			key = id.String()
+		}
+		names[key] = t.Name
+	}
+	return names, nil
 }
 
 // TargetReserves are the targets' release budgets and node reserves, by their names and ids.

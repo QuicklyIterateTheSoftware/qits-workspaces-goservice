@@ -13,6 +13,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 )
 
 type bearer struct{}
@@ -94,7 +95,9 @@ func TestTheToggleDecidesAtEachNewPlacement(t *testing.T) {
 	e.Nodes.Forget(w.ContainerID.String())
 	startsNow(t, e, w)
 	puts := e.Nodes.WorkspacePuts()
-	if last := puts[len(puts)-1].Request; len(e.Nodes.FillPuts()) != 1 || len(last.Directories) != 0 || len(last.Volumes) != 1 {
+	last := puts[len(puts)-1].Request
+	hasWorkspaceDir := slices.ContainsFunc(last.Directories, func(d nodescontrol.Directory) bool { return d.Path == "/workspace" })
+	if len(e.Nodes.FillPuts()) != 1 || hasWorkspaceDir || len(last.Directories) == 0 || len(last.Volumes) != 1 || mount(t, last.Volumes, "/workspace").Name != "workspace" {
 		t.Fatalf("off again: %+v", last)
 	}
 }

@@ -144,9 +144,8 @@ func (s *Service) RenewOnNodes(ctx context.Context, rowID int64, by string) (boo
 		TokenSubject:  deref(row.CommissionedTokenSubject),
 		ProjectAgents: row.ProjectAgents,
 	}, repo, s.trustAnchors(), agentConfigJSON)
-	credentials := s.credentialVolumes(ctx)
-	v := volumesOn(s.Settings, nodeObj, credentials, project)
-	req := containerRequest(memoryMb, row.ID, spec, *row.Node, v)
+	d := directoriesOn(project)
+	req := containerRequest(memoryMb, row.ID, spec, *row.Node, d)
 	if dirPath != "" {
 		mountDirectory(&req, dirPath)
 	}

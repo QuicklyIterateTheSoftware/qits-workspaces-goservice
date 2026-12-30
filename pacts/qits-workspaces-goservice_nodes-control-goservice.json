@@ -4081,11 +4081,26 @@
       "request": {
         "body": {
           "content": {
+            "component": "qits-workspaces",
             "consumer": "qits-workspaces",
             "directories": [
               {
                 "path": "/workspace",
                 "source": "/srv/other/data"
+              },
+              {
+                "name": "dot-claude",
+                "path": "/claude-home"
+              },
+              {
+                "cache": true,
+                "name": "m2",
+                "path": "/caches/m2"
+              },
+              {
+                "cache": true,
+                "name": "pnpm",
+                "path": "/caches/pnpm"
               }
             ],
             "environment": {
@@ -4095,6 +4110,7 @@
             "image": "registry.qits.example.test/qits/workspace:2026.1226.120000",
             "init": true,
             "memoryMb": 2048,
+            "project": "qits",
             "reference": "ws-1",
             "registryLogin": {
               "password": "qits_tok_contract",
@@ -4107,30 +4123,6 @@
               "QITS_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "sharedVolumes": [
-              {
-                "name": "qits-system-runner-dot-claude-00000000",
-                "path": "/claude-home"
-              },
-              {
-                "name": "qits-system-runner-m2-00000000",
-                "path": "/caches/m2"
-              },
-              {
-                "name": "qits-system-runner-pnpm-00000000",
-                "path": "/caches/pnpm"
-              },
-              {
-                "name": "qits-system-runner-node-git-00000000",
-                "path": "/run/qits-node",
-                "readOnly": true
-              },
-              {
-                "name": "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000",
-                "path": "/claude-home/.claude/projects",
-                "subpath": ".claude/projects"
-              }
-            ],
             "user": "1000"
           },
           "contentType": "application/json",
@@ -4249,11 +4241,37 @@
       "request": {
         "body": {
           "content": {
+            "component": "qits-workspaces",
             "consumer": "qits-workspaces",
             "directories": [
               {
                 "path": "/workspace",
-                "source": "/srv/qits/workspaces/ws-1"
+                "source": "/srv/qits/qits-workspaces/node-work/workspaces/ws-1"
+              },
+              {
+                "name": "dot-claude",
+                "path": "/claude-home"
+              },
+              {
+                "cache": true,
+                "name": "m2",
+                "path": "/caches/m2"
+              },
+              {
+                "cache": true,
+                "name": "pnpm",
+                "path": "/caches/pnpm"
+              },
+              {
+                "cache": true,
+                "create": true,
+                "path": "/run/qits-node",
+                "readOnly": true,
+                "source": "/srv/qits/qits-mirror/node-git"
+              },
+              {
+                "path": "/claude-home/.claude/projects",
+                "source": "/srv/qits/qits-workspaces/sessions-00000000-0000-4000-8000-00000000000e/.claude/projects"
               }
             ],
             "environment": {
@@ -4263,6 +4281,7 @@
             "image": "registry.qits.example.test/qits/workspace:2026.1226.120000",
             "init": true,
             "memoryMb": 2048,
+            "project": "qits",
             "reference": "ws-1",
             "registryLogin": {
               "password": "qits_tok_contract",
@@ -4275,30 +4294,6 @@
               "QITS_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "sharedVolumes": [
-              {
-                "name": "qits-system-runner-dot-claude-00000000",
-                "path": "/claude-home"
-              },
-              {
-                "name": "qits-system-runner-m2-00000000",
-                "path": "/caches/m2"
-              },
-              {
-                "name": "qits-system-runner-pnpm-00000000",
-                "path": "/caches/pnpm"
-              },
-              {
-                "name": "qits-system-runner-node-git-00000000",
-                "path": "/run/qits-node",
-                "readOnly": true
-              },
-              {
-                "name": "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000",
-                "path": "/claude-home/.claude/projects",
-                "subpath": ".claude/projects"
-              }
-            ],
             "user": "1000"
           },
           "contentType": "application/json",
@@ -4479,7 +4474,24 @@
       "request": {
         "body": {
           "content": {
+            "component": "qits-workspaces",
             "consumer": "qits-workspaces",
+            "directories": [
+              {
+                "name": "dot-claude",
+                "path": "/claude-home"
+              },
+              {
+                "cache": true,
+                "name": "m2",
+                "path": "/caches/m2"
+              },
+              {
+                "cache": true,
+                "name": "pnpm",
+                "path": "/caches/pnpm"
+              }
+            ],
             "environment": {
               "CLAUDE_CONFIG_DIR": "/claude-home/.claude",
               "QITS_WORKSPACE_DAEMON_WORKSPACE_ID": "ws-1"
@@ -4488,6 +4500,7 @@
             "init": true,
             "memoryMb": 2048,
             "node": "laptop",
+            "project": "qits",
             "reference": "ws-1",
             "registryLogin": {
               "password": "qits_tok_contract",
@@ -4500,30 +4513,6 @@
               "QITS_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "sharedVolumes": [
-              {
-                "name": "qits-system-runner-dot-claude-00000000",
-                "path": "/claude-home"
-              },
-              {
-                "name": "qits-system-runner-m2-00000000",
-                "path": "/caches/m2"
-              },
-              {
-                "name": "qits-system-runner-pnpm-00000000",
-                "path": "/caches/pnpm"
-              },
-              {
-                "name": "qits-system-runner-node-git-00000000",
-                "path": "/run/qits-node",
-                "readOnly": true
-              },
-              {
-                "name": "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000",
-                "path": "/claude-home/.claude/projects",
-                "subpath": ".claude/projects"
-              }
-            ],
             "user": "1000",
             "volumes": [
               {
@@ -4712,7 +4701,24 @@
       "request": {
         "body": {
           "content": {
+            "component": "qits-workspaces",
             "consumer": "qits-workspaces",
+            "directories": [
+              {
+                "name": "dot-claude",
+                "path": "/claude-home"
+              },
+              {
+                "cache": true,
+                "name": "m2",
+                "path": "/caches/m2"
+              },
+              {
+                "cache": true,
+                "name": "pnpm",
+                "path": "/caches/pnpm"
+              }
+            ],
             "environment": {
               "CLAUDE_CONFIG_DIR": "/claude-home/.claude",
               "QITS_WORKSPACE_DAEMON_WORKSPACE_ID": "ws-1"
@@ -4720,6 +4726,7 @@
             "image": "registry.qits.example.test/qits/workspace:2026.1226.120000",
             "init": true,
             "memoryMb": 2048,
+            "project": "qits",
             "reference": "ws-1",
             "registryLogin": {
               "password": "qits_tok_contract",
@@ -4732,30 +4739,6 @@
               "QITS_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "sharedVolumes": [
-              {
-                "name": "qits-system-runner-dot-claude-00000000",
-                "path": "/claude-home"
-              },
-              {
-                "name": "qits-system-runner-m2-00000000",
-                "path": "/caches/m2"
-              },
-              {
-                "name": "qits-system-runner-pnpm-00000000",
-                "path": "/caches/pnpm"
-              },
-              {
-                "name": "qits-system-runner-node-git-00000000",
-                "path": "/run/qits-node",
-                "readOnly": true
-              },
-              {
-                "name": "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000",
-                "path": "/claude-home/.claude/projects",
-                "subpath": ".claude/projects"
-              }
-            ],
             "user": "1000",
             "volumes": [
               {
@@ -4880,7 +4863,24 @@
       "request": {
         "body": {
           "content": {
+            "component": "qits-workspaces",
             "consumer": "qits-workspaces",
+            "directories": [
+              {
+                "name": "dot-claude",
+                "path": "/claude-home"
+              },
+              {
+                "cache": true,
+                "name": "m2",
+                "path": "/caches/m2"
+              },
+              {
+                "cache": true,
+                "name": "pnpm",
+                "path": "/caches/pnpm"
+              }
+            ],
             "environment": {
               "CLAUDE_CONFIG_DIR": "/claude-home/.claude",
               "QITS_WORKSPACE_DAEMON_WORKSPACE_ID": "ws-1"
@@ -4888,6 +4888,7 @@
             "image": "registry.qits.example.test/qits/workspace:2026.1226.120000",
             "init": true,
             "memoryMb": 2048,
+            "project": "qits",
             "reference": "ws-1",
             "registryLogin": {
               "password": "qits_tok_contract",
@@ -4900,30 +4901,6 @@
               "QITS_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "sharedVolumes": [
-              {
-                "name": "qits-system-runner-dot-claude-00000000",
-                "path": "/claude-home"
-              },
-              {
-                "name": "qits-system-runner-m2-00000000",
-                "path": "/caches/m2"
-              },
-              {
-                "name": "qits-system-runner-pnpm-00000000",
-                "path": "/caches/pnpm"
-              },
-              {
-                "name": "qits-system-runner-node-git-00000000",
-                "path": "/run/qits-node",
-                "readOnly": true
-              },
-              {
-                "name": "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000",
-                "path": "/claude-home/.claude/projects",
-                "subpath": ".claude/projects"
-              }
-            ],
             "user": "1000",
             "volumes": [
               {
@@ -5048,7 +5025,24 @@
       "request": {
         "body": {
           "content": {
+            "component": "qits-workspaces",
             "consumer": "qits-workspaces",
+            "directories": [
+              {
+                "name": "dot-claude",
+                "path": "/claude-home"
+              },
+              {
+                "cache": true,
+                "name": "m2",
+                "path": "/caches/m2"
+              },
+              {
+                "cache": true,
+                "name": "pnpm",
+                "path": "/caches/pnpm"
+              }
+            ],
             "environment": {
               "CLAUDE_CONFIG_DIR": "/claude-home/.claude",
               "QITS_WORKSPACE_DAEMON_WORKSPACE_ID": "ws-1"
@@ -5056,6 +5050,7 @@
             "image": "registry.qits.example.test/qits/workspace:2026.1226.120000",
             "init": true,
             "memoryMb": 2048,
+            "project": "qits",
             "reference": "ws-1",
             "registryLogin": {
               "password": "qits_tok_contract",
@@ -5068,30 +5063,6 @@
               "QITS_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "sharedVolumes": [
-              {
-                "name": "qits-system-runner-dot-claude-00000000",
-                "path": "/claude-home"
-              },
-              {
-                "name": "qits-system-runner-m2-00000000",
-                "path": "/caches/m2"
-              },
-              {
-                "name": "qits-system-runner-pnpm-00000000",
-                "path": "/caches/pnpm"
-              },
-              {
-                "name": "qits-system-runner-node-git-00000000",
-                "path": "/run/qits-node",
-                "readOnly": true
-              },
-              {
-                "name": "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000",
-                "path": "/claude-home/.claude/projects",
-                "subpath": ".claude/projects"
-              }
-            ],
             "user": "1000",
             "volumes": [
               {
@@ -5219,7 +5190,24 @@
       "request": {
         "body": {
           "content": {
+            "component": "qits-workspaces",
             "consumer": "qits-workspaces",
+            "directories": [
+              {
+                "name": "dot-claude",
+                "path": "/claude-home"
+              },
+              {
+                "cache": true,
+                "name": "m2",
+                "path": "/caches/m2"
+              },
+              {
+                "cache": true,
+                "name": "pnpm",
+                "path": "/caches/pnpm"
+              }
+            ],
             "environment": {
               "CLAUDE_CONFIG_DIR": "/claude-home/.claude",
               "QITS_WORKSPACE_DAEMON_WORKSPACE_ID": "ws-1"
@@ -5228,6 +5216,7 @@
             "init": true,
             "memoryMb": 2048,
             "node": "laptop",
+            "project": "qits",
             "reference": "ws-1",
             "registryLogin": {
               "password": "qits_tok_contract",
@@ -5240,30 +5229,6 @@
               "QITS_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "sharedVolumes": [
-              {
-                "name": "qits-system-runner-dot-claude-00000000",
-                "path": "/claude-home"
-              },
-              {
-                "name": "qits-system-runner-m2-00000000",
-                "path": "/caches/m2"
-              },
-              {
-                "name": "qits-system-runner-pnpm-00000000",
-                "path": "/caches/pnpm"
-              },
-              {
-                "name": "qits-system-runner-node-git-00000000",
-                "path": "/run/qits-node",
-                "readOnly": true
-              },
-              {
-                "name": "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000",
-                "path": "/claude-home/.claude/projects",
-                "subpath": ".claude/projects"
-              }
-            ],
             "user": "1000",
             "volumes": [
               {
@@ -5442,7 +5407,24 @@
       "request": {
         "body": {
           "content": {
+            "component": "qits-workspaces",
             "consumer": "qits-workspaces",
+            "directories": [
+              {
+                "name": "dot-claude",
+                "path": "/claude-home"
+              },
+              {
+                "cache": true,
+                "name": "m2",
+                "path": "/caches/m2"
+              },
+              {
+                "cache": true,
+                "name": "pnpm",
+                "path": "/caches/pnpm"
+              }
+            ],
             "environment": {
               "CLAUDE_CONFIG_DIR": "/claude-home/.claude",
               "QITS_WORKSPACE_DAEMON_WORKSPACE_ID": "ws-1"
@@ -5450,6 +5432,7 @@
             "image": "registry.qits.example.test/qits/workspace:2026.1226.120000",
             "init": true,
             "memoryMb": 2048,
+            "project": "qits",
             "reference": "ws-1",
             "registryLogin": {
               "password": "qits_tok_contract",
@@ -5462,30 +5445,6 @@
               "QITS_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "sharedVolumes": [
-              {
-                "name": "qits-system-runner-dot-claude-00000000",
-                "path": "/claude-home"
-              },
-              {
-                "name": "qits-system-runner-m2-00000000",
-                "path": "/caches/m2"
-              },
-              {
-                "name": "qits-system-runner-pnpm-00000000",
-                "path": "/caches/pnpm"
-              },
-              {
-                "name": "qits-system-runner-node-git-00000000",
-                "path": "/run/qits-node",
-                "readOnly": true
-              },
-              {
-                "name": "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000",
-                "path": "/claude-home/.claude/projects",
-                "subpath": ".claude/projects"
-              }
-            ],
             "user": "1000",
             "volumes": [
               {
@@ -5621,7 +5580,24 @@
       "request": {
         "body": {
           "content": {
+            "component": "qits-workspaces",
             "consumer": "qits-workspaces",
+            "directories": [
+              {
+                "name": "dot-claude",
+                "path": "/claude-home"
+              },
+              {
+                "cache": true,
+                "name": "m2",
+                "path": "/caches/m2"
+              },
+              {
+                "cache": true,
+                "name": "pnpm",
+                "path": "/caches/pnpm"
+              }
+            ],
             "environment": {
               "CLAUDE_CONFIG_DIR": "/claude-home/.claude",
               "QITS_WORKSPACE_DAEMON_WORKSPACE_ID": "ws-1"
@@ -5631,6 +5607,7 @@
             "keepOnPullFailure": true,
             "memoryMb": 2048,
             "node": "laptop",
+            "project": "qits",
             "reference": "ws-1",
             "registryLogin": {
               "password": "qits_tok_contract",
@@ -5643,30 +5620,6 @@
               "QITS_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "sharedVolumes": [
-              {
-                "name": "qits-system-runner-dot-claude-00000000",
-                "path": "/claude-home"
-              },
-              {
-                "name": "qits-system-runner-m2-00000000",
-                "path": "/caches/m2"
-              },
-              {
-                "name": "qits-system-runner-pnpm-00000000",
-                "path": "/caches/pnpm"
-              },
-              {
-                "name": "qits-system-runner-node-git-00000000",
-                "path": "/run/qits-node",
-                "readOnly": true
-              },
-              {
-                "name": "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000",
-                "path": "/claude-home/.claude/projects",
-                "subpath": ".claude/projects"
-              }
-            ],
             "user": "1000",
             "volumes": [
               {
@@ -5861,16 +5814,13 @@
             "consumer": "qits-workspaces",
             "directories": [
               {
-                "path": "/srv/qits",
-                "source": "/srv/qits"
+                "path": "/srv/qits/qits-workspaces/node-work",
+                "source": "/srv/qits/qits-workspaces/node-work"
               }
             ],
             "entrypoint": [
               "bash"
             ],
-            "environment": {
-              "HOME": "/root"
-            },
             "image": "registry.qits.example.test/qits/workspace:2026.1226.120000",
             "job": true,
             "memoryMb": 1024,
@@ -5882,7 +5832,7 @@
             "restart": {
               "policy": "no"
             },
-            "user": "0"
+            "user": "1000:1000"
           },
           "contentType": "application/json",
           "encoded": false
@@ -6068,7 +6018,18 @@
               "qits-prepare",
               ".claude/projects"
             ],
+            "component": "qits-workspaces",
             "consumer": "qits-workspaces",
+            "directories": [
+              {
+                "name": "dot-claude",
+                "path": "/claude-home"
+              },
+              {
+                "name": "sessions-00000000-0000-4000-8000-00000000000e",
+                "path": "/workspace"
+              }
+            ],
             "entrypoint": [
               "bash"
             ],
@@ -6080,6 +6041,7 @@
             "job": true,
             "memoryMb": 512,
             "node": "laptop",
+            "project": "qits",
             "reference": "ws-1 preparation",
             "registryLogin": {
               "password": "qits_tok_contract",
@@ -6088,16 +6050,6 @@
             "restart": {
               "policy": "no"
             },
-            "sharedVolumes": [
-              {
-                "name": "qits-system-runner-dot-claude-00000000",
-                "path": "/claude-home"
-              },
-              {
-                "name": "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000",
-                "path": "/workspace"
-              }
-            ],
             "user": "1000"
           },
           "contentType": "application/json",
@@ -6279,7 +6231,24 @@
       "request": {
         "body": {
           "content": {
+            "component": "qits-workspaces",
             "consumer": "qits-workspaces",
+            "directories": [
+              {
+                "name": "dot-claude",
+                "path": "/claude-home"
+              },
+              {
+                "cache": true,
+                "name": "m2",
+                "path": "/caches/m2"
+              },
+              {
+                "cache": true,
+                "name": "pnpm",
+                "path": "/caches/pnpm"
+              }
+            ],
             "environment": {
               "CLAUDE_CONFIG_DIR": "/claude-home/.claude",
               "QITS_WORKSPACE_DAEMON_WORKSPACE_ID": "ws-1"
@@ -6288,6 +6257,7 @@
             "init": true,
             "memoryMb": 2048,
             "node": "laptop",
+            "project": "qits",
             "reference": "ws-1",
             "registryLogin": {
               "password": "qits_tok_contract",
@@ -6300,30 +6270,6 @@
               "QITS_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "sharedVolumes": [
-              {
-                "name": "qits-system-runner-dot-claude-00000000",
-                "path": "/claude-home"
-              },
-              {
-                "name": "qits-system-runner-m2-00000000",
-                "path": "/caches/m2"
-              },
-              {
-                "name": "qits-system-runner-pnpm-00000000",
-                "path": "/caches/pnpm"
-              },
-              {
-                "name": "qits-system-runner-node-git-00000000",
-                "path": "/run/qits-node",
-                "readOnly": true
-              },
-              {
-                "name": "qits-system-runner-sessions-00000000-0000-4000-8000-00000000000e-00000000",
-                "path": "/claude-home/.claude/projects",
-                "subpath": ".claude/projects"
-              }
-            ],
             "user": "1000",
             "volumes": [
               {

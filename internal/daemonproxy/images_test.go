@@ -13,8 +13,6 @@ import (
 func TestWhoMayPasteAnImage(t *testing.T) {
 	f := start(t)
 	ws, own := f.slot(""), f.adhocSlot("alice", "tok-workspace-a")
-	// The fake daemon opens its terminal for this bearer only.
-	f.exec(`update workspace set daemon_api_token = 'qits-workspace-daemon' where id = $1`, own)
 	f.connect(ws)
 	f.connect(own)
 	agent, adhoc := f.agent(ws, "RUNNING", "c-1", "tok-agent"), f.adhocAgent(own, "fox", "tok-fox")

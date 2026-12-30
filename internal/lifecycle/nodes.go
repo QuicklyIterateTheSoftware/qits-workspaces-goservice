@@ -18,7 +18,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -249,61 +248,42 @@ var secretEnv = map[string]bool{
 	"QITS_WORKSPACE_DAEMON_AGENT_CONFIGURATION": true,
 }
 
-// nodeVolumes are the Docker names of the shared volumes a workspace mounts on one node: the runner's
-// own, so sign-in, caches and sessions are the same for both homes while the move runs.
-type nodeVolumes struct {
-	credential, m2, pnpm, nodeGit string
-	// sessions is the session volume (sessions.go), "" without a project.
+// Managed directory names under /srv/qits/qits-workspaces/ and the node git mirror's routing directory.
+const (
+	workspacesSrvRoot = "/srv/" + PlatformProject + "/" + Consumer
+	dirDotClaude      = "dot-claude"
+	dirM2             = "m2"
+	dirPnpm           = "pnpm"
+	nodeGitDir        = "/srv/" + PlatformProject + "/qits-mirror/node-git"
+)
+
+// nodeDirectories are the /srv directories a workspace mounts on one node: the shared home,
+// package caches, node git mirror routes and (when the workspace has a project) the project's
+// sessions directory.
+type nodeDirectories struct {
+	// sessions is the managed directory name under /srv/qits/qits-workspaces/ ("sessions-<project>"),
+	// "" without a project.
 	sessions string
 }
 
-// runnerVolume is the runner's name of a node volume: qits-system-runner-<purpose>-<id8>, where id8 is
-// the first eight characters of the target's id, which is the node's.
-func runnerVolume(purpose, nodeID string) string {
-	return "qits-system-runner-" + purpose + "-" + id8(nodeID)
-}
-
-func id8(id string) string {
-	if len(id) > 8 {
-		return id[:8]
-	}
-	return id
-}
-
-// projectName is a project id the runner takes into a volume name (its names.ProjectIDPattern).
+// projectName is a project id accepted in a sessions directory name (matching the runner's ProjectIDPattern).
 var projectName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
-// volumesOn are the shared volumes on node: the credential volume qits-system reports for its target,
-// the runner's defaults for the rest, and an operator's QITS_WORKSPACES_NODE_VOLUMES above both.
-// project is the one that names the session volume.
-func volumesOn(s config.Lifecycle, node nodescontrol.Node, credentials map[string]string, project string) nodeVolumes {
-	id := node.ID
-	if u := parseUUID(id); u != nil {
-		id = u.String()
-	}
-	v := nodeVolumes{
-		credential: cmp.Or(credentials[id], runnerVolume("dot-claude", id)),
-		m2:         runnerVolume("m2", id),
-		pnpm:       runnerVolume("pnpm", id),
-		nodeGit:    runnerVolume("node-git", id),
-	}
+// directoriesOn returns the /srv directories for a workspace of project.
+func directoriesOn(project string) nodeDirectories {
+	var d nodeDirectories
 	if project != "" && projectName.MatchString(project) {
-		v.sessions = runnerVolume("sessions-"+project, id)
+		d.sessions = "sessions-" + project
 	}
-	o, ok := s.NodeVolumes[node.ID]
-	if !ok {
-		o, ok = s.NodeVolumes[node.Target]
-	}
-	if ok {
-		v.credential, v.m2, v.pnpm = cmp.Or(o.Credential, v.credential), cmp.Or(o.M2, v.m2), cmp.Or(o.Pnpm, v.pnpm)
-	}
-	return v
+	return d
 }
 
 // containerRequest is the request of a workspace's container on node, from the spec a lease would
 // carry: the same image, user and environment, the runner's CLAUDE_CONFIG_DIR, --init and /dev/shm,
-// the secrets sealed, its own volume at /workspace and the node's shared volumes.
-func containerRequest(memoryMb int, rowID int64, spec leases.LeaseSpec, node string, v nodeVolumes) nodescontrol.Request {
+// the secrets sealed, its own volume at /workspace (replaced by a bind mount when filled from the
+// mirror) and managed /srv/qits/<component>/<name> directories for shared home, caches, mirror routes
+// and project sessions.
+func containerRequest(memoryMb int, rowID int64, spec leases.LeaseSpec, node string, d nodeDirectories) nodescontrol.Request {
 	env, secrets := map[string]string{}, map[string]string{}
 	for k, val := range spec.Env {
 		if secretEnv[k] {
@@ -313,54 +293,62 @@ func containerRequest(memoryMb int, rowID int64, spec leases.LeaseSpec, node str
 		}
 	}
 	env["CLAUDE_CONFIG_DIR"] = claudeConfigDir
+	dirs := []nodescontrol.Directory{
+		{Name: dirDotClaude, Path: claudeHome},
+		{Name: dirM2, Path: "/caches/m2", Cache: true},
+		{Name: dirPnpm, Path: "/caches/pnpm", Cache: true},
+		{Source: nodeGitDir, Path: "/run/qits-node", ReadOnly: true, Create: true, Cache: true},
+	}
+	if d.sessions != "" {
+		base := workspacesSrvRoot + "/" + d.sessions
+		for _, f := range sessionFiles {
+			if f.File {
+				// nodes-control ContainerDirectory only mounts directories, not regular files.
+				continue
+			}
+			dirs = append(dirs, nodescontrol.Directory{Source: base + "/" + f.Path, Path: claudeHome + "/" + f.Path})
+		}
+	}
 	req := nodescontrol.Request{
-		Consumer: Consumer, Reference: workKey(rowID), MemoryMb: memoryMb, Node: node,
+		Consumer: Consumer, Project: PlatformProject, Component: Consumer,
+		Reference: workKey(rowID), MemoryMb: memoryMb, Node: node,
 		Image: spec.Image, User: spec.User, Environment: env, Restart: &nodescontrol.Restart{Policy: "no"},
 		Init: true, SharedMemoryMb: sharedMemoryMb,
-		Volumes: []nodescontrol.Mount{{Name: "workspace", Path: "/workspace"}},
-		SharedVolumes: []nodescontrol.Mount{
-			{Name: v.credential, Path: claudeHome},
-			{Name: v.m2, Path: "/caches/m2"},
-			{Name: v.pnpm, Path: "/caches/pnpm"},
-			{Name: v.nodeGit, Path: "/run/qits-node", ReadOnly: true},
-		},
+		Volumes:     []nodescontrol.Mount{{Name: "workspace", Path: "/workspace"}},
+		Directories: dirs,
 	}
 	if len(secrets) > 0 {
 		req.Secrets = secrets
 	}
-	if v.sessions != "" {
-		for _, f := range sessionFiles {
-			req.SharedVolumes = append(req.SharedVolumes, nodescontrol.Mount{Name: v.sessions, Path: claudeHome + "/" + f.Path, Subpath: f.Path})
-		}
-	}
 	return req
 }
 
-// prepareRequest is the preparation container on node: the workspace image, the credential volume at
-// /claude-home and the session volume whole, as uid 1000, running prepareScript once.
-func prepareRequest(rowID int64, image, node string, v nodeVolumes) nodescontrol.Request {
-	shared := []nodescontrol.Mount{{Name: v.credential, Path: claudeHome}}
-	if v.sessions != "" {
-		shared = append(shared, nodescontrol.Mount{Name: v.sessions, Path: sessionsAt})
+// prepareRequest is the preparation container on node: the workspace image, the dot-claude managed
+// directory at /claude-home and the session managed directory whole, as uid 1000, running prepareScript once.
+func prepareRequest(rowID int64, image, node string, d nodeDirectories) nodescontrol.Request {
+	dirs := []nodescontrol.Directory{{Name: dirDotClaude, Path: claudeHome}}
+	if d.sessions != "" {
+		dirs = append(dirs, nodescontrol.Directory{Name: d.sessions, Path: sessionsAt})
 	}
 	return nodescontrol.Request{
-		Consumer: Consumer, Reference: workKey(rowID) + " preparation", MemoryMb: prepareMemoryMb, Node: node,
+		Consumer: Consumer, Project: PlatformProject, Component: Consumer,
+		Reference: workKey(rowID) + " preparation", MemoryMb: prepareMemoryMb, Node: node,
 		Image: image, Entrypoint: []string{"bash"},
-		Command:     append([]string{"-c", prepareScript(v.sessions != ""), "qits-prepare"}, sessionEntries()...),
+		Command:     append([]string{"-c", prepareScript(d.sessions != ""), "qits-prepare"}, sessionEntries()...),
 		User:        "1000",
 		Environment: map[string]string{"HOME": claudeHome, "CLAUDE_CONFIG_DIR": claudeConfigDir},
-		Restart:     &nodescontrol.Restart{Policy: "no"}, SharedVolumes: shared,
+		Restart:     &nodescontrol.Restart{Policy: "no"}, Directories: dirs,
 		Job: true,
 	}
 }
 
-// --- preparing the shared volumes ----------------------------------------------------------------
+// --- preparing the shared directories ------------------------------------------------------------
 
 // prepare runs the preparation container on node and gives it up once it has ended: nil when it
 // exited 0. A refusal of the request itself (no-space, node-unfit) comes back as nodes-control's
 // *nodescontrol.Problem; any other failure as an error that says why, with the container's last lines.
-func (s *Service) prepare(ctx context.Context, rowID int64, image, node string, v nodeVolumes, login *nodescontrol.RegistryLogin) error {
-	req := prepareRequest(rowID, image, node, v)
+func (s *Service) prepare(ctx context.Context, rowID int64, image, node string, d nodeDirectories, login *nodescontrol.RegistryLogin) error {
+	req := prepareRequest(rowID, image, node, d)
 	req.RegistryLogin = login
 	id := s.jobID(req)
 	timeout := cmp.Or(s.Settings.PrepareTimeout, 2*time.Minute)
@@ -527,20 +515,6 @@ func (s *Service) byFreeMemory(ctx context.Context, known []nodescontrol.Node) [
 	}
 	sort.SliceStable(names, func(i, j int) bool { return free[names[i]] > free[names[j]] })
 	return names
-}
-
-// credentialVolumes are the targets' credential volumes, empty when qits-system cannot tell them now:
-// the runner's default name stands in.
-func (s *Service) credentialVolumes(ctx context.Context) map[string]string {
-	if s.CredentialVolumes == nil {
-		return nil
-	}
-	got, err := s.CredentialVolumes.CredentialVolumes(ctx)
-	if err != nil {
-		s.log().Warn("qits-system could not tell the credential volumes; the runner's default names stand in", "error", err)
-		return nil
-	}
-	return got
 }
 
 // claimContainer is the row's container id: the one it names, else a new one written on the row before
@@ -773,10 +747,8 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 	if err != nil {
 		return unavailableNow(err)
 	}
-	var credentials map[string]string
 	var room measured
 	if len(cands) > 0 {
-		credentials = s.credentialVolumes(ctx)
 		// What each node keeps for qits-system's releases is no room for a workspace (qits-5341).
 		if room, err = s.measure(ctx, &current); err != nil {
 			return unavailableNow(err)
@@ -817,8 +789,8 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 			refusals = append(refusals, p)
 			continue
 		}
-		v := volumesOn(s.Settings, c.node, credentials, project)
-		like := readiness{node: node, image: spec.Image, volumes: v}
+		d := directoriesOn(project)
+		like := readiness{node: node, image: spec.Image, dirs: d}
 		if dir != nil {
 			like.directory = dir.path
 		}
@@ -852,7 +824,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 						prepared <- errors.New(s.startBroke(row.ID, r))
 					}
 				}()
-				prepared <- s.prepare(ctx, row.ID, spec.Image, node, v, login)
+				prepared <- s.prepare(ctx, row.ID, spec.Image, node, d, login)
 			}()
 			var unfilled error
 			if filling {
@@ -883,7 +855,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 				s.noteReady(row.ID, like)
 			}
 		}
-		request := containerRequest(memoryMb, row.ID, spec, node, v)
+		request := containerRequest(memoryMb, row.ID, spec, node, d)
 		if dir != nil {
 			mountDirectory(&request, dir.path)
 		}

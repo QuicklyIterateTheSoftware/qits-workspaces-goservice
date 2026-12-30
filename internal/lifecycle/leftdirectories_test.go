@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -243,7 +244,7 @@ func TestExplicitEndsKeepTellBeforeDeleteFalse(t *testing.T) {
 }
 
 func TestLeftDirectoryIssueTextFitsWithin280Chars(t *testing.T) {
-	dir := "/srv/qits/workspaces/ws-9223372036854775807"
+	dir := workspacefill.Directory("ws-9223372036854775807")
 	ended := dir + ".ended-20261230T130000.123456Z"
 	longNode := strings.Repeat("node-with-a-very-long-name-", 4) + "`backtick`"
 	now := time.Now().UTC()
