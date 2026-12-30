@@ -17,16 +17,17 @@ import (
 
 // The event names.
 const (
-	EventActivityChanged  = "AgentActivityChanged"
-	EventAttentionChanged = "AgentAttentionChanged"
-	EventHarnessExited    = "AgentHarnessExited"
-	EventNudged           = "AgentNudged"
-	EventObsolete         = "AgentObsolete"
-	EventPlaced           = "AgentPlaced"
-	EventRemoved          = "AgentRemoved"
-	EventRequeued         = "AgentRequeued"
-	EventStarted          = "AgentStarted"
-	EventStartRefused     = "AgentStartRefused"
+	EventActivityChanged       = "AgentActivityChanged"
+	EventAttentionChanged      = "AgentAttentionChanged"
+	EventHarnessExited         = "AgentHarnessExited"
+	EventNudged                = "AgentNudged"
+	EventObsolete              = "AgentObsolete"
+	EventPlaced                = "AgentPlaced"
+	EventRemoved               = "AgentRemoved"
+	EventRequeued              = "AgentRequeued"
+	EventStarted               = "AgentStarted"
+	EventStartRefused          = "AgentStartRefused"
+	EventWorkerMemoryRequested = "WorkerMemoryRequested"
 )
 
 // The events' reasons and codes, as the Java records name them.
@@ -208,6 +209,24 @@ type Started struct {
 	WorkQualifiedID string  `json:"workQualifiedId,omitempty"`
 }
 
+// WorkerMemoryRequested is published when a live worker asks the desk for more memory for one item (qits-5869).
+type WorkerMemoryRequested struct {
+	RequestID        string  `json:"requestId"`
+	AgentID          string  `json:"agentId"`
+	WorkerName       string  `json:"workerName"`
+	ItemQualifiedID  string  `json:"itemQualifiedId"`
+	ItemEntityID     string  `json:"itemEntityId"`
+	AskedMb          int32   `json:"askedMb"`
+	RequestedMb      int32   `json:"requestedMb"`
+	InitialMemoryMb  int32   `json:"initialMemoryMb"`
+	CappedToInitial  bool    `json:"cappedToInitial"`
+	Reason           string  `json:"reason"`
+	CurrentMemoryMb  *int32  `json:"currentMemoryMb,omitempty"`
+	UsedMemoryMb     *int32  `json:"usedMemoryMb,omitempty"`
+	Node             *string `json:"node,omitempty"`
+	NodeFreeMemoryMb *int32  `json:"nodeFreeMemoryMb,omitempty"`
+}
+
 // twinned is an event whose twins announce fills: repoName beside
 // repositoryId, workQualifiedId beside workId, and the project's slug in
 // place of its UUID (Java EventTwins) and in projectSlug (qits-4935).
@@ -253,18 +272,20 @@ func (e *Requeued) twin(t twinValues) { e.RepoName, e.WorkQualifiedID = t.repoNa
 func (e *StartRefused) twin(t twinValues) {
 	e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID
 }
-func (e *Started) twin(t twinValues) { e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID }
+func (e *Started) twin(t twinValues)             { e.RepoName, e.WorkQualifiedID = t.repoName, t.workQualifiedID }
+func (e *WorkerMemoryRequested) twin(twinValues) {}
 
-func (e *ActivityChanged) agent() string  { return e.AgentID }
-func (e *AttentionChanged) agent() string { return e.AgentID }
-func (e *HarnessExited) agent() string    { return e.AgentID }
-func (e *Nudged) agent() string           { return e.AgentID }
-func (e *Obsolete) agent() string         { return e.AgentID }
-func (e *Placed) agent() string           { return e.AgentID }
-func (e *Removed) agent() string          { return e.AgentID }
-func (e *Requeued) agent() string         { return e.AgentID }
-func (e *StartRefused) agent() string     { return e.AgentID }
-func (e *Started) agent() string          { return e.AgentID }
+func (e *ActivityChanged) agent() string       { return e.AgentID }
+func (e *AttentionChanged) agent() string      { return e.AgentID }
+func (e *HarnessExited) agent() string         { return e.AgentID }
+func (e *Nudged) agent() string                { return e.AgentID }
+func (e *Obsolete) agent() string              { return e.AgentID }
+func (e *Placed) agent() string                { return e.AgentID }
+func (e *Removed) agent() string               { return e.AgentID }
+func (e *Requeued) agent() string              { return e.AgentID }
+func (e *StartRefused) agent() string          { return e.AgentID }
+func (e *Started) agent() string               { return e.AgentID }
+func (e *WorkerMemoryRequested) agent() string { return e.AgentID }
 
 // announce is publish, whose failure is logged.
 func (s *Service) announce(ctx context.Context, name string, at time.Time, repositoryID, workID string, payload twinned) {

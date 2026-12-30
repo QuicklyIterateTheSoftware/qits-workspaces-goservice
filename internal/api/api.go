@@ -139,6 +139,13 @@ var Routes = []Route{
 	op(apigen.OpListWorkers, everyone...),
 	op(apigen.OpCreateWorker, Admin, AdminAgent, DeskAdmin, System),
 	op(apigen.OpEndWorker, Admin, AdminAgent, DeskAdmin, System),
+	// Worker memory requests (qits-5869).
+	op(apigen.OpRequestWorkerMemory, Agent),
+	op(apigen.OpGetWorkerMemoryStatus, everyone...),
+	op(apigen.OpListWorkerMemoryRequests, everyone...),
+	op(apigen.OpGrantWorkerMemoryRequest, Admin, AdminAgent, DeskAdmin, System),
+	op(apigen.OpRefuseWorkerMemoryRequest, Admin, AdminAgent, DeskAdmin, System),
+	op(apigen.OpReleaseWorkerMemory, Admin, AdminAgent, DeskAdmin, System, Agent),
 	// quotaController: /quotas (qits-5705), which Java has not: for whoever may list the workers.
 	op(apigen.OpListQuotas, everyone...),
 	op(apigen.OpListQuotaHistory, everyone...),

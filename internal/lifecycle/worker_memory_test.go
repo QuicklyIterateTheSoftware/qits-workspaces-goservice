@@ -1,6 +1,7 @@
 package lifecycle_test
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -98,8 +99,8 @@ func addWorkerClaim(t *testing.T, e *lt.Env, agentID uuid.UUID, qid, archetype, 
 	}
 }
 
-func int32Ptr(v int32) *int32    { return &v }
-func strPtr(v string) *string    { return &v }
+func int32Ptr(v int32) *int32 { return &v }
+func strPtr(v string) *string { return &v }
 func setupWorkerContainer(t *testing.T, e *lt.Env, workerID uuid.UUID, memoryMb int) (store.Workspace, string) {
 	t.Helper()
 	e.Service.Settings.WorkerContainerMemoryMb = 10240
@@ -296,5 +297,107 @@ func TestContainerOomRecordsLimitAndNotifiesAgent(t *testing.T) {
 	said := e.Agents.Delivered[wID.String()]
 	if len(said) != 1 || !strings.Contains(said[0], "at 4096 MiB (4 GB)") {
 		t.Fatalf("oomTurn = %v, want limit 'at 4096 MiB (4 GB)'", said)
+	}
+}
+
+func TestWorkerMemoryGrantApplyWaitAndSettle(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	e.Nodes.Resources[0].Memory.AvailableBytes = 32 << 30
+	created := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	now := created.Add(5 * time.Minute)
+	lifecycle.SetClock(e.Service, func() time.Time { return now })
+
+	wID := newScaledWorker(t, e, created, int32Ptr(15), int32Ptr(10240))
+	row, cid := setupWorkerContainer(t, e, wID, 4096)
+	addWorkerClaim(t, e, wID, "qits-5869", "TICKET", "IMPLEMENTING", false)
+
+	// Insert a GRANTED request for 8192 MiB.
+	q := store.New(e.Service.DB)
+	reqID := uuid.New()
+	if _, err := q.InsertWorkerMemoryRequest(ctx, store.InsertWorkerMemoryRequestParams{
+		ID:              reqID,
+		AgentID:         wID,
+		ItemQualifiedID: "qits-5869",
+		ItemEntityID:    "ent-5869",
+		AskedMb:         8192,
+		RequestedMb:     8192,
+		Reason:          "suite",
+		CreatedAt:       now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	grantedMb := int32(8192)
+	by := "desk"
+	if _, err := q.GrantWorkerMemoryRequest(ctx, store.GrantWorkerMemoryRequestParams{
+		ID:        reqID,
+		GrantedMb: &grantedMb,
+		DecidedBy: &by,
+		DecidedAt: &now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Node lacks space -> ApplyWorkerMemoryGrant returns WaitingForRoom without restarting.
+	e.Nodes.NoSpace[lt.NodeLab] = 512
+	res, err := e.Service.ApplyWorkerMemoryGrant(ctx, row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Applied || !res.WaitingForRoom || res.TargetMemoryMb != 8192 {
+		t.Fatalf("ApplyWorkerMemoryGrant under no-space = %+v, want WaitingForRoom=true Target=8192", res)
+	}
+	if _, err := q.MarkWorkerMemoryRequestWaitingForRoom(ctx, store.MarkWorkerMemoryRequestWaitingForRoomParams{
+		ID:         reqID,
+		NotifiedAt: &now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Free room on node -> next ReconcileContainers raises container to 8192 and fires OnWorkerMemoryApplied once.
+	var notified []uuid.UUID
+	e.Service.OnWorkerMemoryApplied = func(_ context.Context, req store.WorkerMemoryRequest, effectiveMb int) {
+		if effectiveMb >= 8192 {
+			notified = append(notified, req.ID)
+		}
+	}
+	delete(e.Nodes.NoSpace, lt.NodeLab)
+	e.Service.ReconcileContainers(ctx)
+
+	c, _, _ := e.Nodes.Container(cid)
+	if c.MemoryMb != 8192 {
+		t.Fatalf("container MemoryMb = %d, want 8192", c.MemoryMb)
+	}
+	if len(notified) != 1 || notified[0] != reqID {
+		t.Fatalf("OnWorkerMemoryApplied = %v, want [%v]", notified, reqID)
+	}
+	updatedReq, err := q.GetWorkerMemoryRequest(ctx, reqID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updatedReq.WaitingForRoom || updatedReq.AppliedAt == nil {
+		t.Fatalf("updatedReq = %+v, want waiting_for_room=false applied_at!=nil", updatedReq)
+	}
+
+	// Second reconcile does not notify again.
+	e.Service.ReconcileContainers(ctx)
+	if len(notified) != 1 {
+		t.Fatalf("OnWorkerMemoryApplied fired twice: %v", notified)
+	}
+
+	// Snapshot reflects rule=4096, grant=8192, target=8192, initial=10240.
+	usedBytes := int64(3072) << 20
+	e.Nodes.Set(cid, func(c *nodescontrol.Container) { c.MemoryUsedBytes = &usedBytes })
+	snap, err := e.Service.WorkerMemorySnapshot(ctx, wID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.InitialMemoryMb != 10240 || snap.RuleMemoryMb != 4096 || snap.GrantMemoryMb != 8192 || snap.TargetMemoryMb != 8192 {
+		t.Fatalf("snapshot = %+v", snap)
+	}
+	if snap.UsedMemoryMb == nil || *snap.UsedMemoryMb != 3072 {
+		t.Fatalf("UsedMemoryMb = %v, want 3072", snap.UsedMemoryMb)
+	}
+	if snap.Node == nil || *snap.Node != lt.NodeLab || snap.NodeFreeMemoryMb == nil || *snap.NodeFreeMemoryMb <= 0 {
+		t.Fatalf("node/free = %v/%v", snap.Node, snap.NodeFreeMemoryMb)
 	}
 }

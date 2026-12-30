@@ -425,6 +425,9 @@ func (s *Service) OnStandingEntityAssigned(ctx context.Context, eventID string, 
 			if err != nil {
 				failed = append(failed, err)
 			}
+			if isWorker(agent) && s.endWorkerMemoryForItem(ctx, agent.ID, item, "item unassigned") {
+				changed = true
+			}
 		}
 		if is && !was {
 			if err := s.assignedDuringRemoval(ctx, agent, eventItemName(e.QualifiedID, item, project, e.Number), at); err != nil {
@@ -665,6 +668,7 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 					}); err != nil {
 						return err
 					}
+					s.endWorkerMemoryForItem(ctx, c.AgentID, item, "item "+status)
 					addMoved(c.AgentID)
 				}
 			}
@@ -714,6 +718,9 @@ func (s *Service) OnStandingEntityTransitioned(ctx context.Context, eventID stri
 						}); err != nil {
 							return err
 						}
+						addMemoryMoved(c.AgentID)
+					}
+					if isTerminalForMemory(*st) && s.endWorkerMemoryForItem(ctx, c.AgentID, item, "item "+*st) {
 						addMemoryMoved(c.AgentID)
 					}
 				}

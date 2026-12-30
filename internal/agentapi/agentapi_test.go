@@ -312,6 +312,14 @@ func (f *fakeLife) WorkerRoom(context.Context, string) (int, error) {
 
 func (f *fakeLife) ReconcileWorkerMemory(context.Context, int64) {}
 
+func (f *fakeLife) WorkerMemorySnapshot(context.Context, uuid.UUID) (lifecycle.WorkerMemorySnapshot, error) {
+	return lifecycle.WorkerMemorySnapshot{}, nil
+}
+
+func (f *fakeLife) ApplyWorkerMemoryGrant(context.Context, int64) (lifecycle.WorkerMemoryApplyResult, error) {
+	return lifecycle.WorkerMemoryApplyResult{Applied: true}, nil
+}
+
 // StartAdhoc is Start's; a slot whose lease lives keeps it.
 func (f *fakeLife) StartAdhoc(ctx context.Context, id int64) (store.Workspace, error) {
 	w, err := f.q.GetWorkspace(ctx, id)

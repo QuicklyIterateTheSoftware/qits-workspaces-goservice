@@ -32,7 +32,9 @@
       "initialMemoryMb": 10240,
       "oomKills": 1,
       "lastOomMemoryMb": 4096,
-      "lastOomAt": "2026-01-01T00:00:00Z"
+      "lastOomAt": "2026-01-01T00:00:00Z",
+      "memoryGrantMb": null,
+      "memoryGrantItem": null
     }
   ]
 }

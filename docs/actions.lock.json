@@ -442,6 +442,126 @@
         }
       ]
     },
+    "workers memory grant": {
+      "args": [
+        {
+          "names": [
+            "--gb"
+          ],
+          "type": "integer"
+        },
+        {
+          "names": [
+            "--id"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--reason"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "workers memory list": {
+      "args": [
+        {
+          "names": [
+            "--all"
+          ],
+          "type": "boolean"
+        },
+        {
+          "names": [
+            "--state"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--worker"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "workers memory refuse": {
+      "args": [
+        {
+          "names": [
+            "--id"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--reason"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "workers memory release": {
+      "args": [
+        {
+          "names": [
+            "--id"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--item"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--worker"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "workers memory request": {
+      "args": [
+        {
+          "names": [
+            "--gb"
+          ],
+          "type": "integer",
+          "required": true
+        },
+        {
+          "names": [
+            "--item"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--reason"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "workers memory show": {
+      "args": [
+        {
+          "names": [
+            "--worker"
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "workspaces active-process": {
       "args": [
         {

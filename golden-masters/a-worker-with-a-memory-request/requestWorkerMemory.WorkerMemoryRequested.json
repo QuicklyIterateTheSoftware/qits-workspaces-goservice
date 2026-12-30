@@ -1,0 +1,16 @@
+{
+  "agentId": "00000000-0000-4000-8000-0000000000a7",
+  "askedMb": 8192,
+  "cappedToInitial": false,
+  "currentMemoryMb": 8192,
+  "initialMemoryMb": 10240,
+  "itemEntityId": "contract-00000001-9",
+  "itemQualifiedId": "contract-00000001-9",
+  "node": "lab",
+  "nodeFreeMemoryMb": 32768,
+  "reason": "running full suite",
+  "requestId": "00000000-0000-4000-8000-0000000000d2",
+  "requestedMb": 8192,
+  "usedMemoryMb": 3072,
+  "workerName": "worker-1"
+}

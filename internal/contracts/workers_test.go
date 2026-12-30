@@ -9,12 +9,17 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 const (
-	platformWrapper = "00000000-0000-4000-8000-0000000000c1"
-	workerID        = "00000000-0000-4000-8000-0000000000a7"
+	platformWrapper     = "00000000-0000-4000-8000-0000000000c1"
+	workerID            = "00000000-0000-4000-8000-0000000000a7"
+	workerMemoryReqID   = "00000000-0000-4000-8000-0000000000d1"
+	workerMemoryContID  = "00000000-0000-4000-8000-0000000000d9"
+	workerMemoryItemID  = "00000000-0000-4000-8000-0000000000e9"
+	workerMemoryItemQID = "contract-00000001-10"
 )
 
 // mayHaveWorkers turns the workers on, with room for one in the platform's wrapper, on a node with a mirror.
@@ -87,5 +92,53 @@ func theQuotas(t testing.TB, b *backend) {
 		if n, err := b.q.InsertProviderQuota(ctx, store.InsertProviderQuotaParams(q)); err != nil || n != 1 {
 			t.Fatal(n, err)
 		}
+	}
+}
+
+// aWorkerWithMemoryRequest is a running worker holding two open items, with one pending memory request (qits-5869).
+func aWorkerWithMemoryRequest(t testing.TB, b *backend) {
+	aWorkerAtWork(t, b)
+	ctx, at := context.Background(), time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	id := uuid.MustParse(workerID)
+	b.change(t, workerID, func(a *store.AgentWorktree) {
+		a.CommissionedTokenSubject = ptr(contractCaller)
+	})
+	used, ref := int64(3072)<<20, "ws-1"
+	b.life.Nodes.Resources[0].Memory.AvailableBytes = 32 << 30
+	b.life.Nodes.Add(nodescontrol.Container{
+		ID:              workerMemoryContID,
+		Consumer:        lifecycle.Consumer,
+		Reference:       &ref,
+		Node:            nodescontrol.NodeRef{Target: lt.NodeLab},
+		MemoryMb:        8192,
+		MemoryInForce:   &nodescontrol.MemoryInForce{MemoryMb: 8192, Change: 1},
+		Wanted:          "running",
+		State:           nodescontrol.StateRunning,
+		MemoryUsedBytes: &used,
+	})
+	b.exec(t, "update workspace set container_id = $1 where id = $2", workerMemoryContID, b.rowIDs[0])
+	if _, err := b.q.InsertStandingClaim(ctx, store.InsertStandingClaimParams{
+		ID:           uuid.New(),
+		AgentID:      id,
+		EntityID:     ptr(workerMemoryItemID),
+		QualifiedID:  workerMemoryItemQID,
+		Archetype:    "TICKET",
+		Title:        "Second ticket",
+		ClaimedAt:    at,
+		EntityStatus: ptr("IMPLEMENTING"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.q.InsertWorkerMemoryRequest(ctx, store.InsertWorkerMemoryRequestParams{
+		ID:              uuid.MustParse(workerMemoryReqID),
+		AgentID:         id,
+		ItemQualifiedID: workerMemoryItemQID,
+		ItemEntityID:    workerMemoryItemID,
+		AskedMb:         9216,
+		RequestedMb:     9216,
+		Reason:          "running full integration suite",
+		CreatedAt:       at,
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

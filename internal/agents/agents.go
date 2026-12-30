@@ -59,6 +59,10 @@ type Lifecycle interface {
 	WorkerRoom(ctx context.Context, repositoryID string) (int, error)
 	// ReconcileWorkerMemory adjusts a running worker container's memory limit to its current target (qits-5866).
 	ReconcileWorkerMemory(ctx context.Context, workspaceID int64)
+	// WorkerMemorySnapshot reads a worker's live container memory state and target breakdown (qits-5869).
+	WorkerMemorySnapshot(ctx context.Context, agentID uuid.UUID) (lifecycle.WorkerMemorySnapshot, error)
+	// ApplyWorkerMemoryGrant attempts live container memory growth for a worker grant without restarting (qits-5869).
+	ApplyWorkerMemoryGrant(ctx context.Context, workspaceID int64) (lifecycle.WorkerMemoryApplyResult, error)
 	Start(ctx context.Context, id int64) (string, error)
 	// AwaitsLateDaemon: the workspace is FAILED since its daemon did not connect in time, and may still
 	// come up. Until it does, or the time for it is over, no agent starts it or leaves it (qits-5438).
@@ -220,15 +224,15 @@ type Service struct {
 	pendingSince           map[uuid.UUID]time.Time
 	factsAt                map[uuid.UUID]time.Time // when a daemon last got an agent's entity facts
 	lastRefusal            map[uuid.UUID]string
-	daemons                map[int64]daemonSeen    // the connected daemons
-	told                   map[uuid.UUID]string    // what a daemon answered last of an agent's message
+	daemons                map[int64]daemonSeen     // the connected daemons
+	told                   map[uuid.UUID]string     // what a daemon answered last of an agent's message
 	workingEnded           map[uuid.UUID]workingEnd // when a daemon stopped answering HELD WORKING for a message
-	nameDue                map[uuid.UUID]bool      // the ad-hoc agents whose session name is to be worked out
-	workIDs                workids.IDs             // what the qualified ids of the events stand for
-	nameTold               map[uuid.UUID]toldName  // the session name a daemon was told last
-	limitTold              map[uuid.UUID]toldLimit // the usage limit a daemon was told last
-	labelled               map[uuid.UUID]string    // the UnheardLabel qits-projects was told last
-	unheardRaised          map[uuid.UUID]uuid.UUID // the message whose alarm was raised
+	nameDue                map[uuid.UUID]bool       // the ad-hoc agents whose session name is to be worked out
+	workIDs                workids.IDs              // what the qualified ids of the events stand for
+	nameTold               map[uuid.UUID]toldName   // the session name a daemon was told last
+	limitTold              map[uuid.UUID]toldLimit  // the usage limit a daemon was told last
+	labelled               map[uuid.UUID]string     // the UnheardLabel qits-projects was told last
+	unheardRaised          map[uuid.UUID]uuid.UUID  // the message whose alarm was raised
 	lastSkip               map[uuid.UUID]string
 	lastStandingSkip       map[int64]string
 	requeued               map[uuid.UUID]backoff

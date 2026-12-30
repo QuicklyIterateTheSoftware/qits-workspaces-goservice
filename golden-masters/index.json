@@ -5116,6 +5116,150 @@
       ]
     },
     {
+      "name": "a worker with a memory request",
+      "slug": "a-worker-with-a-memory-request",
+      "params": {
+        "workerId": "00000000-0000-4000-8000-0000000000a7",
+        "memoryRequestId": "00000000-0000-4000-8000-0000000000d1"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "requestWorkerMemory",
+          "method": "POST",
+          "path": "/workspaces/api/workers/memory/requests",
+          "body": {
+            "gb": 8,
+            "item": "contract-00000001-9",
+            "reason": "running full suite"
+          },
+          "callerRole": "qits:agent",
+          "status": 200,
+          "file": "a-worker-with-a-memory-request/requestWorkerMemory.json",
+          "frozen": {
+            "ids": [
+              "$.request.id"
+            ],
+            "instants": [
+              "$.request.createdAt"
+            ],
+            "strings": [
+              "$.message"
+            ],
+            "numbers": [],
+            "listFilteredTo": null
+          },
+          "events": [
+            {
+              "name": "WorkerMemoryRequested",
+              "file": "a-worker-with-a-memory-request/requestWorkerMemory.WorkerMemoryRequested.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId",
+                  "$.requestId"
+                ],
+                "instants": [],
+                "strings": []
+              }
+            }
+          ],
+          "publishes": [
+            "WorkerMemoryRequested"
+          ]
+        },
+        {
+          "operationId": "getWorkerMemoryStatus",
+          "method": "GET",
+          "path": "/workspaces/api/workers/memory/status",
+          "query": {
+            "worker": "worker-1"
+          },
+          "status": 200,
+          "file": "a-worker-with-a-memory-request/getWorkerMemoryStatus.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listWorkerMemoryRequests",
+          "method": "GET",
+          "path": "/workspaces/api/workers/memory/requests",
+          "status": 200,
+          "file": "a-worker-with-a-memory-request/listWorkerMemoryRequests.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "grantWorkerMemoryRequest",
+          "method": "POST",
+          "path": "/workspaces/api/workers/memory/requests/{memoryRequestId}/grant",
+          "body": {
+            "gb": 9,
+            "reason": "node has room"
+          },
+          "status": 200,
+          "file": "a-worker-with-a-memory-request/grantWorkerMemoryRequest.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.request.decidedAt",
+              "$.request.appliedAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "refuseWorkerMemoryRequest",
+          "method": "POST",
+          "path": "/workspaces/api/workers/memory/requests/{memoryRequestId}/refuse",
+          "body": {
+            "reason": "serialize with flock first"
+          },
+          "status": 200,
+          "file": "a-worker-with-a-memory-request/refuseWorkerMemoryRequest.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.decidedAt",
+              "$.endedAt"
+            ],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "releaseWorkerMemory",
+          "method": "POST",
+          "path": "/workspaces/api/workers/memory/release",
+          "body": {
+            "worker": "worker-1",
+            "item": "contract-00000001-10"
+          },
+          "status": 200,
+          "file": "a-worker-with-a-memory-request/releaseWorkerMemory.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "workspaces of two projects",
       "slug": "workspaces-of-two-projects",
       "params": {},

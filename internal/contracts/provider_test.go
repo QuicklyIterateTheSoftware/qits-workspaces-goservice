@@ -116,6 +116,8 @@ func (p *front) prepare(r *http.Request) {
 		}
 	case strings.HasPrefix(path, "/workspaces/api/agents/") && strings.Contains(path, "/waits"):
 		bearer = p.agent
+	case r.Method == http.MethodPost && path == "/workspaces/api/workers/memory/requests":
+		bearer = p.agent
 	}
 	r.Header.Set("Authorization", "Bearer "+bearer)
 }

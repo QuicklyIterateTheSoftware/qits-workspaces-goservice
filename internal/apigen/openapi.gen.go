@@ -2878,8 +2878,173 @@ type Worker struct {
 	// The container memory limit in force at the moment of the last OOM kill, in MiB.
 	LastOomMemoryMb *int32 `json:"lastOomMemoryMb"`
 	// When the last OOM kill on the worker's workspace was observed.
-	LastOomAt     *time.Time     `json:"lastOomAt"`
-	WaitsForQuota *WaitsForQuota `json:"waitsForQuota,omitempty"`
+	LastOomAt *time.Time `json:"lastOomAt"`
+	// Highest active granted memory floor in MiB for this worker, or null when no grant is active
+	// (qits-5869).
+	MemoryGrantMb *int32 `json:"memoryGrantMb"`
+	// Qualified id of the work item holding the highest active memory grant, or null when no
+	// grant is active (qits-5869).
+	MemoryGrantItem *string        `json:"memoryGrantItem"`
+	WaitsForQuota   *WaitsForQuota `json:"waitsForQuota,omitempty"`
+}
+
+// WorkerMemoryRequestState: PENDING: waiting for the delivery desk or owner. GRANTED: active
+// temporary memory floor. REFUSED: declined with a reason. RELEASED: returned by the worker
+// or revoked. ENDED: automatically closed when the item finished, moved away, was superseded,
+// or the worker ended.
+type WorkerMemoryRequestState struct{ isWorkerMemoryRequestState string }
+
+// The values of WorkerMemoryRequestState. There are no others: the zero WorkerMemoryRequestState is no value, and is not written.
+var (
+	WorkerMemoryRequestStatePending  = WorkerMemoryRequestState{"PENDING"}
+	WorkerMemoryRequestStateGranted  = WorkerMemoryRequestState{"GRANTED"}
+	WorkerMemoryRequestStateRefused  = WorkerMemoryRequestState{"REFUSED"}
+	WorkerMemoryRequestStateReleased = WorkerMemoryRequestState{"RELEASED"}
+	WorkerMemoryRequestStateEnded    = WorkerMemoryRequestState{"ENDED"}
+)
+
+// ParseWorkerMemoryRequestState is the WorkerMemoryRequestState that s names, or an *apicall.EnumError.
+func ParseWorkerMemoryRequestState(s string) (WorkerMemoryRequestState, error) {
+	switch s {
+	case "PENDING":
+		return WorkerMemoryRequestStatePending, nil
+	case "GRANTED":
+		return WorkerMemoryRequestStateGranted, nil
+	case "REFUSED":
+		return WorkerMemoryRequestStateRefused, nil
+	case "RELEASED":
+		return WorkerMemoryRequestStateReleased, nil
+	case "ENDED":
+		return WorkerMemoryRequestStateEnded, nil
+	}
+	return WorkerMemoryRequestState{}, &apicall.EnumError{Enum: "WorkerMemoryRequestState", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero WorkerMemoryRequestState.
+func (e WorkerMemoryRequestState) String() string { return e.isWorkerMemoryRequestState }
+
+// IsZero reports whether e is no value.
+func (e WorkerMemoryRequestState) IsZero() bool { return e == WorkerMemoryRequestState{} }
+
+// MarshalText refuses the zero WorkerMemoryRequestState.
+func (e WorkerMemoryRequestState) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "WorkerMemoryRequestState"}
+	}
+	return []byte(e.isWorkerMemoryRequestState), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *WorkerMemoryRequestState) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseWorkerMemoryRequestState(string(text))
+	return err
+}
+
+// WorkerMemoryRequest is the document's schema.
+type WorkerMemoryRequest struct {
+	ID              string                   `json:"id"`
+	AgentID         string                   `json:"agentId"`
+	WorkerName      string                   `json:"workerName"`
+	ItemQualifiedID string                   `json:"itemQualifiedId"`
+	AskedMb         int32                    `json:"askedMb"`
+	RequestedMb     int32                    `json:"requestedMb"`
+	GrantedMb       *int32                   `json:"grantedMb"`
+	Reason          string                   `json:"reason"`
+	State           WorkerMemoryRequestState `json:"state"`
+	DecidedBy       *string                  `json:"decidedBy"`
+	DecidedAt       *time.Time               `json:"decidedAt"`
+	DecisionReason  *string                  `json:"decisionReason"`
+	WaitingForRoom  bool                     `json:"waitingForRoom"`
+	RoomNotifiedAt  *time.Time               `json:"roomNotifiedAt"`
+	AppliedAt       *time.Time               `json:"appliedAt"`
+	EndedAt         *time.Time               `json:"endedAt"`
+	EndedReason     *string                  `json:"endedReason"`
+	CreatedAt       time.Time                `json:"createdAt"`
+}
+
+// WorkerMemoryRequestList is the document's schema.
+type WorkerMemoryRequestList struct {
+	Requests []WorkerMemoryRequest `json:"requests"`
+}
+
+// CreateWorkerMemoryRequest is the document's schema.
+type CreateWorkerMemoryRequest struct {
+	// Requested memory size in GiB (capped at the worker's initial allotment size).
+	Gb int32 `json:"gb"`
+	// Qualified id of the open work item held by the worker (e.g. qits-5869).
+	Item string `json:"item"`
+	// Why the worker needs more memory for this item.
+	Reason string `json:"reason"`
+}
+
+// WorkerMemoryRequestResult is the document's schema.
+type WorkerMemoryRequestResult struct {
+	Request          WorkerMemoryRequest `json:"request"`
+	CurrentMemoryMb  *int32              `json:"currentMemoryMb"`
+	UsedMemoryMb     *int32              `json:"usedMemoryMb"`
+	InitialMemoryMb  int32               `json:"initialMemoryMb"`
+	Node             *string             `json:"node"`
+	NodeFreeMemoryMb *int32              `json:"nodeFreeMemoryMb"`
+	CappedToInitial  bool                `json:"cappedToInitial"`
+	Message          string              `json:"message"`
+}
+
+// WorkerMemoryStatus is the document's schema.
+type WorkerMemoryStatus struct {
+	WorkerID         string                `json:"workerId"`
+	WorkerName       string                `json:"workerName"`
+	MemoryMb         *int32                `json:"memoryMb"`
+	MemoryTargetMb   *int32                `json:"memoryTargetMb"`
+	InitialMemoryMb  int32                 `json:"initialMemoryMb"`
+	RuleMemoryMb     int32                 `json:"ruleMemoryMb"`
+	GrantMemoryMb    int32                 `json:"grantMemoryMb"`
+	UsedMemoryMb     *int32                `json:"usedMemoryMb"`
+	Node             *string               `json:"node"`
+	NodeFreeMemoryMb *int32                `json:"nodeFreeMemoryMb"`
+	WaitingForRoom   bool                  `json:"waitingForRoom"`
+	ActiveGrants     []WorkerMemoryRequest `json:"activeGrants"`
+	RecentRequests   []WorkerMemoryRequest `json:"recentRequests"`
+}
+
+// GrantWorkerMemoryRequest is the document's schema.
+type GrantWorkerMemoryRequest struct {
+	// Granted memory size in GiB (defaults to the requested size; must not exceed the worker's
+	// initial allotment size).
+	Gb *int32 `json:"gb"`
+	// Optional note from the desk or owner.
+	Reason *string `json:"reason"`
+}
+
+// WorkerMemoryGrantResult is the document's schema.
+type WorkerMemoryGrantResult struct {
+	Request         WorkerMemoryRequest `json:"request"`
+	Applied         bool                `json:"applied"`
+	WaitingForRoom  bool                `json:"waitingForRoom"`
+	CurrentMemoryMb *int32              `json:"currentMemoryMb"`
+	TargetMemoryMb  int32               `json:"targetMemoryMb"`
+	Message         string              `json:"message"`
+}
+
+// RefuseWorkerMemoryRequest is the document's schema.
+type RefuseWorkerMemoryRequest struct {
+	// Why the request was refused.
+	Reason string `json:"reason"`
+}
+
+// ReleaseWorkerMemoryRequest is the document's schema.
+type ReleaseWorkerMemoryRequest struct {
+	// Qualified id of the work item whose grant or pending request should be released.
+	Item *string `json:"item"`
+	// UUID of a specific memory request to release.
+	ID *string `json:"id"`
+	// Worker UUID or name (defaults to the calling worker for qits:agent).
+	Worker *string `json:"worker"`
+}
+
+// ReleaseWorkerMemoryResult is the document's schema.
+type ReleaseWorkerMemoryResult struct {
+	Released int32  `json:"released"`
+	Message  string `json:"message"`
 }
 
 // WaitsForQuota: The agent's harness stopped at a usage limit of its provider and waits for
@@ -7512,6 +7677,356 @@ func EndWorker404(body APIError) EndWorkerAnswer { return EndWorkerAnswer{apical
 // EndWorker413 answers 413. The body is too large
 func EndWorker413(body APIError) EndWorkerAnswer { return EndWorkerAnswer{apicall.JSON(413, body)} }
 
+// OpListWorkerMemoryRequests is the operation listWorkerMemoryRequests.
+var OpListWorkerMemoryRequests = apicall.Operation{ID: "listWorkerMemoryRequests", Pattern: "GET /workspaces/api/workers/memory/requests"}
+
+// ListWorkerMemoryRequestsCall is a call of listWorkerMemoryRequests.
+type ListWorkerMemoryRequestsCall struct{ isListWorkerMemoryRequestsCall apicall.Call }
+
+// State is the query parameter state.
+func (c ListWorkerMemoryRequestsCall) State() (WorkerMemoryRequestState, error) {
+	return apicall.OrZero(c.isListWorkerMemoryRequestsCall, "query", "state", ParseWorkerMemoryRequestState)
+}
+
+// Worker is the query parameter worker. Worker UUID or name (e.g. worker-16).
+func (c ListWorkerMemoryRequestsCall) Worker() string {
+	return c.isListWorkerMemoryRequestsCall.Text("query", "worker")
+}
+
+// HasWorker reports whether the call has the parameter worker, be it empty.
+func (c ListWorkerMemoryRequestsCall) HasWorker() bool {
+	return c.isListWorkerMemoryRequestsCall.Given("query", "worker")
+}
+
+// All is the query parameter all. Include recent REFUSED, RELEASED, and ENDED requests.
+func (c ListWorkerMemoryRequestsCall) All() (*bool, error) {
+	return apicall.Optional(c.isListWorkerMemoryRequestsCall, "query", "all", apicall.Bool)
+}
+
+// ListWorkerMemoryRequestsAnswer is an answer of listWorkerMemoryRequests. Only the functions below make one.
+type ListWorkerMemoryRequestsAnswer struct{ isListWorkerMemoryRequestsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListWorkerMemoryRequestsAnswer) With(name, value string) ListWorkerMemoryRequestsAnswer {
+	return ListWorkerMemoryRequestsAnswer{a.isListWorkerMemoryRequestsAnswer.With(name, value)}
+}
+
+// ListWorkerMemoryRequests200 answers 200. The matching worker memory requests.
+func ListWorkerMemoryRequests200(body WorkerMemoryRequestList) ListWorkerMemoryRequestsAnswer {
+	return ListWorkerMemoryRequestsAnswer{apicall.JSON(200, body)}
+}
+
+// ListWorkerMemoryRequests400 answers 400. Invalid state or worker filter.
+func ListWorkerMemoryRequests400(body APIError) ListWorkerMemoryRequestsAnswer {
+	return ListWorkerMemoryRequestsAnswer{apicall.JSON(400, body)}
+}
+
+// ListWorkerMemoryRequests401 answers 401. Not Authorized
+func ListWorkerMemoryRequests401() ListWorkerMemoryRequestsAnswer {
+	return ListWorkerMemoryRequestsAnswer{apicall.Empty(401)}
+}
+
+// ListWorkerMemoryRequests403 answers 403. Not Allowed
+func ListWorkerMemoryRequests403() ListWorkerMemoryRequestsAnswer {
+	return ListWorkerMemoryRequestsAnswer{apicall.Empty(403)}
+}
+
+// ListWorkerMemoryRequests404 answers 404. No such worker.
+func ListWorkerMemoryRequests404(body APIError) ListWorkerMemoryRequestsAnswer {
+	return ListWorkerMemoryRequestsAnswer{apicall.JSON(404, body)}
+}
+
+// OpRequestWorkerMemory is the operation requestWorkerMemory.
+var OpRequestWorkerMemory = apicall.Operation{ID: "requestWorkerMemory", Pattern: "POST /workspaces/api/workers/memory/requests"}
+
+// RequestWorkerMemoryCall is a call of requestWorkerMemory.
+type RequestWorkerMemoryCall struct{ isRequestWorkerMemoryCall apicall.Call }
+
+// Body is the call's body, of at most limit bytes.
+func (c RequestWorkerMemoryCall) Body(limit int64) (CreateWorkerMemoryRequest, error) {
+	return apicall.Body[CreateWorkerMemoryRequest](c.isRequestWorkerMemoryCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c RequestWorkerMemoryCall) ContentType() string {
+	return c.isRequestWorkerMemoryCall.ContentType()
+}
+
+// RequestWorkerMemoryAnswer is an answer of requestWorkerMemory. Only the functions below make one.
+type RequestWorkerMemoryAnswer struct{ isRequestWorkerMemoryAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a RequestWorkerMemoryAnswer) With(name, value string) RequestWorkerMemoryAnswer {
+	return RequestWorkerMemoryAnswer{a.isRequestWorkerMemoryAnswer.With(name, value)}
+}
+
+// RequestWorkerMemory200 answers 200. The recorded memory request and live container
+// snapshot.
+func RequestWorkerMemory200(body WorkerMemoryRequestResult) RequestWorkerMemoryAnswer {
+	return RequestWorkerMemoryAnswer{apicall.JSON(200, body)}
+}
+
+// RequestWorkerMemory400 answers 400. Invalid gb, item, or reason.
+func RequestWorkerMemory400(body APIError) RequestWorkerMemoryAnswer {
+	return RequestWorkerMemoryAnswer{apicall.JSON(400, body)}
+}
+
+// RequestWorkerMemory401 answers 401. Not Authorized
+func RequestWorkerMemory401() RequestWorkerMemoryAnswer {
+	return RequestWorkerMemoryAnswer{apicall.Empty(401)}
+}
+
+// RequestWorkerMemory403 answers 403. NOT_A_WORKER: only live workers may request memory.
+func RequestWorkerMemory403(body APIError) RequestWorkerMemoryAnswer {
+	return RequestWorkerMemoryAnswer{apicall.JSON(403, body)}
+}
+
+// RequestWorkerMemory409 answers 409. ITEM_NOT_HELD: the worker does not hold this open item.
+// MEMORY_REQUEST_PENDING: a pending request already exists for this worker and item.
+func RequestWorkerMemory409(body APIError) RequestWorkerMemoryAnswer {
+	return RequestWorkerMemoryAnswer{apicall.JSON(409, body)}
+}
+
+// RequestWorkerMemory413 answers 413. The body is too large.
+func RequestWorkerMemory413(body APIError) RequestWorkerMemoryAnswer {
+	return RequestWorkerMemoryAnswer{apicall.JSON(413, body)}
+}
+
+// OpGetWorkerMemoryStatus is the operation getWorkerMemoryStatus.
+var OpGetWorkerMemoryStatus = apicall.Operation{ID: "getWorkerMemoryStatus", Pattern: "GET /workspaces/api/workers/memory/status"}
+
+// GetWorkerMemoryStatusCall is a call of getWorkerMemoryStatus.
+type GetWorkerMemoryStatusCall struct{ isGetWorkerMemoryStatusCall apicall.Call }
+
+// Worker is the query parameter worker. Worker UUID or name (defaults to the calling worker
+// for qits:agent).
+func (c GetWorkerMemoryStatusCall) Worker() string {
+	return c.isGetWorkerMemoryStatusCall.Text("query", "worker")
+}
+
+// HasWorker reports whether the call has the parameter worker, be it empty.
+func (c GetWorkerMemoryStatusCall) HasWorker() bool {
+	return c.isGetWorkerMemoryStatusCall.Given("query", "worker")
+}
+
+// GetWorkerMemoryStatusAnswer is an answer of getWorkerMemoryStatus. Only the functions below make one.
+type GetWorkerMemoryStatusAnswer struct{ isGetWorkerMemoryStatusAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetWorkerMemoryStatusAnswer) With(name, value string) GetWorkerMemoryStatusAnswer {
+	return GetWorkerMemoryStatusAnswer{a.isGetWorkerMemoryStatusAnswer.With(name, value)}
+}
+
+// GetWorkerMemoryStatus200 answers 200. The worker's memory status.
+func GetWorkerMemoryStatus200(body WorkerMemoryStatus) GetWorkerMemoryStatusAnswer {
+	return GetWorkerMemoryStatusAnswer{apicall.JSON(200, body)}
+}
+
+// GetWorkerMemoryStatus400 answers 400. worker is required for non-worker callers.
+func GetWorkerMemoryStatus400(body APIError) GetWorkerMemoryStatusAnswer {
+	return GetWorkerMemoryStatusAnswer{apicall.JSON(400, body)}
+}
+
+// GetWorkerMemoryStatus401 answers 401. Not Authorized
+func GetWorkerMemoryStatus401() GetWorkerMemoryStatusAnswer {
+	return GetWorkerMemoryStatusAnswer{apicall.Empty(401)}
+}
+
+// GetWorkerMemoryStatus403 answers 403. NOT_A_WORKER: calling agent is not a worker.
+func GetWorkerMemoryStatus403(body APIError) GetWorkerMemoryStatusAnswer {
+	return GetWorkerMemoryStatusAnswer{apicall.JSON(403, body)}
+}
+
+// GetWorkerMemoryStatus404 answers 404. No such worker.
+func GetWorkerMemoryStatus404(body APIError) GetWorkerMemoryStatusAnswer {
+	return GetWorkerMemoryStatusAnswer{apicall.JSON(404, body)}
+}
+
+// OpGrantWorkerMemoryRequest is the operation grantWorkerMemoryRequest.
+var OpGrantWorkerMemoryRequest = apicall.Operation{ID: "grantWorkerMemoryRequest", Pattern: "POST /workspaces/api/workers/memory/requests/{id}/grant"}
+
+// GrantWorkerMemoryRequestCall is a call of grantWorkerMemoryRequest.
+type GrantWorkerMemoryRequestCall struct{ isGrantWorkerMemoryRequestCall apicall.Call }
+
+// ID is the path parameter id. UUID of the worker memory request.
+func (c GrantWorkerMemoryRequestCall) ID() string {
+	return c.isGrantWorkerMemoryRequestCall.Text("path", "id")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c GrantWorkerMemoryRequestCall) Body(limit int64) (*GrantWorkerMemoryRequest, error) {
+	return apicall.OptionalBody[GrantWorkerMemoryRequest](c.isGrantWorkerMemoryRequestCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c GrantWorkerMemoryRequestCall) ContentType() string {
+	return c.isGrantWorkerMemoryRequestCall.ContentType()
+}
+
+// GrantWorkerMemoryRequestAnswer is an answer of grantWorkerMemoryRequest. Only the functions below make one.
+type GrantWorkerMemoryRequestAnswer struct{ isGrantWorkerMemoryRequestAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GrantWorkerMemoryRequestAnswer) With(name, value string) GrantWorkerMemoryRequestAnswer {
+	return GrantWorkerMemoryRequestAnswer{a.isGrantWorkerMemoryRequestAnswer.With(name, value)}
+}
+
+// GrantWorkerMemoryRequest200 answers 200. The granted request and live resize outcome.
+func GrantWorkerMemoryRequest200(body WorkerMemoryGrantResult) GrantWorkerMemoryRequestAnswer {
+	return GrantWorkerMemoryRequestAnswer{apicall.JSON(200, body)}
+}
+
+// GrantWorkerMemoryRequest400 answers 400. EXCEEDS_INITIAL_MEMORY, invalid id, gb, or reason.
+func GrantWorkerMemoryRequest400(body APIError) GrantWorkerMemoryRequestAnswer {
+	return GrantWorkerMemoryRequestAnswer{apicall.JSON(400, body)}
+}
+
+// GrantWorkerMemoryRequest401 answers 401. Not Authorized
+func GrantWorkerMemoryRequest401() GrantWorkerMemoryRequestAnswer {
+	return GrantWorkerMemoryRequestAnswer{apicall.Empty(401)}
+}
+
+// GrantWorkerMemoryRequest403 answers 403. A project's own desk may not grant worker memory.
+func GrantWorkerMemoryRequest403(body APIError) GrantWorkerMemoryRequestAnswer {
+	return GrantWorkerMemoryRequestAnswer{apicall.JSON(403, body)}
+}
+
+// GrantWorkerMemoryRequest404 answers 404. No such memory request.
+func GrantWorkerMemoryRequest404(body APIError) GrantWorkerMemoryRequestAnswer {
+	return GrantWorkerMemoryRequestAnswer{apicall.JSON(404, body)}
+}
+
+// GrantWorkerMemoryRequest409 answers 409. Request is not PENDING, worker has ended, or item
+// is no longer held open.
+func GrantWorkerMemoryRequest409(body APIError) GrantWorkerMemoryRequestAnswer {
+	return GrantWorkerMemoryRequestAnswer{apicall.JSON(409, body)}
+}
+
+// GrantWorkerMemoryRequest413 answers 413. The body is too large.
+func GrantWorkerMemoryRequest413(body APIError) GrantWorkerMemoryRequestAnswer {
+	return GrantWorkerMemoryRequestAnswer{apicall.JSON(413, body)}
+}
+
+// OpRefuseWorkerMemoryRequest is the operation refuseWorkerMemoryRequest.
+var OpRefuseWorkerMemoryRequest = apicall.Operation{ID: "refuseWorkerMemoryRequest", Pattern: "POST /workspaces/api/workers/memory/requests/{id}/refuse"}
+
+// RefuseWorkerMemoryRequestCall is a call of refuseWorkerMemoryRequest.
+type RefuseWorkerMemoryRequestCall struct{ isRefuseWorkerMemoryRequestCall apicall.Call }
+
+// ID is the path parameter id. UUID of the worker memory request.
+func (c RefuseWorkerMemoryRequestCall) ID() string {
+	return c.isRefuseWorkerMemoryRequestCall.Text("path", "id")
+}
+
+// Body is the call's body, of at most limit bytes.
+func (c RefuseWorkerMemoryRequestCall) Body(limit int64) (RefuseWorkerMemoryRequest, error) {
+	return apicall.Body[RefuseWorkerMemoryRequest](c.isRefuseWorkerMemoryRequestCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c RefuseWorkerMemoryRequestCall) ContentType() string {
+	return c.isRefuseWorkerMemoryRequestCall.ContentType()
+}
+
+// RefuseWorkerMemoryRequestAnswer is an answer of refuseWorkerMemoryRequest. Only the functions below make one.
+type RefuseWorkerMemoryRequestAnswer struct{ isRefuseWorkerMemoryRequestAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a RefuseWorkerMemoryRequestAnswer) With(name, value string) RefuseWorkerMemoryRequestAnswer {
+	return RefuseWorkerMemoryRequestAnswer{a.isRefuseWorkerMemoryRequestAnswer.With(name, value)}
+}
+
+// RefuseWorkerMemoryRequest200 answers 200. The refused memory request.
+func RefuseWorkerMemoryRequest200(body WorkerMemoryRequest) RefuseWorkerMemoryRequestAnswer {
+	return RefuseWorkerMemoryRequestAnswer{apicall.JSON(200, body)}
+}
+
+// RefuseWorkerMemoryRequest400 answers 400. Invalid id or missing/too-long reason.
+func RefuseWorkerMemoryRequest400(body APIError) RefuseWorkerMemoryRequestAnswer {
+	return RefuseWorkerMemoryRequestAnswer{apicall.JSON(400, body)}
+}
+
+// RefuseWorkerMemoryRequest401 answers 401. Not Authorized
+func RefuseWorkerMemoryRequest401() RefuseWorkerMemoryRequestAnswer {
+	return RefuseWorkerMemoryRequestAnswer{apicall.Empty(401)}
+}
+
+// RefuseWorkerMemoryRequest403 answers 403. A project's own desk may not refuse worker
+// memory.
+func RefuseWorkerMemoryRequest403(body APIError) RefuseWorkerMemoryRequestAnswer {
+	return RefuseWorkerMemoryRequestAnswer{apicall.JSON(403, body)}
+}
+
+// RefuseWorkerMemoryRequest404 answers 404. No such memory request.
+func RefuseWorkerMemoryRequest404(body APIError) RefuseWorkerMemoryRequestAnswer {
+	return RefuseWorkerMemoryRequestAnswer{apicall.JSON(404, body)}
+}
+
+// RefuseWorkerMemoryRequest409 answers 409. Request is not PENDING.
+func RefuseWorkerMemoryRequest409(body APIError) RefuseWorkerMemoryRequestAnswer {
+	return RefuseWorkerMemoryRequestAnswer{apicall.JSON(409, body)}
+}
+
+// RefuseWorkerMemoryRequest413 answers 413. The body is too large.
+func RefuseWorkerMemoryRequest413(body APIError) RefuseWorkerMemoryRequestAnswer {
+	return RefuseWorkerMemoryRequestAnswer{apicall.JSON(413, body)}
+}
+
+// OpReleaseWorkerMemory is the operation releaseWorkerMemory.
+var OpReleaseWorkerMemory = apicall.Operation{ID: "releaseWorkerMemory", Pattern: "POST /workspaces/api/workers/memory/release"}
+
+// ReleaseWorkerMemoryCall is a call of releaseWorkerMemory.
+type ReleaseWorkerMemoryCall struct{ isReleaseWorkerMemoryCall apicall.Call }
+
+// Body is the call's body, of at most limit bytes.
+func (c ReleaseWorkerMemoryCall) Body(limit int64) (*ReleaseWorkerMemoryRequest, error) {
+	return apicall.OptionalBody[ReleaseWorkerMemoryRequest](c.isReleaseWorkerMemoryCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c ReleaseWorkerMemoryCall) ContentType() string {
+	return c.isReleaseWorkerMemoryCall.ContentType()
+}
+
+// ReleaseWorkerMemoryAnswer is an answer of releaseWorkerMemory. Only the functions below make one.
+type ReleaseWorkerMemoryAnswer struct{ isReleaseWorkerMemoryAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ReleaseWorkerMemoryAnswer) With(name, value string) ReleaseWorkerMemoryAnswer {
+	return ReleaseWorkerMemoryAnswer{a.isReleaseWorkerMemoryAnswer.With(name, value)}
+}
+
+// ReleaseWorkerMemory200 answers 200. How many memory requests were released.
+func ReleaseWorkerMemory200(body ReleaseWorkerMemoryResult) ReleaseWorkerMemoryAnswer {
+	return ReleaseWorkerMemoryAnswer{apicall.JSON(200, body)}
+}
+
+// ReleaseWorkerMemory400 answers 400. Invalid id or missing worker.
+func ReleaseWorkerMemory400(body APIError) ReleaseWorkerMemoryAnswer {
+	return ReleaseWorkerMemoryAnswer{apicall.JSON(400, body)}
+}
+
+// ReleaseWorkerMemory401 answers 401. Not Authorized
+func ReleaseWorkerMemory401() ReleaseWorkerMemoryAnswer {
+	return ReleaseWorkerMemoryAnswer{apicall.Empty(401)}
+}
+
+// ReleaseWorkerMemory403 answers 403. A worker may only release its own memory; a project's
+// own desk may not release worker memory.
+func ReleaseWorkerMemory403(body APIError) ReleaseWorkerMemoryAnswer {
+	return ReleaseWorkerMemoryAnswer{apicall.JSON(403, body)}
+}
+
+// ReleaseWorkerMemory404 answers 404. No such worker or memory request.
+func ReleaseWorkerMemory404(body APIError) ReleaseWorkerMemoryAnswer {
+	return ReleaseWorkerMemoryAnswer{apicall.JSON(404, body)}
+}
+
+// ReleaseWorkerMemory413 answers 413. The body is too large.
+func ReleaseWorkerMemory413(body APIError) ReleaseWorkerMemoryAnswer {
+	return ReleaseWorkerMemoryAnswer{apicall.JSON(413, body)}
+}
+
 // AdhocControllerEndpoints are the operations of the tag Adhoc Controller.
 type AdhocControllerEndpoints interface {
 	// ListAdhocAgents answers GET /workspaces/api/adhoc/agents.
@@ -8312,6 +8827,24 @@ type WorkerControllerEndpoints interface {
 	// EndWorker answers POST /workspaces/api/workers/{id}/end.
 	// End a worker
 	EndWorker(ctx context.Context, call EndWorkerCall) (EndWorkerAnswer, error)
+	// ListWorkerMemoryRequests answers GET /workspaces/api/workers/memory/requests.
+	// List worker memory requests
+	ListWorkerMemoryRequests(ctx context.Context, call ListWorkerMemoryRequestsCall) (ListWorkerMemoryRequestsAnswer, error)
+	// RequestWorkerMemory answers POST /workspaces/api/workers/memory/requests.
+	// Request more memory for a worker
+	RequestWorkerMemory(ctx context.Context, call RequestWorkerMemoryCall) (RequestWorkerMemoryAnswer, error)
+	// GetWorkerMemoryStatus answers GET /workspaces/api/workers/memory/status.
+	// Show worker memory status
+	GetWorkerMemoryStatus(ctx context.Context, call GetWorkerMemoryStatusCall) (GetWorkerMemoryStatusAnswer, error)
+	// GrantWorkerMemoryRequest answers POST /workspaces/api/workers/memory/requests/{id}/grant.
+	// Grant a worker memory request
+	GrantWorkerMemoryRequest(ctx context.Context, call GrantWorkerMemoryRequestCall) (GrantWorkerMemoryRequestAnswer, error)
+	// RefuseWorkerMemoryRequest answers POST /workspaces/api/workers/memory/requests/{id}/refuse.
+	// Refuse a worker memory request
+	RefuseWorkerMemoryRequest(ctx context.Context, call RefuseWorkerMemoryRequestCall) (RefuseWorkerMemoryRequestAnswer, error)
+	// ReleaseWorkerMemory answers POST /workspaces/api/workers/memory/release.
+	// Release worker memory grant(s)
+	ReleaseWorkerMemory(ctx context.Context, call ReleaseWorkerMemoryCall) (ReleaseWorkerMemoryAnswer, error)
 }
 
 // RegisterWorkerController registers them on mux, each behind gate. fail is the body of a 500.
@@ -8328,5 +8861,29 @@ func RegisterWorkerController(mux apicall.Mux, h WorkerControllerEndpoints, gate
 	mux.Handle(OpEndWorker.Pattern, gate(OpEndWorker, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.EndWorker(ctx, EndWorkerCall{c})
 		return a.isEndWorkerAnswer, err
+	}, options...)))
+	mux.Handle(OpListWorkerMemoryRequests.Pattern, gate(OpListWorkerMemoryRequests, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListWorkerMemoryRequests(ctx, ListWorkerMemoryRequestsCall{c})
+		return a.isListWorkerMemoryRequestsAnswer, err
+	}, options...)))
+	mux.Handle(OpRequestWorkerMemory.Pattern, gate(OpRequestWorkerMemory, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.RequestWorkerMemory(ctx, RequestWorkerMemoryCall{c})
+		return a.isRequestWorkerMemoryAnswer, err
+	}, options...)))
+	mux.Handle(OpGetWorkerMemoryStatus.Pattern, gate(OpGetWorkerMemoryStatus, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetWorkerMemoryStatus(ctx, GetWorkerMemoryStatusCall{c})
+		return a.isGetWorkerMemoryStatusAnswer, err
+	}, options...)))
+	mux.Handle(OpGrantWorkerMemoryRequest.Pattern, gate(OpGrantWorkerMemoryRequest, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GrantWorkerMemoryRequest(ctx, GrantWorkerMemoryRequestCall{c})
+		return a.isGrantWorkerMemoryRequestAnswer, err
+	}, options...)))
+	mux.Handle(OpRefuseWorkerMemoryRequest.Pattern, gate(OpRefuseWorkerMemoryRequest, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.RefuseWorkerMemoryRequest(ctx, RefuseWorkerMemoryRequestCall{c})
+		return a.isRefuseWorkerMemoryRequestAnswer, err
+	}, options...)))
+	mux.Handle(OpReleaseWorkerMemory.Pattern, gate(OpReleaseWorkerMemory, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ReleaseWorkerMemory(ctx, ReleaseWorkerMemoryCall{c})
+		return a.isReleaseWorkerMemoryAnswer, err
 	}, options...)))
 }

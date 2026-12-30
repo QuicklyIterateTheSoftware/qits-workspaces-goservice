@@ -20,6 +20,13 @@ returning *;
 -- name: GetWorker :one
 select * from worker where agent_id = @agent_id;
 
+-- name: GetWorkerByName :one
+select w.* from worker w
+join agent_worktree a on a.id = w.agent_id
+where lower(trim(a.agent_name)) = lower(trim(@name::text))
+order by w.created_at desc
+limit 1;
+
 -- name: GetWorkerByRequestKey :one
 select * from worker where request_key = @request_key::text;
 

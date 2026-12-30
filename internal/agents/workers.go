@@ -272,6 +272,12 @@ func (s *Service) workerView(ctx context.Context, w store.Worker) (Worker, error
 	for _, c := range claims {
 		v.OpenItems = append(v.OpenItems, c.QualifiedID)
 	}
+	if grants, err := s.q.ListActiveGrantsByAgent(ctx, a.ID); err == nil && len(grants) > 0 && grants[0].GrantedMb != nil {
+		v.MemoryGrantMb = grants[0].GrantedMb
+		v.MemoryGrantItem = ptr(grants[0].ItemQualifiedID)
+	} else if err != nil {
+		return Worker{}, err
+	}
 	if w.WorkspaceID != nil {
 		row, err := s.workspace(ctx, *w.WorkspaceID)
 		if err != nil {
@@ -686,6 +692,7 @@ func (s *Service) closeWorker(ctx context.Context, w store.Worker) error {
 	if err != nil {
 		return err
 	}
+	endedGrants := s.endWorkerMemoryForAgent(ctx, w.AgentID, "worker ended")
 	if err := s.announceRemoval(ctx, w.AgentID); err != nil {
 		return s.holdWorker(ctx, w, "Its removal could not be published, by which its items go back: "+err.Error())
 	}
@@ -705,6 +712,9 @@ func (s *Service) closeWorker(ctx context.Context, w store.Worker) error {
 			} else if others {
 				if why := s.stopLeaving(ctx, a, *row); why != "" {
 					return s.holdWorker(ctx, w, why)
+				}
+				if endedGrants && s.Lifecycle != nil {
+					s.Lifecycle.ReconcileWorkerMemory(ctx, row.ID)
 				}
 				continue
 			}
