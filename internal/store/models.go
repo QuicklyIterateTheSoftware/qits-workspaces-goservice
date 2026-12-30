@@ -247,6 +247,10 @@ type AgentWorktree struct {
 	RemovalSeenAt            *time.Time
 	RemovalClaimedAt         *time.Time
 	TurnOpen                 bool
+	Model                    *string
+	Effort                   *string
+	NextModel                *string
+	NextEffort               *string
 }
 
 type BranchDeliveryNotice struct {

@@ -49,6 +49,8 @@ type StartRequest struct {
 	EntityID      *string           `json:"entityId,omitempty"`
 	WrapperBranch string            `json:"wrapperBranch,omitempty"`
 	Harness       string            `json:"harness"`
+	Model         string            `json:"model,omitempty"`
+	Effort        string            `json:"effort,omitempty"`
 	Env           map[string]string `json:"env"`
 	// Projects are the slugs of the other projects the agent needs a worktree in (held_items.go). A daemon
 	// that does not know the field ignores it.

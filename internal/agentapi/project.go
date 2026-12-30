@@ -46,7 +46,7 @@ func (a API) putProjectAgents(ctx context.Context, call apigen.PutProjectAgentsC
 		}
 		want.Agents = append(want.Agents, agents.ProjectAgent{Name: w.Name, Surface: w.Surface, Description: w.Description, State: enum.Or(state),
 			Token:     agents.ProjectAgentToken{Kind: enum.Or(kind), Context: w.Token.Context, Entity: w.Token.Entity},
-			SessionID: w.SessionID, Harness: enum.Or(harness), EndSession: end})
+			SessionID: w.SessionID, Harness: enum.Or(harness), Model: enum.Or(w.Model), Effort: enum.Or(w.Effort), EndSession: end})
 	}
 	out, err := a.Service.WantProjectAgents(ctx, call.ProjectID(), want)
 	return apigen.PutProjectAgents200(out), err

@@ -52,6 +52,9 @@ type ProjectAgent struct {
 	SessionID string
 	// Harness is what its next new conversation runs on, and a new agent (qits-5859); "" keeps the one it has.
 	Harness string
+	// Model and Effort are optional overrides for its next new conversation, and a new agent (qits-5888); "" uses the harness default.
+	Model  string
+	Effort string
 	// EndSession asks for a new, empty conversation; nil withdraws that (new_session.go).
 	EndSession *EndSession
 }
@@ -341,7 +344,7 @@ func (s *Service) ProjectAgentsOf(ctx context.Context, projectID string) ([]Proj
 			activity = &st
 		}
 		out = append(out, ProjectAgentView{AgentID: a.ID.String(), Name: deref(a.AgentName), Surface: deref(a.Surface),
-			RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), Harness: enum.Of(apigen.ParseAgentHarness, a.Harness), SessionID: a.SessionID, CommandID: a.CommandID, TokenSubject: a.CommissionedTokenSubject,
+			RunState: enum.Of(apigen.ParseAgentRunState, a.RunState), Harness: enum.Of(apigen.ParseAgentHarness, a.Harness), Model: a.Model, Effort: a.Effort, SessionID: a.SessionID, CommandID: a.CommandID, TokenSubject: a.CommissionedTokenSubject,
 			WorkspaceRowID: a.WorkspaceID, Activity: enum.Ptr(apigen.ParseAgentActivityState, activity), WaitingSince: a.WaitingSince,
 			MessageUnheard: a.PendingText != nil, StartRefusal: a.StartRefusal, EndSessionWaitsFor: s.endSessionWaitsFor(ctx, a)})
 	}
@@ -356,6 +359,7 @@ func (s *Service) insertProjectAgent(ctx context.Context, want ProjectAgents, w 
 		TokenKind: &w.Token.Kind, TokenContext: &w.Token.Context, TokenEntity: trimmed(&w.Token.Entity),
 		TokenEntityQualifiedID: trimmed(&w.Token.entityQualifiedID),
 		Description:            trimmed(&w.Description), SessionID: trimmed(&w.SessionID), Harness: cmp.Or(w.Harness, apigen.AgentHarnessClaude.String()), NextHarness: trimmed(&w.Harness),
+		NextModel: trimmed(&w.Model), NextEffort: trimmed(&w.Effort),
 		RunState: startState(w.State), CreatedAt: now, QueuedAt: &now}
 	if in.SessionID != nil {
 		ended, err := s.q.IsSessionEnded(ctx, *in.SessionID)
@@ -369,6 +373,9 @@ func (s *Service) insertProjectAgent(ctx context.Context, want ProjectAgents, w 
 		} else if err != nil {
 			return err
 		}
+	}
+	if in.SessionID == nil {
+		in.Model, in.Effort = trimmed(&w.Model), trimmed(&w.Effort)
 	}
 	if w.EndSession != nil && in.SessionID == nil {
 		in.EndedSessionAskedAt = ptr(w.EndSession.askedAt()) // it begins anew by itself
@@ -404,7 +411,7 @@ func (s *Service) updateProjectAgent(ctx context.Context, project projectRef, a 
 			return err
 		}
 	}
-	ask := store.AskEndSessionParams{ID: a.ID, NextHarness: trimmed(&w.Harness), SessionID: nil, AskedAt: nil, Force: false}
+	ask := store.AskEndSessionParams{ID: a.ID, NextHarness: trimmed(&w.Harness), NextModel: trimmed(&w.Model), NextEffort: trimmed(&w.Effort), SessionID: nil, AskedAt: nil, Force: false}
 	if w.EndSession != nil {
 		ask.SessionID, ask.AskedAt, ask.Force = trimmed(&w.EndSession.SessionID), ptr(w.EndSession.askedAt()), w.EndSession.Force
 	}
