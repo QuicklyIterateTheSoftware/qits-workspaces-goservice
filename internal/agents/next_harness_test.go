@@ -505,3 +505,54 @@ func TestANewAgentTakesTheHarness(t *testing.T) {
 		t.Fatalf("%+v", v)
 	}
 }
+
+func TestModelAndEffortFollowNextNewConversationAndStartRequest(t *testing.T) {
+	// Fresh start takes model and effort immediately and passes them on StartRequest.
+	e := newEnv(t)
+	fresh := wantDesk()
+	fresh.Name, fresh.SessionID, fresh.Harness, fresh.Model, fresh.Effort = "fresh", "", agy, "gemini-4-neon", "medium"
+	got := e.want(fresh)["fresh"]
+	if deref(got.Model) != "gemini-4-neon" || deref(got.Effort) != "medium" {
+		t.Fatalf("fresh view: %+v", got)
+	}
+
+	// Existing desk: stating next model/effort alone does not alter the running conversation.
+	d := newDesk(t)
+	w := wantDesk()
+	w.Harness, w.Model, w.Effort = agy, "gemini-4-neon", "medium"
+	v := d.want(w)["desk"]
+	d.idle()
+	if v.Model != nil || v.Effort != nil {
+		t.Fatalf("running view changed before end: %+v", v)
+	}
+	if a := d.agentRow(d.id); a.Model != nil || a.Effort != nil || deref(a.NextModel) != "gemini-4-neon" || deref(a.NextEffort) != "medium" {
+		t.Fatalf("row before end: %+v", a)
+	}
+
+	// Ending the session promotes next_model and next_effort and passes them on StartRequest.
+	w.EndSession = forced(oldSession)
+	d.want(w)
+	d.idle()
+	d.pass()
+	v = d.view()
+	if v.Harness != apigen.AgentHarnessAgy || deref(v.Model) != "gemini-4-neon" || deref(v.Effort) != "medium" {
+		t.Fatalf("view after promote: %+v", v)
+	}
+	if req := d.startRequest(d.id.String()); req.Harness != agy || req.Model != "gemini-4-neon" || req.Effort != "medium" {
+		t.Fatalf("start request after promote: %+v", req)
+	}
+
+	// Clearing model/effort back to empty promotes null on the next new conversation.
+	w.Harness, w.Model, w.Effort = claude, "", ""
+	w.EndSession = forced("")
+	d.want(w)
+	d.idle()
+	d.pass()
+	v = d.view()
+	if v.Harness != apigen.AgentHarnessClaude || v.Model != nil || v.Effort != nil {
+		t.Fatalf("view after clear: %+v", v)
+	}
+	if req := d.startRequest(d.id.String()); req.Harness != claude || req.Model != "" || req.Effort != "" {
+		t.Fatalf("start request after clear: %+v", req)
+	}
+}

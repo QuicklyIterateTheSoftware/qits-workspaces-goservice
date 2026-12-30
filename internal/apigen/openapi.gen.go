@@ -849,8 +849,14 @@ type ProjectAgent struct {
 	// agent. Stating it changes nothing by itself: the conversation that runs goes on where it
 	// is. Left out, the agent keeps the harness it has, and a new one gets CLAUDE. A new agent
 	// that resumes a session gets the harness of that session
-	Harness    json.RawMessage `json:"harness,omitempty"`
-	EndSession *EndSession     `json:"endSession,omitempty"`
+	Harness json.RawMessage `json:"harness,omitempty"`
+	// The model of the agent's next new conversation, and of a new agent; null or blank uses the
+	// harness default
+	Model *string `json:"model"`
+	// The reasoning effort of the agent's next new conversation, and of a new agent; null or
+	// blank uses the harness default
+	Effort     *string     `json:"effort"`
+	EndSession *EndSession `json:"endSession,omitempty"`
 }
 
 // EndSession: Asks for a new, empty conversation of the agent: this session ends at a safe
@@ -971,9 +977,14 @@ type ProjectAgentView struct {
 	Surface  string        `json:"surface"`
 	RunState AgentRunState `json:"runState"`
 	// The harness of the conversation it has now, or of the start that is to begin one
-	Harness   AgentHarness `json:"harness"`
-	SessionID *string      `json:"sessionId"`
-	CommandID *string      `json:"commandId"`
+	Harness AgentHarness `json:"harness"`
+	// The explicit model override of the conversation it has now, or null for the harness default
+	Model *string `json:"model"`
+	// The explicit reasoning effort override of the conversation it has now, or null for the
+	// harness default
+	Effort    *string `json:"effort"`
+	SessionID *string `json:"sessionId"`
+	CommandID *string `json:"commandId"`
 	// Who it is at qits-idp; the token itself is never answered
 	TokenSubject   *string `json:"tokenSubject"`
 	WorkspaceRowID *int64  `json:"workspaceRowId"`

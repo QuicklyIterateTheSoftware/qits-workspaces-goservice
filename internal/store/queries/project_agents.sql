@@ -22,12 +22,12 @@ limit 1;
 insert into agent_worktree (
   id, repository_id, kind, project_slug, agent_name, surface, token_kind, token_context, token_entity,
   token_entity_qualified_id, description,
-  session_id, ended_session_id, ended_session_asked_at, harness, next_harness, state, run_state, created_at, queued_at,
+  session_id, ended_session_id, ended_session_asked_at, harness, next_harness, model, effort, next_model, next_effort, state, run_state, created_at, queued_at,
   repository_project, repository_name, repository_named_at
 ) values (
   @id, nullif(@repository_id::text, ''), 'PROJECT', @project_slug, @agent_name, @surface, @token_kind, @token_context, @token_entity,
   @token_entity_qualified_id, @description,
-  @session_id, sqlc.narg(ended_session_id)::text, sqlc.narg(ended_session_asked_at)::timestamptz, @harness, sqlc.narg(next_harness)::text, 'ACTIVE', @run_state, @created_at, @queued_at,
+  @session_id, sqlc.narg(ended_session_id)::text, sqlc.narg(ended_session_asked_at)::timestamptz, @harness, sqlc.narg(next_harness)::text, sqlc.narg(model)::text, sqlc.narg(effort)::text, sqlc.narg(next_model)::text, sqlc.narg(next_effort)::text, 'ACTIVE', @run_state, @created_at, @queued_at,
   sqlc.narg(repository_project)::text, sqlc.narg(repository_name)::text,
   case when sqlc.narg(repository_name)::text is not null then now() end
 )
@@ -84,12 +84,17 @@ with asked as (
 )
 update agent_worktree a set
   next_harness = sqlc.narg(next_harness)::text,
+  next_model = sqlc.narg(next_model)::text,
+  next_effort = sqlc.narg(next_effort)::text,
   end_session_id = case when asked.stands then a.session_id end,
   end_session_asked_at = case when asked.stands then sqlc.narg(asked_at)::timestamptz end,
   end_session_force = case when asked.stands then @force::boolean else a.end_session_force and a.end_session_asked_at is null end
 from asked
 where a.id = asked.agent
-  and (asked.stands or a.end_session_asked_at is not null or a.next_harness is distinct from sqlc.narg(next_harness)::text);
+  and (asked.stands or a.end_session_asked_at is not null
+       or a.next_harness is distinct from sqlc.narg(next_harness)::text
+       or a.next_model is distinct from sqlc.narg(next_model)::text
+       or a.next_effort is distinct from sqlc.narg(next_effort)::text);
 
 -- name: ListEndSessions :many
 -- The agents whose session is to end, the longest asked for first.
@@ -106,6 +111,8 @@ update agent_worktree set
   ended_session_id = coalesce(nullif(@session_id::text, ''), ended_session_id, 'none'),
   ended_session_asked_at = end_session_asked_at, end_session_id = null, end_session_asked_at = null,
   harness = coalesce(next_harness, harness),
+  model = next_model,
+  effort = next_effort,
   session_id = null, command_id = null, started_at = null, waiting_since = null,
   start_refusal = null, start_refused_at = null,
   usage_limit_over = coalesce(usage_limit_since, usage_limit_over), usage_limit_since = null, usage_limit_until = null,

@@ -799,6 +799,12 @@ components:
           - CLAUDE
           - AGY
           description: "The harness of the agent's next new conversation, however that is asked for, and of a new agent. Stating it changes nothing by itself: the conversation that runs goes on where it is. Left out, the agent keeps the harness it has, and a new one gets CLAUDE. A new agent that resumes a session gets the harness of that session"
+        model:
+          type: [string, "null"]
+          description: "The model of the agent's next new conversation, and of a new agent; null or blank uses the harness default"
+        effort:
+          type: [string, "null"]
+          description: "The reasoning effort of the agent's next new conversation, and of a new agent; null or blank uses the harness default"
         endSession:
           $ref: "#/components/schemas/EndSession"
     EndSession:
@@ -872,6 +878,12 @@ components:
         harness:
           description: "The harness of the conversation it has now, or of the start that is to begin one"
           $ref: "#/components/schemas/AgentHarness"
+        model:
+          type: [string, "null"]
+          description: "The explicit model override of the conversation it has now, or null for the harness default"
+        effort:
+          type: [string, "null"]
+          description: "The explicit reasoning effort override of the conversation it has now, or null for the harness default"
         sessionId:
           type: [string, "null"]
         commandId:
