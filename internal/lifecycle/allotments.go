@@ -47,8 +47,8 @@ var (
 	// nodeIsWhy finds the node in reasonOn.
 	nodeIsWhy = regexp.MustCompile(`node (\S+) is the reason`)
 	// countedByShare finds what was asked for, what the percentage is (share.room), and what the node has without the other
-	// workspaces, which is not there when nodes-control does not tell enough.
-	countedByShare = regexp.MustCompile(`(\d+) MiB were asked for.* which is (\d+) MiB, .* and (\d+) MiB without them`)
+	// workspaces, which is empty when nodes-control does not tell enough.
+	countedByShare = regexp.MustCompile(`(\d+) MiB were asked for.* which is (\d+) MiB,(?:.* and (\d+) MiB without them)?`)
 )
 
 // share is what this service has of a node whose percentages apply.

@@ -330,7 +330,7 @@ func (s *Service) tellOfDesk(ctx context.Context, row store.Workspace, t store.D
 		detail := []any{"workspace", row.ID, "project", deref(row.RepositoryProject), "trouble", t.Kind, "since", t.Since, "node", deref(row.Node), "why", deref(row.RuntimeError)}
 		if t.Kind == troublePassed {
 			mb, nodes, err := s.passedNeeds(ctx, row)
-			detail = append(detail, "memoryMb", mb, "nodes", nodes)
+			detail = append(detail, "memoryMb", mb, "nodes", namesOf(nodes))
 			if err != nil {
 				detail = append(detail, "unread", err)
 			}
@@ -465,8 +465,10 @@ func DeskIssueText(row store.Workspace, kind string) string {
 	return withReason(before, why, after)
 }
 
-// What memoryAdvice says when the percentage is the reason, by which passedAdvice finds that.
+// What both memoryAdvice and passedAdvice say.
 const (
+	// whatServicesHave names the command that counts the swarm services too: `qits nodes containers list` leaves them out.
+	whatServicesHave     = "`qits nodes allotments list` shows what each service has."
 	noPercentageThere    = "The workspaces have no percentage there: `qits nodes allotments set` gives them one."
 	smallPercentageThere = "The percentage of the workspaces there is too small: `qits nodes allotments set` raises it."
 )
@@ -485,16 +487,19 @@ func memoryAdvice(why string) (waitsFor, advice string) {
 	case has(budgetUnread):
 		return "memory", "Stopping another one does not help. It is tried again."
 	}
+	const ifOthersHaveEnough = "If others have enough there, stop one: `qits workspaces list`, `qits workspaces stop <number>`."
 	m := countedByShare.FindStringSubmatch(why)
 	if m == nil {
-		return "memory", "If others have enough there, stop one: `qits workspaces list`, `qits workspaces stop <number>`."
+		return "memory", ifOthersHaveEnough
 	}
 	number := func(i int) int64 { n, _ := strconv.ParseInt(m[i], 10, 64); return n }
 	switch asked := number(1); {
 	case number(2) < asked:
 		return "memory", smallPercentageThere
+	case m[3] == "": // nodes-control does not tell what the free memory is made of
+		return "memory", ifOthersHaveEnough
 	case number(3) < asked:
-		return "memory", "Stopping other workspaces does not free enough there; `qits nodes containers list` shows who has the memory."
+		return "memory", "Stopping other workspaces does not free enough there; " + whatServicesHave
 	}
 	return "memory", "Stop one or more others there: `qits workspaces list`, then `qits workspaces stop <number>`."
 }
@@ -515,27 +520,30 @@ func withReason(before, why, after string) string {
 }
 
 // PassedIssueText is the description of the issue of a start that others may pass. It needs mb MiB on one of the nodes, whose names get
-// the room that is left. othersHave tells whether another workspace has memory on one of them, nil when that cannot be told.
-func PassedIssueText(row store.Workspace, mb int, nodes []string, othersHave *bool) string {
+// the room that is left. othersHave tells whether another workspace has memory on one of them, nil when that cannot be told. mayUseMb is
+// the most that the percentages let the workspaces have on one of them, below 0 without any percentage there, and nil when they do not
+// limit it on each node, or that cannot be told.
+func PassedIssueText(row store.Workspace, mb int, nodes []string, othersHave *bool, mayUseMb *int64) string {
 	before := fmt.Sprintf("Workspace %d has waited over %d minutes for %d MiB of memory on ", row.ID, int(firstKeeps.Minutes()), mb)
-	after := ", and smaller ones may go first. " + passedAdvice(deref(row.RuntimeError), len(nodes), othersHave)
+	after := ", and smaller ones may go first. " + passedAdvice(mb, othersHave, mayUseMb)
 	return before + someOf(nodes, issueLimit-utf8.RuneCountInString(before+after)) + after
 }
 
-// passedAdvice is what helps a start that others may pass, on so many nodes. The reason why is that of one node only, so for several it
-// does not tell.
-func passedAdvice(why string, nodes int, othersHave *bool) string {
-	const onceFree = " Once enough is free, this issue closes by itself."
-	if othersHave == nil {
-		return "`qits nodes containers list` shows who has it; if a workspace does, stop it." + onceFree
-	}
-	if *othersHave {
+// passedAdvice is what helps a start that others may pass. It does not say that somebody has the memory: when nobody can tell what the
+// percentages are, all of it may be free.
+func passedAdvice(mb int, othersHave *bool, mayUseMb *int64) string {
+	const onceStarted = " Once it starts, this closes by itself."
+	switch {
+	case othersHave != nil && *othersHave:
 		return "Stop one there: `qits workspaces list`, then `qits workspaces stop <number>`. This issue then closes by itself."
+	case mayUseMb != nil && *mayUseMb < 0:
+		return noPercentageThere + onceStarted
+	case mayUseMb != nil && *mayUseMb < int64(mb):
+		return smallPercentageThere + onceStarted
+	case othersHave == nil:
+		return "Stop a workspace there, if any; " + whatServicesHave + onceStarted
 	}
-	if _, advice := memoryAdvice(why); nodes == 1 && (advice == noPercentageThere || advice == smallPercentageThere) {
-		return advice + " This issue then closes by itself."
-	}
-	return "No other workspace has memory there; `qits nodes containers list` shows who has." + onceFree
+	return "No other workspace has memory there; " + whatServicesHave + onceStarted
 }
 
 // someOf are the names in at most limit characters. It says how many it leaves out, and cuts the first one when even that has no room.
@@ -572,15 +580,42 @@ func shortened(text string, limit int) string {
 }
 
 // passedNeeds are the MiB that a start needs which others may pass, and the nodes that it may go to.
-func (s *Service) passedNeeds(ctx context.Context, row store.Workspace) (mb int, names []string, err error) {
+func (s *Service) passedNeeds(ctx context.Context, row store.Workspace) (mb int, nodes []nodescontrol.Node, err error) {
 	if mb, err = s.containerMemoryMb(ctx, row); err != nil {
 		return 0, nil, err
 	}
-	nodes, err := s.mayGoTo(ctx, row)
+	nodes, err = s.mayGoTo(ctx, row)
+	return mb, nodes, err
+}
+
+func namesOf(nodes []nodescontrol.Node) (names []string) {
 	for _, n := range nodes {
 		names = append(names, n.Target)
 	}
-	return mb, names, err
+	return names
+}
+
+// mayUseMb is the mayUseMb of PassedIssueText.
+func (s *Service) mayUseMb(ctx context.Context, row store.Workspace, nodes []nodescontrol.Node) *int64 {
+	m := measured{known: nodes, shares: map[string]share{}}
+	if err := m.readShares(ctx, s); err != nil {
+		s.log().Info("could not tell what the percentages allow on the nodes that a start waits for; its issue does not say", "workspace", row.ID, "error", err)
+		return nil
+	}
+	if len(nodes) == 0 || len(m.shares) < len(nodes) {
+		return nil // there is a node whose percentages do not apply
+	}
+	most := int64(-1)
+	for _, h := range m.shares {
+		switch {
+		case h.row == nil || h.row.Percent == nil:
+		case h.row.AllottedMb == nil:
+			return nil // the memory of the node was not measured
+		default:
+			most = max(most, *h.row.AllottedMb)
+		}
+	}
+	return &most
 }
 
 // othersHaveMemory tells whether a workspace other than row has memory on one of the nodes, nil when nodes-control does not say, or
@@ -631,7 +666,8 @@ func (s *Service) fileDeskIssue(ctx context.Context, row store.Workspace, t stor
 			if err != nil {
 				return err
 			}
-			text = PassedIssueText(row, mb, nodes, s.othersHaveMemory(ctx, row, nodes))
+			names := namesOf(nodes)
+			text = PassedIssueText(row, mb, names, s.othersHaveMemory(ctx, row, names), s.mayUseMb(ctx, row, nodes))
 		} else if t.Kind == troubleRepeated {
 			last := store.DeskFailure{}
 			if len(failures) > 0 {

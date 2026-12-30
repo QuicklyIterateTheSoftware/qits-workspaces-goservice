@@ -602,8 +602,8 @@ nodes-control from before them, all of the above stays as it is: `GET /nodes/api
   nobody, and so is one that no node can fill now. **It holds back others until it has waited for an hour** (`queued_at`). Then they pass it; it still waits
   and starts when it fits, tried before those that came later. Its name is in the `runtimeError` of the others; stopping it lets them go on.
   **A start that still waits after its hour is reported** once, by a WARN and an issue in its project: which workspace, how much memory, on which nodes
-  and what helps: to stop another workspace only when one has memory on those nodes, else the containers of others, or the percentage of a single node when that is
-  too small (`passedAdvice`, qits-5970). The issue is resolved when it starts or does not wait any more.
+  and what helps: to stop another workspace only when one has memory on those nodes, else to raise the percentage when that is too small on
+  all of them, or to look at `qits nodes allotments list`, which counts swarm services too (`passedAdvice`, qits-5970). The issue is resolved when it starts or does not wait any more.
 - **What a person sees:** `runtimeError`, the refusal and the capacity's `detail` have the sentence "The percentage of the workspaces on node
   ws-proof is the reason, not its memory", or "The memory of node ws-proof is the reason, not the percentage of the workspaces".
 

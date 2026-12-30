@@ -534,50 +534,124 @@ func TestAStartThatOthersMayPassIsToldOf(t *testing.T) {
 	}
 }
 
-// unlisted is a nodes-control that does not tell its containers.
-type unlisted struct{ lifecycle.Containers }
-
-func (unlisted) ListContainers(context.Context, string) ([]nodescontrol.Container, error) {
-	return nil, errors.New("no list now")
+// silent is a nodes-control that does not tell its containers, or what each service may use.
+type silent struct {
+	lifecycle.Containers
+	containers, allotments bool
 }
 
-// Only a workspace that has memory on one of the named nodes is to be stopped. Where nobody can tell whether one has, the issue does not claim it.
+func (s silent) ListContainers(ctx context.Context, consumer string) ([]nodescontrol.Container, error) {
+	if s.containers {
+		return nil, errors.New("no list now")
+	}
+	return s.Containers.ListContainers(ctx, consumer)
+}
+
+func (s silent) ListAllotments(ctx context.Context, node string) ([]nodescontrol.ServiceMemory, error) {
+	if s.allotments {
+		return nil, errors.New("no list now")
+	}
+	return s.Containers.ListAllotments(ctx, node)
+}
+
+// Only a workspace that has memory on one of the named nodes is to be stopped, and only a percentage that is too small on all of them is
+// the cause. What nobody can tell, the issue does not claim. The start asks for 10240 MiB, and a node has 40000.
 func TestTheIssueOfAPassedStartAdvisesWhatHelps(t *testing.T) {
-	const stopOne, noOther = " Stop one there: `qits workspaces list`, then `qits workspaces stop <number>`. ", " No other workspace has memory there; `qits nodes containers list` shows who has. "
+	const (
+		stopOne   = " Stop one there: `qits workspaces list`, then `qits workspaces stop <number>`. This issue then closes by itself."
+		noOther   = " No other workspace has memory there; `qits nodes allotments list` shows what each service has. Once it starts, this closes by itself."
+		unknown   = " Stop a workspace there, if any; `qits nodes allotments list` shows what each service has. Once it starts, this closes by itself."
+		tooSmall  = " The percentage of the workspaces there is too small: `qits nodes allotments set` raises it. Once it starts, this closes by itself."
+		noPercent = " The workspaces have no percentage there: `qits nodes allotments set` gives them one. Once it starts, this closes by itself."
+	)
+	nas, lab := lt.NodeNas, lt.NodeLab
+	on := func(e *lt.Env, node, consumer, reference string, mb int, change func(*nodescontrol.Container)) {
+		c := nodescontrol.Container{ID: node + " " + reference, Consumer: consumer, Reference: &reference, Node: nodescontrol.NodeRef{Target: node},
+			MemoryMb: mb, Wanted: "running", State: nodescontrol.StateRunning}
+		if change != nil {
+			change(&c)
+		}
+		e.Nodes.Add(c)
+	}
+	full := func(e *lt.Env, node string) { on(e, node, "someone", "service", 39000, nil) }
+	nothing := func(*lt.Env, store.Workspace) {}
+	fullNas := func(e *lt.Env, _ store.Workspace) { full(e, nas) }
+	exited, off := 0, -2
 	for name, c := range map[string]struct {
-		full     func(e *lt.Env)
-		unlisted bool
-		want     string
+		percent []int                              // of nas and lab, -1 for no row there, off where they do not apply
+		there   func(e *lt.Env, w store.Workspace) // when the issue is written
+		silent  silent
+		want    string
 	}{
-		"another service":   {func(e *lt.Env) { another(e, "c1", 39000) }, false, noOther},
-		"another workspace": {func(e *lt.Env) { ours(e, "c1", 19000) }, false, stopOne},
-		"both":              {func(e *lt.Env) { another(e, "c1", 30000); ours(e, "c2", 5000) }, false, stopOne},
-		"a workspace on a node that it may not go to": {func(e *lt.Env) {
-			another(e, "c1", 39000)
-			e.Nodes.Add(nodescontrol.Container{ID: "c2", Consumer: lifecycle.Consumer, Reference: ref("ws-99"), Node: nodescontrol.NodeRef{Target: lt.NodeLab},
-				MemoryMb: 5000, Wanted: "running", State: nodescontrol.StateRunning})
-		}, false, noOther},
-		"a small percentage": {func(e *lt.Env) { e.Nodes.Shares[lt.NodeNas].Percent = 20 }, false, " The percentage of the workspaces there is too small: `qits nodes allotments set` raises it. "},
-		"it cannot be told":  {func(e *lt.Env) { another(e, "c1", 39000) }, true, " `qits nodes containers list` shows who has it; if a workspace does, stop it. "},
+		"another service":   {[]int{50}, fullNas, silent{}, noOther},
+		"another workspace": {[]int{50}, func(e *lt.Env, _ store.Workspace) { ours(e, "c1", 19000) }, silent{}, stopOne},
+		"both":              {[]int{50}, func(e *lt.Env, _ store.Workspace) { on(e, nas, "someone", "service", 30000, nil); ours(e, "c2", 5000) }, silent{}, stopOne},
+		"a workspace on a node that it may not go to": {[]int{50}, func(e *lt.Env, _ store.Workspace) {
+			full(e, nas)
+			on(e, lab, lifecycle.Consumer, "ws-99", 5000, nil)
+		}, silent{}, noOther},
+		"its own container": {[]int{50}, func(e *lt.Env, w store.Workspace) {
+			full(e, nas)
+			on(e, nas, lifecycle.Consumer, fmt.Sprintf("ws-%d", w.ID), 500, nil)
+		}, silent{}, noOther},
+		"a container that ended": {[]int{50}, func(e *lt.Env, _ store.Workspace) {
+			full(e, nas)
+			on(e, nas, lifecycle.Consumer, "ws-99", 500, func(c *nodescontrol.Container) { c.State, c.ExitCode = nodescontrol.StateExited, &exited })
+		}, silent{}, noOther},
+		"the preparation of another": {[]int{50}, func(e *lt.Env, _ store.Workspace) {
+			full(e, nas)
+			on(e, nas, lifecycle.Consumer, "ws-99 preparation", 500, nil)
+		}, silent{}, noOther},
+
+		"a small percentage": {[]int{20}, nothing, silent{}, tooSmall},
+		"no percentage":      {[]int{-1}, nothing, silent{}, noPercent},
+		"a small percentage, only the free memory is told": {[]int{20}, func(e *lt.Env, _ store.Workspace) {
+			share(e, func(s *lt.Share) { s.FreeOnly = true })
+		}, silent{}, tooSmall},
+		"small percentages on both nodes":                        {[]int{20, 20}, nothing, silent{}, tooSmall},
+		"no percentage on both nodes":                            {[]int{-1, -1}, nothing, silent{}, noPercent},
+		"a small percentage, and none on the other":              {[]int{20, -1}, nothing, silent{}, tooSmall},
+		"none on the first, a small one there":                   {[]int{-1, 20}, nothing, silent{}, tooSmall},
+		"a small percentage, the other node full":                {[]int{20, 50}, func(e *lt.Env, _ store.Workspace) { full(e, lab) }, silent{}, noOther},
+		"a small percentage, the other node has none that apply": {[]int{20, off}, nothing, silent{}, noOther},
+		"a full node, a small percentage there":                  {[]int{50, 20}, fullNas, silent{}, noOther},
+
+		"the containers are not told":                       {[]int{50}, fullNas, silent{containers: true}, unknown},
+		"the containers are not told, a small percentage":   {[]int{20}, nothing, silent{containers: true}, tooSmall},
+		"the percentages are not told":                      {[]int{20}, nothing, silent{allotments: true}, noOther},
+		"neither the containers nor the percentages, small": {[]int{20}, nothing, silent{containers: true, allotments: true}, unknown},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := shared(t, 50)
+			nodes := []string{nas, lab}[:len(c.percent)]
+			e := onNodes(t, nodes...)
+			for i, percent := range c.percent {
+				if percent == off {
+					continue
+				}
+				e.Nodes.Shares[nodes[i]] = &lt.Share{UsableMb: 40000, Percent: percent}
+			}
+			roomFor(e, 0)
+			for _, n := range nodes { // so that it is refused; what is there afterwards decides
+				on(e, n, "someone", "first", 39000, nil)
+			}
 			filed := &issues{}
-			c.full(e)
 			e.Service.Issues = filed
 			pass := clock(e)
 			w := waitingWorker(t, e, "")
 			if _, err := e.Service.DB.Exec(ctx, "update workspace set repository_project = 'billing' where id = $1", w.ID); err != nil {
 				t.Fatal(err)
 			}
-			if c.unlisted {
-				e.Service.Containers = unlisted{e.Service.Containers}
+			for _, n := range nodes {
+				e.Nodes.Forget(n + " first")
 			}
+			c.there(e, w)
+			c.silent.Containers = e.Service.Containers
+			e.Service.Containers = c.silent
 			pass(61 * time.Minute)
 			for range 3 {
 				e.Service.TellOfDeskWaits(ctx)
 			}
-			if len(filed.filed) != 1 || !strings.Contains(filed.filed[0].text, c.want) {
+			if len(filed.filed) != 1 || !strings.HasSuffix(filed.filed[0].text, c.want) {
 				t.Fatalf("want%s: %+v", c.want, filed.filed)
 			}
 		})
@@ -627,17 +701,19 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 		"not the percentage of the workspaces: the percentage of the workspaces there is 50 %, which is 20000 MiB, and their other containers have 8000 MiB of it; the node has 1000 MiB free, and "
 	const once = " Once the desk starts, this issue closes by itself."
 	const ifOthers = "If others have enough there, stop one: `qits workspaces list`, `qits workspaces stop <number>`." + once
-	const notEnough = "Stopping other workspaces does not free enough there; `qits nodes containers list` shows who has the memory." + once
+	const notEnough = "Stopping other workspaces does not free enough there; `qits nodes allotments list` shows what each service has." + once
 	const stopOthers = "Stop one or more others there: `qits workspaces list`, then `qits workspaces stop <number>`." + once
-	const noOther = "No other workspace has memory there; `qits nodes containers list` shows who has. Once enough is free, this issue closes by itself."
-	const whoHasIt = "`qits nodes containers list` shows who has it; if a workspace does, stop it. Once enough is free, this issue closes by itself."
+	const smallPercentage = "The percentage of the workspaces there is too small: `qits nodes allotments set` raises it."
+	const onceStarted = " Once it starts, this closes by itself."
+	const noOther = "No other workspace has memory there; `qits nodes allotments list` shows what each service has." + onceStarted
+	const whoHasIt = "Stop a workspace there, if any; `qits nodes allotments list` shows what each service has." + onceStarted
 	yes, no := true, false
+	small, none := int64(131071), int64(-1)
 	// The names of real nodes, an id as they are now and more memory than any has.
-	passedBecause := func(why string, othersHave *bool, nodes ...string) string {
-		return lifecycle.PassedIssueText(store.Workspace{ID: 1000178, RuntimeError: &why}, 131072, nodes, othersHave)
+	passed := func(othersHave *bool, mayUseMb *int64) string {
+		return lifecycle.PassedIssueText(store.Workspace{ID: 1000178}, 131072, []string{"qits-laptop", "ubuntu-16gb-fsn1-1", "workstation", "ws-proof"}, othersHave, mayUseMb)
 	}
-	estate := []string{"qits-laptop", "ubuntu-16gb-fsn1-1", "workstation", "ws-proof"}
-	passedOn := "Workspace 1000178 has waited over 60 minutes for 131072 MiB of memory on "
+	passedOn := "Workspace 1000178 has waited over 60 minutes for 131072 MiB of memory on qits-laptop, ubuntu-16gb-fsn1-1 and 2 more, and smaller ones may go first. "
 	broken := "the image registry.example/qits-workspace:2026.1229.1 does not exist."
 	failed := store.Workspace{ID: 1000178, RuntimeError: &broken}
 	notRenewed := "not renewed yet: its new image is not on the node, and the old container runs on; it is tried again (node ws-proof has less than the 16 MiB free that a pull takes)"
@@ -681,29 +757,25 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 			"It is tried again by itself. With the cause gone, `qits workspaces start 1000178` starts it at once. This issue then closes by itself.", false},
 		"failed, no reason": {lifecycle.DeskIssueText(store.Workspace{ID: 7}, "FAILED"), "The desk is down: workspace 7 fails to start. " +
 			"It is tried again by itself. With the cause gone, `qits workspaces start 7` starts it at once. This issue then closes by itself.", false},
-		"passed": {lifecycle.PassedIssueText(row, 10240, []string{"ws-proof", "workstation"}, &yes), "Workspace 1000178 has waited over 60 minutes for 10240 MiB of memory on ws-proof, workstation, " +
+		"passed": {lifecycle.PassedIssueText(row, 10240, []string{"ws-proof", "workstation"}, &yes, &small), "Workspace 1000178 has waited over 60 minutes for 10240 MiB of memory on ws-proof, workstation, " +
 			"and smaller ones may go first. Stop one there: `qits workspaces list`, then `qits workspaces stop <number>`. This issue then closes by itself.", false},
 		"renewal": {lifecycle.DeskIssueText(store.Workspace{ID: 7, Node: &node, RuntimeError: &notRenewed}, "RENEWAL"), "The desk runs on an old image: workspace 7 cannot get the new one on node ws-proof " +
 			"(node ws-proof has less than the 16 MiB free that a pull takes). It is tried again. Once that works, this issue closes by itself.", false},
-		"maintenance":          {lifecycle.DeskIssueText(store.Workspace{ID: 7, Node: &node, RuntimeError: &window}, "MAINTENANCE"), waitsForWindow, false},
-		"maintenance, refused": {lifecycle.DeskIssueText(store.Workspace{ID: 7, Node: &node, RuntimeError: &refused}, "MAINTENANCE"), waitsForWindow, false},
-		"longest maintenance":  {lifecycle.DeskIssueText(longest(), "MAINTENANCE"), "", true},
-		"longest renewal":      {lifecycle.DeskIssueText(longest(), "RENEWAL"), "", true},
-		"longest memory":       {lifecycle.DeskIssueText(longest(), "MEMORY"), "", true},
-		"longest failed":       {lifecycle.DeskIssueText(longest(), "FAILED"), "", true},
-		"longest passed":       {lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes, &yes), "", true},
-		"passed, others' memory": {passedBecause(nodeIsWhy+"9000 MiB without them", &no, estate...),
-			passedOn + "qits-laptop, ubuntu-16gb-fsn1-1 and 2 more, and smaller ones may go first. " + noOther, false},
-		"passed, unknown": {passedBecause(nodeIsWhy+"9000 MiB without them", nil, estate...),
-			passedOn + "qits-laptop, ubuntu-16gb-fsn1-1 and 2 more, and smaller ones may go first. " + whoHasIt, false},
-		// The reason is that of one of the nodes only.
-		"passed, one of the percentages, others' memory": {passedBecause(share+"8000 MiB, and their other containers have 0 MiB of it; the node has 9000 MiB free, and 9000 MiB without them", &no, "ws-proof", "nas"), passedOn + "ws-proof, nas, and smaller ones may go first. " + noOther, false},
-		"passed, small percentage": {passedBecause(share+"8000 MiB, and their other containers have 0 MiB of it; the node has 9000 MiB free, and 9000 MiB without them", &no, "ws-proof"), passedOn + "ws-proof, and smaller ones may go first. " +
-			"The percentage of the workspaces there is too small: `qits nodes allotments set` raises it. This issue then closes by itself.", false},
-		"passed, no percentage": {passedBecause("the workspaces have no percentage of the memory of node ws-proof", &no, "ws-proof"), passedOn + "ws-proof, and smaller ones may go first. " +
-			"The workspaces have no percentage there: `qits nodes allotments set` gives them one. This issue then closes by itself.", false},
-		"longest passed, others' memory": {lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes, &no), "", true},
-		"longest passed, unknown":        {lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes, nil), "", true},
+		"maintenance":                      {lifecycle.DeskIssueText(store.Workspace{ID: 7, Node: &node, RuntimeError: &window}, "MAINTENANCE"), waitsForWindow, false},
+		"maintenance, refused":             {lifecycle.DeskIssueText(store.Workspace{ID: 7, Node: &node, RuntimeError: &refused}, "MAINTENANCE"), waitsForWindow, false},
+		"longest maintenance":              {lifecycle.DeskIssueText(longest(), "MAINTENANCE"), "", true},
+		"longest renewal":                  {lifecycle.DeskIssueText(longest(), "RENEWAL"), "", true},
+		"longest memory":                   {lifecycle.DeskIssueText(longest(), "MEMORY"), "", true},
+		"longest failed":                   {lifecycle.DeskIssueText(longest(), "FAILED"), "", true},
+		"longest passed":                   {lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes, &yes, nil), "", true},
+		"passed, others' memory":           {passed(&no, nil), strings.Replace(passedOn, ", ubuntu-16gb-fsn1-1 and 2", " and 3", 1) + noOther, false},
+		"passed, unknown":                  {passed(nil, nil), passedOn + whoHasIt, false},
+		"passed, small percentage":         {passed(&no, &small), passedOn + smallPercentage + onceStarted, false},
+		"passed, no percentage":            {passed(&no, &none), passedOn + "The workspaces have no percentage there: `qits nodes allotments set` gives them one." + onceStarted, false},
+		"longest passed, others' memory":   {lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes, &no, nil), "", true},
+		"longest passed, unknown":          {lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes, nil, nil), "", true},
+		"longest passed, small percentage": {lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes, &no, &small), "", true},
+		"longest passed, no percentage":    {lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes, &no, &none), "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			n := utf8.RuneCountInString(c.text)
@@ -746,7 +818,7 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 			}
 		})
 	}
-	if text := lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes, &yes); !strings.Contains(text, "… and 99 more,") {
+	if text := lifecycle.PassedIssueText(longest(), math.MaxInt64, manyNodes, &yes, nil); !strings.Contains(text, "… and 99 more,") {
 		t.Fatal(text)
 	}
 }
@@ -757,7 +829,7 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 func TestTheMemoryIssueAdvisesWhatHelps(t *testing.T) {
 	const (
 		stop      = "Stop one or more others there: "
-		notEnough = "Stopping other workspaces does not free enough there; "
+		notEnough = "Stopping other workspaces does not free enough there; `qits nodes allotments list` shows what each service has. "
 		tooSmall  = "The percentage of the workspaces there is too small: "
 		noPercent = "The workspaces have no percentage there: "
 		unknown   = "If others have enough there, stop one: "
@@ -796,6 +868,10 @@ func TestTheMemoryIssueAdvisesWhatHelps(t *testing.T) {
 			ours(e, "c1", 6000)
 			service(e, nas, 34000)
 		}, "node nas", unknown, true},
+		"percentage, nodes-control tells no more": {[]int{5}, 0, func(e *lt.Env) {
+			share(e, func(s *lt.Share) { s.FreeOnly = true })
+			ours(e, "c1", 500)
+		}, "node nas", tooSmall, false},
 
 		"refused by nodes-control, others nothing": {[]int{50}, 0, refuses, "node nas", unknown, false},
 		"refused by nodes-control, others enough":  {[]int{50}, 0, func(e *lt.Env) { refuses(e); ours(e, "c1", 6000) }, "node nas", unknown, false},
