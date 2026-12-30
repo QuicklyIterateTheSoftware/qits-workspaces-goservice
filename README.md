@@ -122,7 +122,7 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_WORKSPACES_CONTAINER_MEMORY_MB` | The memory of a workspace container on a node, swap included, in MiB. Default `6144`. |
 | `QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB` | The same for a project workspace, the one with the desk, the UI builder and the refinement rooms (qits-5402). Default `3072`. |
 | `QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB` | The same for a worker's workspace (qits-5421). Default `10240`. |
-| `QITS_WORKSPACES_NODE_VOLUMES` | The shared volumes of an operator who renamed the runner's (`QITS_SYSTEM_RUNNER_*_VOLUME`), by node, as JSON: `{"ws-proof":{"credential":"…","m2":"…","pnpm":"…"}}`, each left out keeping its default. The last word over the credential volume qits-system reports. Default: none. |
+| `QITS_WORKSPACES_NODE_VOLUMES` | The shared volumes of an operator who renamed the runner's (`QITS_SYSTEM_RUNNER_*_VOLUME`), by node id or name (only the id outlives a rename), as JSON: `{"ws-proof":{"credential":"…","m2":"…","pnpm":"…"}}`, each left out keeping its default. The last word over the credential volume qits-system reports. Default: none. |
 | `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`, `_PREPARE_TIMEOUT` | The container watch, and how long the preparation container before a start may take. Default `10s`, `2m`. |
 | `QITS_WORKSPACES_FILL_MEMORY_MB`, `_FILL_TIMEOUT`, `_DIRECTORY_SWEEP_INTERVAL` | The filling container's memory and time, and how often ended directories are cleaned up. Default `1024`, `8m`, `10m`. The filling waits up to 4 minutes for others on its node, so the time has to be well above that. It begins once the node has the image. 10 minutes or more are refused at the start: the container watch gives a container up that no row names 20 minutes after its request, and the pull may take 9 of them. |
 | `QITS_WORKSPACES_LATE_DAEMON_GRACE` | How long after a missed `_PROVISION_CONNECT_TIMEOUT` nothing automatic starts the workspace again or moves its agents, since its daemon may still connect (qits-5438). Default `5m`; `0` turns the holding back off. |
@@ -406,7 +406,7 @@ A workspace's container has one of two homes, the row's `home`: a qits-system le
 container that nodes-control (project nodes, its contract's section 14) places on a node. The lease path
 is unchanged and stays the default.
 
-- **Which home.** The table `placement_node` lists the nodes, by their targets' names, in the order they
+- **Which home.** The table `placement_node` lists the nodes, by their names (a renamed node stays in it, qits-5997), in the order they
   are tried, or `*` alone for every node with Docker (the most free memory first). Empty, the default:
   every new placement is a lease, exactly as before. `GET /workspaces/api/placement-nodes` reads it (any
   role, `qits workspaces placement-nodes show`); `PUT` replaces it (`qits:admin`, `qits:admin-agent`,
@@ -706,6 +706,13 @@ The daemon then only fetches.
   that was placed with one, until its placement ends.
 - **Stop and start** keep the directory and need neither the mirror nor the toggle. When nodes-control has lost
   the container, the next one gets the same directory on the same node.
+- **A renamed node** (qits-5997, `internal/lifecycle/nodenames.go`) keeps its workspaces, their directories and its place in the list. The rows name a
+  node by its name, and the table `node_name` has the name of each id. Before each start and every 10 seconds the names are compared with
+  nodes-control by the id, and a new one is written to all rows in one transaction. A directory that was in use decides the node of the
+  next container, so when its node is not known the start waits with "nodes-control knows none of the nodes …", and never gets an empty `/workspace`.
+  A new node with the name of a deleted one gets nothing of it: what the deleted one had is under `<name> (before: <id>)`.
+  - **Do not rename a node** before the first version with migration `V0064` has run for a minute, nor after going back below it: that one ends the
+    directory at the next start. What the older version writes is right for the newer one, so going back and forward needs nothing else.
 - **The end.** Recreate, delete-container, giving the placement up and the end of the workspace end the
   directory, in the transaction that takes the node off the row. The table `workspace_directory` keeps where it
   is. It is renamed to `ws-<id>.ended-<time>` before the next filling there, or by the sweep, and **deleted a

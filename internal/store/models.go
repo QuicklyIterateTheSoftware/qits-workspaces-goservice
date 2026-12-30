@@ -270,6 +270,11 @@ type KeptWorkVolume struct {
 	EndedAt     time.Time
 }
 
+type NodeName struct {
+	ID   string
+	Name string
+}
+
 type PlacementNode struct {
 	Name     string
 	Position int32

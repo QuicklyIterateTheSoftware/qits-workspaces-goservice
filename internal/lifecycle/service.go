@@ -151,6 +151,8 @@ type Service struct {
 	placeLock sync.Mutex
 	// unfilled are the nodes that could not fill a workspace lately (directories.go), by name.
 	unfilled map[string]unfilledNode
+	// nodeNames are the names of the nodes by id that the rows have, nil before nodes-control said them.
+	nodeNames map[string]string
 	// pulls are the pulls of images onto nodes, by both; pullWithin is how long one may take. recreates are the recreates that wait
 	// for one, by row, and without is since when a row has had no container (imagefirst.go).
 	pulls      map[string]*imagePull

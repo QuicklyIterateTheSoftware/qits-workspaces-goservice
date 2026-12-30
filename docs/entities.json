@@ -1221,6 +1221,16 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.NodeName",
+      "table": "node_name",
+      "marking": "technical",
+      "reason": "The nodes of nodes-control by id with the name that the rows here have for each, so that a renamed node keeps its workspaces (qits-5997); bookkeeping no API hands out",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.PlacementNode",
       "table": "placement_node",
       "marking": "domain",

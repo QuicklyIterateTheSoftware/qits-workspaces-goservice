@@ -93,6 +93,10 @@ func (s *Service) applyContainer(ctx context.Context, c nodescontrol.Container) 
 	if id == nil {
 		return noRow
 	}
+	if err := s.followNames(ctx, c.Node); err != nil {
+		s.log().Warn("could not have a workspace follow the name of its node; the watch will", "container", c.ID, "node", c.Node.Target, "error", err)
+		return noRow
+	}
 	var a *containerApplied
 	held := ""
 	if c.StoppedByMaintenance {
@@ -122,8 +126,10 @@ func (s *Service) applyContainer(ctx context.Context, c nodescontrol.Container) 
 				return err
 			}
 		}
-		_, err = q.UpdateWorkspace(ctx, updateOf(a.row))
-		return err
+		if _, err = q.UpdateWorkspace(ctx, updateOf(a.row)); err != nil || deref(row.Node) == deref(a.row.Node) {
+			return err
+		}
+		return s.moveLost(ctx, q)
 	})
 	if err != nil {
 		if a != nil && a.follow == followAwaitDaemon {
@@ -541,6 +547,9 @@ func (s *Service) ReconcileContainers(ctx context.Context) {
 		if listed, err := s.q.ListPlacementNodes(ctx); err != nil || len(listed) == 0 {
 			return
 		}
+	}
+	if _, err := s.followNodes(ctx); err != nil {
+		s.log().Debug("could not compare the names of the nodes; the next pass does", "error", err)
 	}
 	listed, err := s.Containers.ListContainers(ctx, Consumer)
 	if err != nil {

@@ -605,6 +605,27 @@ func (n *NodesControl) Add(c nodescontrol.Container) {
 	n.order = append(n.order, c.ID)
 }
 
+// Rename gives a node another name, as its containers say then too.
+func (n *NodesControl) Rename(node, name string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for i := range n.Nodes {
+		if n.Nodes[i].Target == node {
+			n.Nodes[i].Target = name
+		}
+	}
+	for i := range n.Resources {
+		if n.Resources[i].Target == node {
+			n.Resources[i].Target = name
+		}
+	}
+	for _, c := range n.containers {
+		if c.c.Node.Target == node {
+			c.c.Node.Target = name
+		}
+	}
+}
+
 // Forget removes container id as if nodes-control had never heard of it.
 func (n *NodesControl) Forget(id string) {
 	n.mu.Lock()

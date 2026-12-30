@@ -60,14 +60,14 @@ type workspaceDirectory struct {
 
 // directoryFor is the row's directory, nil when it has a volume: it was placed with one before, the
 // toggle is off, or its repository is no project's wrapper, and those are all that is linked. A
-// directory that was in use pins the row to its node.
+// directory that was in use pins the row to its node, whatever the row says: without it the workspace would be empty.
 func (s *Service) directoryFor(ctx context.Context, row *store.Workspace, repo RepositoryWithProject) (*workspaceDirectory, error) {
 	used, err := s.q.FindUsedWorkspaceDirectory(ctx, row.ID)
 	switch {
-	case err == nil && (row.Node == nil || *row.Node == used.Node):
+	case err == nil:
 		row.Node = &used.Node
 		return &workspaceDirectory{path: used.Directory}, nil
-	case err != nil && !errors.Is(err, pgx.ErrNoRows):
+	case !errors.Is(err, pgx.ErrNoRows):
 		return nil, err
 	}
 	// The toggle comes before the projects: with it off, a start does not depend on them.
@@ -267,6 +267,9 @@ func (s *Service) SweepDirectories(ctx context.Context) {
 	if err := s.q.EndAbandonedWorkspaceDirectories(ctx, store.EndAbandonedWorkspaceDirectoriesParams{At: now, Stamp: endedStamp(now)}); err != nil {
 		s.log().Warn("could not end the directories of workspaces that are over", "error", err)
 		return
+	}
+	if _, err := s.followNodes(ctx); err != nil {
+		s.log().Debug("the names of the nodes could not be compared; the directories are cleaned by the names of before", "error", err)
 	}
 	before := now.Add(-endedDirectoriesFor)
 	rows, err := s.q.ListWorkspaceDirectoriesToClean(ctx, before)

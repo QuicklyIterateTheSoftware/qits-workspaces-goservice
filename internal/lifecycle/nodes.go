@@ -140,7 +140,7 @@ func (s *Service) SetPlacementNodes(ctx context.Context, names []string, by stri
 		if s.Containers == nil {
 			return nil, &Refusal{Status: http.StatusConflict, Code: codeNodesUnavailable, Message: "This service has no nodes-control to place workspaces through"}
 		}
-		known, err := s.Containers.ListNodes(ctx)
+		known, err := s.followNodes(ctx)
 		if err != nil {
 			return nil, &Refusal{Status: http.StatusConflict, Code: codeNodesUnavailable,
 				Message: "nodes-control could not be asked for its nodes: " + err.Error()}
@@ -290,7 +290,11 @@ func volumesOn(s config.Lifecycle, node nodescontrol.Node, credentials map[strin
 	if project != "" && projectName.MatchString(project) {
 		v.sessions = runnerVolume("sessions-"+project, id)
 	}
-	if o, ok := s.NodeVolumes[node.Target]; ok {
+	o, ok := s.NodeVolumes[node.ID]
+	if !ok {
+		o, ok = s.NodeVolumes[node.Target]
+	}
+	if ok {
 		v.credential, v.m2, v.pnpm = cmp.Or(o.Credential, v.credential), cmp.Or(o.M2, v.m2), cmp.Or(o.Pnpm, v.pnpm)
 	}
 	return v
@@ -738,6 +742,17 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		}
 		return "", r
 	}
+	// Before anything looks for the row's directory: its node can have another name since.
+	if _, err := s.followNodes(ctx); err != nil {
+		return unavailableNow(err)
+	}
+	if current.Node != nil {
+		again, err := s.q.GetWorkspace(ctx, row.ID)
+		if err != nil {
+			return unavailableNow(err)
+		}
+		current.Node = again.Node
+	}
 	id, err := s.claimContainer(ctx, current)
 	if err != nil {
 		return unavailableNow(err)
@@ -930,8 +945,12 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		return "", &Refusal{Status: http.StatusConflict, Code: CodeNoSpace, Message: why}
 	}
 	s.forgetTurn(row.ID)
-	n, err := s.recordContainer(ctx, store.RecordContainerParams{ID: row.ID, ContainerID: id, Node: placed.Node.Target,
-		Generation: placed.Generation, AgentConfigurationError: truncated(unconfigured), TokenID: tokenID}, dir)
+	var n int64
+	// Renamed while the start ran: its directory is to be found under the name that is recorded, else it would end.
+	if err = s.followNames(ctx, placed.Node); err == nil {
+		n, err = s.recordContainer(ctx, store.RecordContainerParams{ID: row.ID, ContainerID: id, Node: placed.Node.Target,
+			Generation: placed.Generation, AgentConfigurationError: truncated(unconfigured), TokenID: tokenID}, dir)
+	}
 	if err != nil || n == 0 {
 		s.log().Info("a workspace moved while its container was requested", "workspace", row.ID, "container", id, "error", err)
 		giveUp()
