@@ -313,15 +313,29 @@ func isLegacyDirectory(d store.WorkspaceDirectory) bool {
 }
 
 func (s *Service) cleanDirectories(ctx context.Context, node string, rows []store.WorkspaceDirectory, before time.Time) {
+	var current, legacy []store.WorkspaceDirectory
+	for _, d := range rows {
+		if isLegacyDirectory(d) {
+			legacy = append(legacy, d)
+		} else {
+			current = append(current, d)
+		}
+	}
+	if len(current) > 0 {
+		s.cleanDirectoryBatch(ctx, node, current, before, false)
+	}
+	if len(legacy) > 0 && ctx.Err() == nil {
+		s.cleanDirectoryBatch(ctx, node, legacy, before, true)
+	}
+}
+
+func (s *Service) cleanDirectoryBatch(ctx context.Context, node string, rows []store.WorkspaceDirectory, before time.Time, legacy bool) {
 	args, moved, deleted := cleanArguments(rows, before)
 	req := s.directoriesRequest(cleaningReference, cleanMemoryMb, workspaceImage(s.Settings.Domain, s.Settings.ImageVersion), node, args)
-	hasLegacy := slices.ContainsFunc(rows, isLegacyDirectory)
-	hasCurrent := slices.ContainsFunc(rows, func(d store.WorkspaceDirectory) bool { return !isLegacyDirectory(d) })
-	if hasLegacy {
-		if !hasCurrent {
-			req.Directories = nil
-		}
-		req.Directories = append(req.Directories, nodescontrol.Directory{Source: legacyWorkspaces, Path: legacyWorkspaces})
+	if legacy {
+		req.User = "0"
+		req.Environment = map[string]string{"HOME": "/root"}
+		req.Directories = []nodescontrol.Directory{{Source: legacyWorkspaces, Path: legacyWorkspaces}}
 	}
 	login, forgetLogin := s.imageLogin(ctx, cleaningReference, node, req.Image)
 	defer forgetLogin()

@@ -633,11 +633,84 @@ func TestLegacyWorkspaceDirectoriesAreReadAndCleanedDuringDrain(t *testing.T) {
 	}
 	wantLegacyMount := nodescontrol.Directory{Source: "/srv/qits/workspaces", Path: "/srv/qits/workspaces"}
 	for i, p := range cleanPuts {
-		if p.Request.User != "1000:1000" || len(p.Request.Directories) != 1 || p.Request.Directories[0] != wantLegacyMount {
-			t.Fatalf("clean put %d: user=%q dirs=%+v", i, p.Request.User, p.Request.Directories)
+		if p.Request.User != "0" || p.Request.Environment["HOME"] != "/root" || len(p.Request.Directories) != 1 || p.Request.Directories[0] != wantLegacyMount {
+			t.Fatalf("clean put %d: user=%q env=%+v dirs=%+v", i, p.Request.User, p.Request.Environment, p.Request.Directories)
 		}
 	}
 	if len(directories(t, e)) != 0 {
 		t.Fatal("legacy directory row was not deleted")
+	}
+}
+
+func TestSweepDirectoriesSplitsLegacyAndCurrentBatches(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	// Current workspace directory on lab.
+	wCurrent := startedOnNodes(t, e)
+	if err := e.Service.GiveUpPlacement(ctx, wCurrent.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	// Legacy ended workspace directory on the same node lab.
+	wLegacy := slot(t, e)
+	legacyDir := "/srv/qits/workspaces/ws-" + lt.Itoa(wLegacy.ID)
+	legacyEnded := legacyDir + ".ended-20261230T000000.000000Z"
+	if _, err := e.Service.DB.Exec(ctx,
+		"insert into workspace_directory (id, workspace_id, node, directory, created_at, used_at, ended_at, ended_directory) values (gen_random_uuid(), $1, $2, $3, now(), now(), now(), $4)",
+		wLegacy.ID, lt.NodeLab, legacyDir, legacyEnded); err != nil {
+		t.Fatal(err)
+	}
+
+	ds := directories(t, e)
+	if len(ds) != 2 {
+		t.Fatalf("expected 2 directory rows, got %d", len(ds))
+	}
+	later := ds[1].EndedAt.Add(8 * 24 * time.Hour)
+	lifecycle.SetClock(e.Service, func() time.Time { return later })
+
+	// Pass 1: move both in separate containers.
+	e.Service.SweepDirectories(ctx)
+	// Pass 2: delete both in separate containers.
+	e.Service.SweepDirectories(ctx)
+
+	cleanPuts := e.Nodes.CleanPuts()
+	if len(cleanPuts) != 4 {
+		t.Fatalf("expected 4 clean puts (current+legacy for move and delete), got %d", len(cleanPuts))
+	}
+
+	wantCurrentMount := nodescontrol.Directory{Source: workspacefill.Root, Path: workspacefill.Root}
+	wantLegacyMount := nodescontrol.Directory{Source: "/srv/qits/workspaces", Path: "/srv/qits/workspaces"}
+	args := func(p lt.Put) []string {
+		i := slices.Index(p.Request.Command, "qits-workspace-clean")
+		return p.Request.Command[i+1:]
+	}
+
+	// Pass 1 puts: [0] current move, [1] legacy move.
+	// Pass 2 puts: [2] current delete, [3] legacy delete.
+	for _, pass := range []struct {
+		op         string
+		currentPut lt.Put
+		legacyPut  lt.Put
+	}{
+		{"move", cleanPuts[0], cleanPuts[1]},
+		{"delete", cleanPuts[2], cleanPuts[3]},
+	} {
+		cr := pass.currentPut.Request
+		if cr.User != "1000:1000" || cr.Environment["HOME"] != "" || len(cr.Directories) != 1 || cr.Directories[0] != wantCurrentMount {
+			t.Fatalf("%s current put: user=%q env=%+v dirs=%+v", pass.op, cr.User, cr.Environment, cr.Directories)
+		}
+		if a := args(pass.currentPut); len(a) == 0 || a[0] != pass.op || !strings.HasPrefix(a[1], workspacefill.Workspaces+"/") {
+			t.Fatalf("%s current args: %q", pass.op, a)
+		}
+
+		lr := pass.legacyPut.Request
+		if lr.User != "0" || lr.Environment["HOME"] != "/root" || len(lr.Directories) != 1 || lr.Directories[0] != wantLegacyMount {
+			t.Fatalf("%s legacy put: user=%q env=%+v dirs=%+v", pass.op, lr.User, lr.Environment, lr.Directories)
+		}
+		if a := args(pass.legacyPut); len(a) == 0 || a[0] != pass.op || !strings.HasPrefix(a[1], "/srv/qits/workspaces/") {
+			t.Fatalf("%s legacy args: %q", pass.op, a)
+		}
+	}
+
+	if len(directories(t, e)) != 0 {
+		t.Fatal("directory rows were not all deleted")
 	}
 }
