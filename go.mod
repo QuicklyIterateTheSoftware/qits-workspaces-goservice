@@ -12,15 +12,16 @@ require (
 	go.opentelemetry.io/otel/metric v1.46.0
 	go.opentelemetry.io/otel/trace v1.46.0
 	qits.wohlben.eu/qits-certificates-golden-masters v0.20261225.61051
+	qits.wohlben.eu/qits-egress-golden-masters v0.20261228.235819
 	qits.wohlben.eu/qits-events-golden-masters v0.20261228.192007
 	qits.wohlben.eu/qits-eventstream-golib v0.20261229.91918
 	qits.wohlben.eu/qits-githost-golden-masters v0.20261229.211010
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261228.175516
-	qits.wohlben.eu/qits-integrations-golib v0.20261230.115608
-	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261230.104853
+	qits.wohlben.eu/qits-integrations-golib v0.20261230.130847
+	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261230.124806
 	qits.wohlben.eu/qits-release-golden-masters v0.20261229.214559
 	qits.wohlben.eu/qits-system-golden-masters v0.20261229.233724
-	qits.wohlben.eu/qits-system-golib v0.20261230.121426
+	qits.wohlben.eu/qits-system-golib v0.20261230.124838
 	qits.wohlben.eu/qits-toggles-golden-masters v0.20261230.12652
 	qits.wohlben.eu/qits-workspace-daemon-golden-masters v0.20261230.45920
 )
@@ -65,5 +66,4 @@ require (
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
-	qits.wohlben.eu/qits-egress-golden-masters v0.20261228.235819 // indirect
 )
