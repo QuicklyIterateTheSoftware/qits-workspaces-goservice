@@ -25,14 +25,15 @@ type kind int
 const (
 	kindTerminal kind = iota // WS terminal: the running command's terminal
 	kindChat                 // WS chat: the running command's chat
+	kindAudio                // WS audio: the running agent's local audio bridge
 	kindLog                  // log: any command's log, on a live workspace
 	kindWorktree             // files[/…], detection, component-map: the agent's worktree
 	kindRefine               // prompt-refinements: the container's harness rewrites a draft
 	kindImage                // POST images: a person pastes an image into the agent's terminal
 )
 
-func (k kind) webSocket() bool    { return k == kindTerminal || k == kindChat }
-func (k kind) needsRunning() bool { return k == kindTerminal || k == kindChat }
+func (k kind) webSocket() bool    { return k == kindTerminal || k == kindChat || k == kindAudio }
+func (k kind) needsRunning() bool { return k == kindTerminal || k == kindChat || k == kindAudio }
 
 // targetOf is the route a sub-path names, or false. The WebSocket routes are upgrades only, the
 // others never.
@@ -42,6 +43,8 @@ func targetOf(rest string, upgrade bool) (kind, bool) {
 		return kindTerminal, upgrade
 	case "chat":
 		return kindChat, upgrade
+	case "audio":
+		return kindAudio, upgrade
 	case "log":
 		return kindLog, !upgrade
 	case "files", "detection", "component-map":
@@ -73,6 +76,7 @@ func cleanSegments(escaped string) bool {
 //
 // The sub-paths map onto the daemon of the workspace the agent is placed in now:
 //   - WS terminal, WS chat: terminal/commands/<command>, chat/commands/<command>; RUNNING only
+//   - WS audio: audio/agent-worktrees/<agent>; RUNNING only
 //   - log: commands/<command>/log, any command of the agent
 //   - files[/…], detection, component-map: agent-worktrees/<agent>/…
 //   - prompt-refinements: prompt-refinements
@@ -185,6 +189,8 @@ func (p *Proxies) place(w http.ResponseWriter, r *http.Request, agent store.Agen
 		path = base + "terminal/commands/" + command
 	case kindChat:
 		path = base + "chat/commands/" + command
+	case kindAudio:
+		path = base + "audio/agent-worktrees/" + agent.ID.String()
 	case kindLog:
 		path = base + "commands/" + command + "/log"
 	case kindWorktree, kindImage:
