@@ -425,7 +425,7 @@ func TestAResumedAntigravityDeskGetsATurn(t *testing.T) {
 	d.hello(d.slot, currentImage)
 	d.pass()
 	req := d.startRequest(d.id.String())
-	if deref(req.SessionID) != "session-1" || req.NewSession || deref(req.Instruction) != agents.AgyResumeText {
+	if deref(req.SessionID) != "session-1" || req.NewSession || deref(req.Instruction) != agents.ResumeText {
 		t.Fatalf("started with %+v", req)
 	}
 }

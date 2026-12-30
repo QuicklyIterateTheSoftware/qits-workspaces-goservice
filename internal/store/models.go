@@ -226,6 +226,7 @@ type AgentWorktree struct {
 	RemovalIdleAt            *time.Time
 	RemovalSeenAt            *time.Time
 	RemovalClaimedAt         *time.Time
+	TurnOpen                 bool
 }
 
 type BranchDeliveryNotice struct {

@@ -535,3 +535,87 @@ func TestACorruptCloneIsNotStartedAgain(t *testing.T) {
 		t.Fatal("not discarded")
 	}
 }
+
+const imageNotPulled = "WORKSPACE_PREPARE_FAILED: the shared volumes on node lab could not be made ready (the image r/workspace:1 could not be pulled: 503)"
+
+// ranAndFailed is a dispatched agent that ran and has nothing to hear, whose workspace then failed with why.
+func (e *env) ranAndFailed(workID, why string) (string, int64) {
+	e.t.Helper()
+	id, slot := e.placed(workID, "go")
+	e.present(slot, id, *e.row(id).CommandID, "IDLE", "Stop")
+	if a := e.row(id); a.PendingText != nil || a.RunState != apigen.AgentRunStateRunning.String() {
+		e.t.Fatalf("it has something to hear: %+v", a)
+	}
+	e.gone(slot)
+	e.fails(slot, why)
+	return id, slot
+}
+
+// Nobody else would start the workspace of an agent with nothing to hear (qits-5925).
+func TestAWorkspaceWhoseImageWasNotPulledIsStartedAgainForAnAgentWithNothingToHear(t *testing.T) {
+	e := newEnv(t)
+	id, slot := e.ranAndFailed("w-image", imageNotPulled)
+	begin, before := time.Now(), e.lifeStarts(slot)
+	var at []int
+	for minute := range 95 {
+		e.svc.SetClock(func() time.Time { return begin.Add(time.Duration(minute) * time.Minute) })
+		e.pass()
+		if n := e.lifeStarts(slot); n != before {
+			at, before = append(at, minute), n
+		}
+	}
+	if want := []int{0, 1, 2, 4, 8, 16, 32, 62, 92}; !slices.Equal(at, want) {
+		t.Fatalf("started in the minutes %v, want %v", at, want)
+	}
+	if r := e.row(id); r.RunState != apigen.AgentRunStateRunning.String() || *r.WorkspaceID != slot || !strings.Contains(deref(r.StartRefusal), "started again by itself") {
+		t.Fatalf("%+v", r)
+	}
+	e.up(slot)
+	e.connected(slot, 0)
+	e.pass()
+	if req := e.startRequest(id); deref(req.SessionID) != "session-1" || !e.svc.IsStarted(uuid.MustParse(id)) || e.row(id).StartRefusal != nil {
+		t.Fatalf("started with %+v: %+v", req, e.row(id))
+	}
+}
+
+func TestWhatEndsTheTriesForAnImage(t *testing.T) {
+	for name, c := range map[string]struct {
+		why  string
+		then func(e *env, id string, slot int64)
+	}{
+		"another failure":          {why: cloneFailed},
+		"the agent is stopped":     {then: func(e *env, id string, _ int64) { _, _ = e.svc.Stop(context.Background(), uuid.MustParse(id), "alice") }},
+		"the workspace is stopped": {then: func(e *env, _ string, slot int64) { _ = e.life.Stop(context.Background(), slot, "alice") }},
+		"the workspace is removed": {then: func(e *env, _ string, slot int64) { _ = e.life.Discard(context.Background(), slot, "removed") }},
+		"the agent is removed": {then: func(e *env, id string, _ int64) {
+			e.setAgent(id, func(a *store.AgentWorktree) { a.State = apigen.AgentStateRemoved.String() })
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			why := c.why
+			if why == "" {
+				why = imageNotPulled
+			}
+			id, slot := e.ranAndFailed("w-ends", why)
+			e.leaseWaits() // so that no agent is placed anew
+			before := e.lifeStarts(slot)
+			e.pass()
+			if tried := e.lifeStarts(slot) > before; tried != (c.why == "") {
+				t.Fatalf("tried: %v", tried)
+			}
+			if c.then != nil {
+				c.then(e, id, slot)
+				e.idle()
+			}
+			before = e.lifeStarts(slot)
+			for i := range 3 {
+				e.later(time.Duration(i+1) * time.Hour)
+				e.pass()
+			}
+			if n := e.lifeStarts(slot) - before; n != 0 {
+				t.Fatalf("%d starts", n)
+			}
+		})
+	}
+}

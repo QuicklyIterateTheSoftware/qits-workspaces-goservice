@@ -212,6 +212,7 @@ erDiagram
     integer token_renewal_failures "not null"
     timestamptz token_renewal_requested_at
     text token_renewal_requested_by
+    boolean turn_open "not null"
     text usage_limit_command
     timestamptz usage_limit_over
     timestamptz usage_limit_since

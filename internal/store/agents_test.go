@@ -499,3 +499,22 @@ func TestATokenRenewalIsNoted(t *testing.T) {
 	save(t, q, b)
 	noted()
 }
+
+// Only SetAgentTurnOpen writes turn_open: a write of the whole row leaves it alone (V0061).
+func TestWhetherATurnIsOpen(t *testing.T) {
+	q, ctx := store.New(testkit.Database(t)), context.Background()
+	a, err := q.InsertProjectAgent(ctx, store.InsertProjectAgentParams{ID: uuid.New(), RepositoryID: "wrapper", ProjectSlug: ptr("qits"), AgentName: ptr("desk"),
+		Surface: ptr("project.work"), TokenKind: ptr("desk-delivery"), TokenContext: ptr("p"),
+		Harness: apigen.AgentHarnessClaude.String(), RunState: apigen.AgentRunStateQueued.String(), CreatedAt: at(1), QueuedAt: ptr(at(1))})
+	must(t, "insert", err)
+	if a.TurnOpen {
+		t.Fatal("a new agent is in a turn")
+	}
+	for _, open := range []bool{true, true, false} {
+		must(t, "set", q.SetAgentTurnOpen(ctx, store.SetAgentTurnOpenParams{ID: a.ID, TurnOpen: open}))
+		save(t, q, a) // read before it
+		if now, err := q.GetAgent(ctx, a.ID); err != nil || now.TurnOpen != open {
+			t.Fatalf("open %v, want %v: %v", now.TurnOpen, open, err)
+		}
+	}
+}

@@ -219,6 +219,11 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 		if waitsForQuota(a) && (awaitingInput != nil || a.WaitingSince == nil) {
 			awaitingInput = ptr(true) // also with a notice that would begin a turn
 		}
+		if open, told := turnTold(a, awaitingInput, hookEvent, commandID, when); told {
+			if err := setTurnOpen(ctx, q, &a, open); err != nil {
+				return err
+			}
+		}
 		if awaitingInput != nil && !(*awaitingInput && endedByThePlatform(a, hookEvent)) {
 			was := a.WaitingSince != nil
 			if *awaitingInput != was {
@@ -314,10 +319,12 @@ func (s *Service) announceActivity(ctx context.Context, a store.AgentWorktree, w
 // endedByThePlatform: a harness the platform stopped reports the end of its
 // session, which is no wait (qits-1716).
 func endedByThePlatform(a store.AgentWorktree, hookEvent string) bool {
-	if hookEvent == "" || !strings.Contains(" "+harnessEndCauses+" ", " "+hookEvent+" ") {
-		return false
-	}
-	return a.RunState == apigen.AgentRunStateStopped.String()
+	return endsHarness(hookEvent) && a.RunState == apigen.AgentRunStateStopped.String()
+}
+
+// endsHarness: the hook says that the harness ended.
+func endsHarness(hookEvent string) bool {
+	return hookEvent != "" && strings.Contains(" "+harnessEndCauses+" ", " "+hookEvent+" ")
 }
 
 // activityWord is what the agent does. One that waits for input is not BUSY, whatever was reported last.

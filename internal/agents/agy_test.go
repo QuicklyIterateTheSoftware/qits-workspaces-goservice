@@ -41,7 +41,7 @@ func (e *env) present(slot int64, id, command, state, hook string) {
 
 // A resumed Antigravity session sends no hook without a turn, and then hears nothing (qits-5626).
 func TestAResumedAntigravityWorkerGetsATurn(t *testing.T) {
-	for harness, want := range map[apigen.AgentHarness]any{apigen.AgentHarnessAgy: agents.AgyResumeText, apigen.AgentHarnessClaude: nil} {
+	for harness, want := range map[apigen.AgentHarness]any{apigen.AgentHarnessAgy: agents.ResumeText, apigen.AgentHarnessClaude: nil} {
 		t.Run(harness.String(), func(t *testing.T) {
 			e := newWorkers(t)
 			id, slot := e.startedAs(harness)
@@ -171,7 +171,7 @@ func TestTheOldHarnesssWordSaidAgainDoesNotHideThePresentOnes(t *testing.T) {
 
 // Only the daemon sees that a session's files are gone; it then begins a new one with the same text.
 func TestTheResumeTextFitsANewSession(t *testing.T) {
-	if s := agents.AgyResumeText; strings.Contains(s, "this is the same session") ||
+	if s := agents.ResumeText; strings.Contains(s, "this is the same session") ||
 		!strings.Contains(s, "this is a new session") ||
 		!strings.Contains(s, "qits help guide") ||
 		!strings.Contains(s, "MEMORY.md") {

@@ -380,7 +380,7 @@ func TestARestartOfTheServiceKeepsTheErrorInMind(t *testing.T) {
 	l.waits(&reset)
 	l.wantTurns("at the limit", turns)
 	for _, s := range l.daemon.starts()[1:] {
-		if said := s.body["instruction"]; said != nil && said != agents.AgyResumeText { // a harness that runs does not get that one
+		if said := s.body["instruction"]; said != nil && said != agents.ResumeText { // a harness that runs does not get that one
 			t.Fatalf("told %v", said)
 		}
 	}

@@ -14,9 +14,10 @@ import (
 // a terminal without a turn cannot be told from one that shows a dialog, and its daemon types nothing there.
 
 const (
-	// AgyResumeText goes with the resume of a session that has nothing else to hear. Only the daemon sees whether
-	// the session's files are still there; without them the harness begins a new one with this text.
-	AgyResumeText = "You were started again. Subagents and commands that ran in the background are gone. If you see your earlier " +
+	// ResumeText goes with the resume of a session that has nothing else to hear: always on Antigravity, and on Claude
+	// Code where it was cut short (turn_open.go). Only the daemon sees whether the session's files are still there;
+	// without them the harness begins a new one with this text.
+	ResumeText = "You were started again. Subagents and commands that ran in the background are gone. If you see your earlier " +
 		"conversation above and were in the middle of something, look at how far it is and carry on; if you were not, end " +
 		"your turn. If you see none, it was lost and this is a new session: run `qits help guide`, read your shared notes " +
 		"(beginning with MEMORY.md in /claude-home/.claude/projects/-workspace-base-<project>/memory, e.g. -workspace-base-qits/memory), " +

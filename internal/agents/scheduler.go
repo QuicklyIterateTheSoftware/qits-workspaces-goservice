@@ -578,6 +578,9 @@ func (s *Service) repairStaleIdle(ctx context.Context) {
 				return err
 			}
 			a.WaitingSince = a.LastActivityAt
+			if err := setTurnOpen(ctx, q, &a, false); err != nil {
+				return err
+			}
 			written = &a
 			return update(ctx, q, a)
 		})

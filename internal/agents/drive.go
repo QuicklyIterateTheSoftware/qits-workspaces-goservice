@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -54,8 +55,13 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 			return
 		}
 		if !s.daemonLive(w.ID) {
-			s.recordRefusal(ctx, w.ID, a, "Workspace "+itoa(w.ID)+" failed to start again; the agent's worktree is there, so "+
-				"it waits for that workspace, which is started again while the agent has a turn to hear.")
+			why := "Workspace " + itoa(w.ID) + " failed to start again; the agent's worktree is there, so " +
+				"it waits for that workspace, which is started again while the agent has a turn to hear."
+			if lifecycle.ImageNotPulled(*w) {
+				why = "The image of workspace " + itoa(w.ID) + " could not be pulled; the agent's worktree is there, so " +
+					"it waits for that workspace, which is started again by itself, after pauses of up to 30 minutes."
+			}
+			s.recordRefusal(ctx, w.ID, a, why)
 			s.startSlotForTurn(ctx, a, *w)
 			return
 		}
@@ -363,10 +369,12 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 	if withTurn && agyWithoutPerson(fresh) { // a harness that runs already gets neither
 		switch resumes := nonBlank(fresh.SessionID) != nil; {
 		case resumes && instruction == nil:
-			instruction = ptr(AgyResumeText)
+			instruction = ptr(ResumeText)
 		case !resumes && isProject(fresh):
 			instruction = ptr(agyFirstTurn(fresh)) // a text that waits stays pending and is said next
 		}
+	} else if withTurn && instruction == nil && cutShort(fresh) {
+		instruction = ptr(ResumeText)
 	}
 	workID, entityID := fresh.Item(), fresh.EntityID
 	if isAdhoc(fresh) {
@@ -474,6 +482,10 @@ func (s *Service) start(ctx context.Context, a store.AgentWorktree, w store.Work
 		}
 		if answer.launched {
 			if err := s.launchedAnew(ctx, q, &row, anew); err != nil {
+				return err
+			}
+			// Its first hook may have come before this answer.
+			if err := setTurnOpen(ctx, q, &row, answer.commandID != nil && s.activity.worksAs(w.ID, a.ID.String(), *answer.commandID)); err != nil {
 				return err
 			}
 		}
@@ -673,7 +685,9 @@ func (s *Service) parked(ctx context.Context, a store.AgentWorktree) bool {
 // hear there, is started under the per-slot backoff (qits-2265). A stopped
 // slot's agent with nothing to hear stays RUNNING and lease-less until a turn
 // arrives (qits-4237), unless it never ran (startForFirst); a standing agent
-// (qits-4213) and a project agent restart their slot regardless.
+// (qits-4213) and a project agent restart their slot regardless. So does an
+// ACTIVE agent whose slot is FAILED only since its image could not be pulled:
+// nobody else would try again (qits-5925).
 func (s *Service) startSlotForTurn(ctx context.Context, a store.AgentWorktree, w store.Workspace) {
 	stopped := w.RuntimeStatus == apigen.WorkspaceRuntimeStatusStopped.String() && w.LeaseID == nil
 	if isAdhoc(a) || (!stopped && w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String()) || s.awaitsLateDaemon(w) {
@@ -688,8 +702,11 @@ func (s *Service) startSlotForTurn(ctx context.Context, a store.AgentWorktree, w
 		// FAILED, only one whose start could not be read comes here: the others were queued again.
 		if awaitsFirstStart(fresh) {
 			s.startForFirst(ctx, fresh, w)
+			return
 		}
-		return
+		if fresh.State != apigen.AgentStateActive.String() || !lifecycle.ImageNotPulled(w) {
+			return // the clean-up starts the slot of a finished agent
+		}
 	}
 	if fresh.ProvisionFailures > 0 && firstStartOpen(fresh) && s.firstStartPauses(fresh.ID) {
 		return // countStopBeforeStart
@@ -697,7 +714,7 @@ func (s *Service) startSlotForTurn(ctx context.Context, a store.AgentWorktree, w
 	if !s.askSlotStart(w.ID) {
 		return
 	}
-	s.log().Info("an agent has a turn to hear or a start to make in a workspace with no daemon: starting it",
+	s.log().Info("an agent has a turn to hear, a start to make or an image to wait for in a workspace with no daemon: starting it",
 		"agent", a.ID, "workspace", w.ID, "runtime", w.RuntimeStatus)
 	s.submitSlotStart(w.ID)
 }

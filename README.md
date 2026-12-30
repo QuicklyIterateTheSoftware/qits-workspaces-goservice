@@ -323,6 +323,9 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
 - **A stopped workspace is started for its agents** when there is something to do in it (qits-4237, qits-5463):
   - *A work agent with a turn to hear*, and a standing or a project agent always. A work agent that ran and has
     nothing to hear stays RUNNING there without a phase, wherever it ran, until a turn or a restart.
+  - *A FAILED workspace whose image could not be pulled* (qits-5925), also for a work agent that has nothing to hear: at
+    once, then after 1, 1, 2, 4, 8, 16 and 30 minutes, without an end. A start that works, a stop or a removal ends it,
+    and so does a try that ends in another way: FAILED for another reason, or STOPPED for want of room without a turn to wait for.
   - *A work agent that never ran*, also without an instruction, when its item is open. It never ran when its row has
     neither `command_id`, `session_id`, `started_at` nor `last_activity_at`, and no `started_workspace_id` of another
     workspace: that of its own alone is a start whose answer could not be read. Its phase is PROVISIONING, with the
@@ -1021,6 +1024,10 @@ verb on them is their leader's, but for those in its own workspace, see below.
   workspace's names that project's slug in `project`, and the daemon starts it in the checkout of that project,
   with the session it had. No other agent's start has the field, and a daemon that does not know it starts the
   session in the workspace's own checkout, as before.
+- **A Claude agent of a project that was stopped in the middle of a turn** (qits-5925, `internal/agents/turn_open.go`), such as the
+  desk, gets `ResumeText` with its resumed session, unless a message waits for it: its surface has no first prompt, which gets
+  the others going again. `agent_worktree.turn_open` says whether it was in a turn. Hooks write it; the end of a harness does not, and a launch
+  sets it to false. A refinement session gets nothing.
 - **Antigravity without a person** (qits-5626, `internal/agents/agy.go`) sends its first hook with its first turn, so:
   - A session that is resumed with nothing to hear gets a short text. Without a turn its daemon could type nothing.
     The text also fits a new session, which the daemon begins when the old one's files are gone.
@@ -1090,7 +1097,7 @@ verb on them is their leader's, but for those in its own workspace, see below.
     Each `askedAt` is done once (`ended_session_asked_at`), so a request that is stated again restarts nothing.
   - *The first turn on Antigravity* is a short text: read the guide and the notes, open no dialog. What the agent has to hear
     comes after it. Its notes are the ones of Claude Code, which Antigravity does not load:
-    `/claude-home/.claude/projects/-workspace-base-<slug>/memory`. After a restart of the container it gets `AgyResumeText`, as a worker does.
+    `/claude-home/.claude/projects/-workspace-base-<slug>/memory`. After a restart of the container it gets `ResumeText`, as a worker does.
   - *It does not run*: `startRefusal` says why. A start that has been refused for 3 minutes, or no turn 3 minutes after a start, also logs one ERROR.
     The desk's names the commands that bring it back to Claude Code. An issue shows only the first 200 characters of the line, and nothing that is in quotation marks.
     Nothing goes back to Claude Code by itself.

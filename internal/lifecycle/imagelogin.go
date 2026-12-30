@@ -5,7 +5,9 @@ import (
 	"strings"
 	"time"
 
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
 // The registry login of a container request (qits-5487): a node that does not have the image pulls it with
@@ -47,6 +49,12 @@ func (s *Service) imageLogin(ctx context.Context, reference, node, image string)
 		defer done()
 		s.Tokens.Delete(bg, tok.ID)
 	}
+}
+
+// ImageNotPulled tells whether the row is FAILED because its node could not get the image, for the container itself or for one that
+// prepares its start. Nobody has to mend the workspace then: it starts once the registry answers (qits-5925).
+func ImageNotPulled(w store.Workspace) bool {
+	return w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() && strings.Contains(deref(w.RuntimeError), notPulled)
 }
 
 // pulledTooLate tells whether the container failed because its image could not be pulled with a login that had

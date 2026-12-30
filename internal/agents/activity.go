@@ -150,6 +150,14 @@ func (a *activity) isOutdated(rowID int64, commandID, agentID string, saidAt int
 	return ok && last.command != commandID && saidAt > 0 && saidAt < last.saidAt
 }
 
+// worksAs: the agent's last frame is of this harness, and says that it is in a turn or has work in the background.
+func (a *activity) worksAs(rowID int64, agentID, commandID string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	last, ok := a.byAgent[key{rowID, agentID}]
+	return ok && last.command == commandID && (last.state == apigen.AgentActivityStateBusy.String() || last.backgroundWork)
+}
+
 // drop forgets a row's entries: its daemon went.
 func (a *activity) drop(rowID int64) {
 	a.mu.Lock()
