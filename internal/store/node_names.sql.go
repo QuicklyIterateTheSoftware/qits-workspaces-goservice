@@ -9,7 +9,16 @@ import (
 	"context"
 )
 
-const dropDoublePlacementNode = `-- name: DropDoublePlacementNode :exec
+const deleteNodeName = `-- name: DeleteNodeName :exec
+delete from node_name where name = $1
+`
+
+func (q *Queries) DeleteNodeName(ctx context.Context, name string) error {
+	_, err := q.db.Exec(ctx, deleteNodeName, name)
+	return err
+}
+
+const dropDoublePlacementNode = `-- name: DropDoublePlacementNode :execrows
 delete from placement_node p
 where p.name = $1::text and exists (select 1 from placement_node o where o.name = $2::text)
 `
@@ -19,9 +28,12 @@ type DropDoublePlacementNodeParams struct {
 	NewName string
 }
 
-func (q *Queries) DropDoublePlacementNode(ctx context.Context, arg DropDoublePlacementNodeParams) error {
-	_, err := q.db.Exec(ctx, dropDoublePlacementNode, arg.OldName, arg.NewName)
-	return err
+func (q *Queries) DropDoublePlacementNode(ctx context.Context, arg DropDoublePlacementNodeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, dropDoublePlacementNode, arg.OldName, arg.NewName)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const dropDoubleWorkspaceDirectories = `-- name: DropDoubleWorkspaceDirectories :exec
@@ -129,7 +141,7 @@ func (q *Queries) PutNodeName(ctx context.Context, arg PutNodeNameParams) error 
 	return err
 }
 
-const renameNodeOfWorkspaceDirectories = `-- name: RenameNodeOfWorkspaceDirectories :exec
+const renameNodeOfWorkspaceDirectories = `-- name: RenameNodeOfWorkspaceDirectories :execrows
 update workspace_directory set node = $1::text where node = $2::text
 `
 
@@ -138,12 +150,15 @@ type RenameNodeOfWorkspaceDirectoriesParams struct {
 	OldName string
 }
 
-func (q *Queries) RenameNodeOfWorkspaceDirectories(ctx context.Context, arg RenameNodeOfWorkspaceDirectoriesParams) error {
-	_, err := q.db.Exec(ctx, renameNodeOfWorkspaceDirectories, arg.NewName, arg.OldName)
-	return err
+func (q *Queries) RenameNodeOfWorkspaceDirectories(ctx context.Context, arg RenameNodeOfWorkspaceDirectoriesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, renameNodeOfWorkspaceDirectories, arg.NewName, arg.OldName)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const renameNodeOfWorkspaces = `-- name: RenameNodeOfWorkspaces :exec
+const renameNodeOfWorkspaces = `-- name: RenameNodeOfWorkspaces :execrows
 update workspace set node = $1::text where node = $2::text
 `
 
@@ -152,12 +167,15 @@ type RenameNodeOfWorkspacesParams struct {
 	OldName string
 }
 
-func (q *Queries) RenameNodeOfWorkspaces(ctx context.Context, arg RenameNodeOfWorkspacesParams) error {
-	_, err := q.db.Exec(ctx, renameNodeOfWorkspaces, arg.NewName, arg.OldName)
-	return err
+func (q *Queries) RenameNodeOfWorkspaces(ctx context.Context, arg RenameNodeOfWorkspacesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, renameNodeOfWorkspaces, arg.NewName, arg.OldName)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
-const renamePlacementNode = `-- name: RenamePlacementNode :exec
+const renamePlacementNode = `-- name: RenamePlacementNode :execrows
 update placement_node set name = $1::text where name = $2::text
 `
 
@@ -166,7 +184,10 @@ type RenamePlacementNodeParams struct {
 	OldName string
 }
 
-func (q *Queries) RenamePlacementNode(ctx context.Context, arg RenamePlacementNodeParams) error {
-	_, err := q.db.Exec(ctx, renamePlacementNode, arg.NewName, arg.OldName)
-	return err
+func (q *Queries) RenamePlacementNode(ctx context.Context, arg RenamePlacementNodeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, renamePlacementNode, arg.NewName, arg.OldName)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

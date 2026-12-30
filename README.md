@@ -710,7 +710,14 @@ The daemon then only fetches.
   node by its name, and the table `node_name` has the name of each id. Before each start and every 10 seconds the names are compared with
   nodes-control by the id, and a new one is written to all rows in one transaction. A directory that was in use decides the node of the
   next container, so when its node is not known the start waits with "nodes-control knows none of the nodes …", and never gets an empty `/workspace`.
-  A new node with the name of a deleted one gets nothing of it: what the deleted one had is under `<name> (before: <id>)`.
+  A container that came to another machine than the directory, since names changed during its start, is given up, and the start says so. A
+  directory in use only ends by an explicit end ("The end" below).
+  - **A node that was deleted and joined again** has a new id, also under its old name. The placement list goes on with the name, so new
+    workspaces start there. What the deleted one had is under `<name> (before: <id>)`: those workspaces wait, and say so. If it is the same
+    machine with its disk, a person says it, and they start with their directories: `qits workspaces placement-nodes same-machine <node>
+    '<name> (before: <id>)'`, or `POST /workspaces/api/placement-nodes/same-machine` with `{"node": …, "before": …}` (the roles of the list).
+    For a machine that joined under another name, `before` is its earlier name.
+  - **Two nodes of one name**: neither gets a workspace until one is renamed, a WARN says which name, and all other nodes work.
   - **Do not rename a node** before the first version with migration `V0064` has run for a minute, nor after going back below it: that one ends the
     directory at the next start. What the older version writes is right for the newer one, so going back and forward needs nothing else.
 - **The end.** Recreate, delete-container, giving the placement up and the end of the workspace end the

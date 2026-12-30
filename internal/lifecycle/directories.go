@@ -226,9 +226,12 @@ func (s *Service) fill(ctx context.Context, rowID int64, spec leases.LeaseSpec, 
 	return said, nil
 }
 
+// errNotAtDirectory: the container came to another machine than the directory it mounts, since names of nodes changed during the start.
+var errNotAtDirectory = errors.New("the names of the nodes changed during the start, and the container came to another machine than the workspace's directory; start it again")
+
 // recordContainer writes the placement on the row, and with it which directory is in use: any other
-// that was filled for the row, on a node that then did not take the container, has ended. dir is nil for
-// a row with a volume.
+// that was filled for the row, on a node that then did not take the container, has ended. One that was in
+// use never ends here: errNotAtDirectory when it is not on the container's node. dir is nil for a row with a volume.
 func (s *Service) recordContainer(ctx context.Context, p store.RecordContainerParams, dir *workspaceDirectory) (n int64, err error) {
 	err = s.tx(ctx, func(q *store.Queries) error {
 		if n, err = q.RecordContainer(ctx, p); err != nil || n == 0 {
@@ -237,20 +240,25 @@ func (s *Service) recordContainer(ctx context.Context, p store.RecordContainerPa
 		keep := ""
 		if dir != nil {
 			keep = p.Node
-			if err := q.UseWorkspaceDirectory(ctx, store.UseWorkspaceDirectoryParams{WorkspaceID: p.ID, Node: p.Node, At: s.now().UTC()}); err != nil {
+			hit, err := q.UseWorkspaceDirectory(ctx, store.UseWorkspaceDirectoryParams{WorkspaceID: p.ID, Node: p.Node, At: s.now().UTC(), Filled: dir.fill != nil})
+			if err != nil {
 				return err
 			}
+			if hit == 0 {
+				return errNotAtDirectory
+			}
 		}
-		return s.endDirectories(ctx, q, p.ID, keep)
+		at := s.now().UTC()
+		return q.EndUnusedWorkspaceDirectories(ctx, store.EndUnusedWorkspaceDirectoriesParams{WorkspaceID: p.ID, KeepNode: keep, At: at, Stamp: endedStamp(at)})
 	})
 	return n, err
 }
 
-// endDirectories ends the row's directories, except the one on the node keep. It goes in the transaction
+// endDirectories ends the row's directories: by an explicit end alone. It goes in the transaction
 // that takes the node off the row: afterwards nothing else knows where they are.
-func (s *Service) endDirectories(ctx context.Context, q *store.Queries, rowID int64, keep string) error {
+func (s *Service) endDirectories(ctx context.Context, q *store.Queries, rowID int64) error {
 	at := s.now().UTC()
-	return q.EndWorkspaceDirectories(ctx, store.EndWorkspaceDirectoriesParams{WorkspaceID: rowID, KeepNode: keep, At: at, Stamp: endedStamp(at)})
+	return q.EndWorkspaceDirectories(ctx, store.EndWorkspaceDirectoriesParams{WorkspaceID: rowID, At: at, Stamp: endedStamp(at)})
 }
 
 func endedStamp(at time.Time) string { return at.Format("20060102T150405.000000Z") }

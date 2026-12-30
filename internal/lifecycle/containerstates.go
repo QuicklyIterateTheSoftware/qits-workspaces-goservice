@@ -93,16 +93,18 @@ func (s *Service) applyContainer(ctx context.Context, c nodescontrol.Container) 
 	if id == nil {
 		return noRow
 	}
-	if err := s.followNames(ctx, c.Node); err != nil {
+	at, err := s.followNode(ctx, c.Node)
+	if err != nil {
 		s.log().Warn("could not have a workspace follow the name of its node; the watch will", "container", c.ID, "node", c.Node.Target, "error", err)
 		return noRow
 	}
+	c.Node.Target = at // "" leaves the row's as it is
 	var a *containerApplied
 	held := ""
 	if c.StoppedByMaintenance {
 		held = s.stoppedText(ctx, c)
 	}
-	err := s.tx(ctx, func(q *store.Queries) error {
+	err = s.tx(ctx, func(q *store.Queries) error {
 		row, err := q.LockWorkspaceByContainer(ctx, *id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil

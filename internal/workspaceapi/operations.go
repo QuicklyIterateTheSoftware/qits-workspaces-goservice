@@ -63,3 +63,8 @@ func (a API) ListPlacementNodes(ctx context.Context, call apigen.ListPlacementNo
 func (a API) PutPlacementNodes(ctx context.Context, call apigen.PutPlacementNodesCall) (apigen.PutPlacementNodesAnswer, error) {
 	return calls.Refusals[apigen.PutPlacementNodesAnswer]{400: apigen.PutPlacementNodes400, 403: apigen.PutPlacementNodes403, 409: apigen.PutPlacementNodes409, 413: apigen.PutPlacementNodes413}.Of(a.putPlacementNodes(ctx, call))
 }
+
+// SayNodeIsSameMachine answers POST /workspaces/api/placement-nodes/same-machine.
+func (a API) SayNodeIsSameMachine(ctx context.Context, call apigen.SayNodeIsSameMachineCall) (apigen.SayNodeIsSameMachineAnswer, error) {
+	return calls.Refusals[apigen.SayNodeIsSameMachineAnswer]{400: apigen.SayNodeIsSameMachine400, 403: apigen.SayNodeIsSameMachine403, 409: apigen.SayNodeIsSameMachine409, 413: apigen.SayNodeIsSameMachine413}.Of(a.sayNodeIsSameMachine(ctx, call))
+}

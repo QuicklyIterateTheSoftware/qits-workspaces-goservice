@@ -9,7 +9,10 @@ select * from node_name;
 -- name: PutNodeName :exec
 insert into node_name (id, name) values (@id, @name) on conflict (id) do update set name = excluded.name;
 
--- name: RenameNodeOfWorkspaces :exec
+-- name: DeleteNodeName :exec
+delete from node_name where name = @name;
+
+-- name: RenameNodeOfWorkspaces :execrows
 update workspace set node = @new_name::text where node = @old_name::text;
 
 -- name: DropDoubleWorkspaceDirectories :exec
@@ -21,14 +24,14 @@ where d.ended_at is null and d.used_at is null and d.node in (@old_name::text, @
   where o.workspace_id = d.workspace_id and o.ended_at is null and o.node in (@old_name::text, @new_name::text) and o.node <> d.node
     and (o.used_at is not null or d.node = @old_name::text));
 
--- name: RenameNodeOfWorkspaceDirectories :exec
+-- name: RenameNodeOfWorkspaceDirectories :execrows
 update workspace_directory set node = @new_name::text where node = @old_name::text;
 
--- name: DropDoublePlacementNode :exec
+-- name: DropDoublePlacementNode :execrows
 delete from placement_node p
 where p.name = @old_name::text and exists (select 1 from placement_node o where o.name = @new_name::text);
 
--- name: RenamePlacementNode :exec
+-- name: RenamePlacementNode :execrows
 update placement_node set name = @new_name::text where name = @old_name::text;
 
 -- name: MoveLostWorkspaceDirectories :many

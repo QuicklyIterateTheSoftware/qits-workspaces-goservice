@@ -65,9 +65,6 @@ func SetPullWithin(s *Service, d time.Duration) { s.pullWithin = d }
 
 // ForgetNodeNames is what a process of before the table node_name leaves to the next one.
 func ForgetNodeNames(ctx context.Context, s *Service) error {
-	s.mu.Lock()
-	s.nodeNames = nil
-	s.mu.Unlock()
 	_, err := s.DB.Exec(ctx, "delete from node_name")
 	return err
 }

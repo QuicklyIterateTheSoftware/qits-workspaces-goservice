@@ -1433,6 +1433,31 @@ components:
           items:
             type: string
             maxLength: 255
+    SameMachineRequest:
+      type: object
+      required: [node, before]
+      properties:
+        node:
+          type: string
+          maxLength: 255
+          description: The node as nodes-control names it now.
+        before:
+          type: string
+          maxLength: 255
+          description: "What the waiting workspaces call the machine, as the reason of their refused start says: `<name> (before: <id>)`, or
+            the earlier name alone."
+    SameMachine:
+      type: object
+      required: [node, before, changed]
+      properties:
+        node:
+          type: string
+        before:
+          type: string
+        changed:
+          type: integer
+          format: int64
+          description: "How many rows changed: workspaces, their directories (also ended ones) and places in the list."
     LaunchPins:
       type: object
       required: [generatedAt, pins]
@@ -6880,6 +6905,75 @@ paths:
                 $ref: "#/components/schemas/ApiError"
         "403":
           description: "A desk caller that is not the platform's delivery desk: the list is the whole platform's."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "NODES_CONTROL_UNAVAILABLE: nodes-control could not be asked which nodes it has. Nothing changed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Workspace Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+  /workspaces/api/placement-nodes/same-machine:
+    post:
+      summary: Say that a node is the machine of an earlier one
+      description: "A node that was deleted at nodes-control and joined again has a new id, and nobody knows by itself that it is the same
+        machine (qits-5997). The workspaces whose directory is on it wait. With this they, their directories and the place in the list
+        belong to the node of now. Said of another machine, those workspaces find no directory there."
+      operationId: sayNodeIsSameMachine
+      x-qits-action:
+        version: 1
+        command: workspaces placement-nodes same-machine
+        summary: "Say that a node is the same machine as one that was deleted and joined again, so that its workspaces find their
+          directories."
+        notes:
+        - "The second name is the one in the reason of the refused start: '<name> (before: <id>)'."
+        - "Only for the same machine with its disk: on another one the directories are not there."
+        - It needs qits:admin, qits:admin-agent or qits:desk-admin (the platform's delivery desk).
+        examples:
+        - "qits workspaces placement-nodes same-machine ws-proof 'ws-proof (before: 7e000000-0000-4000-8000-000000000007)'"
+        args:
+          body.node: { position: 1, label: node, required: true, completes: nodes list }
+          body.before: { position: 2, label: before, required: true }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SameMachineRequest"
+        required: true
+      responses:
+        "200":
+          description: What changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SameMachine"
+        "400":
+          description: "INVALID_SAME_MACHINE: nodes-control does not have the node or has two of its name, it still has the earlier one, or
+            nothing waits for that. Nothing changed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: "A desk caller that is not the platform's delivery desk."
           content:
             application/json:
               schema:

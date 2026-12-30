@@ -1649,6 +1649,24 @@ type PlacementNodesRequest struct {
 	Nodes []string `json:"nodes,omitempty"`
 }
 
+// SameMachineRequest is the document's schema.
+type SameMachineRequest struct {
+	// The node as nodes-control names it now.
+	Node string `json:"node"`
+	// What the waiting workspaces call the machine, as the reason of their refused start says:
+	// `<name> (before: <id>)`, or the earlier name alone.
+	Before string `json:"before"`
+}
+
+// SameMachine is the document's schema.
+type SameMachine struct {
+	Node   string `json:"node"`
+	Before string `json:"before"`
+	// How many rows changed: workspaces, their directories (also ended ones) and places in the
+	// list.
+	Changed int64 `json:"changed"`
+}
+
 // LaunchPins is the document's schema.
 type LaunchPins struct {
 	GeneratedAt Instant     `json:"generatedAt"`
@@ -6389,6 +6407,64 @@ func PutPlacementNodes401() PutPlacementNodesAnswer {
 	return PutPlacementNodesAnswer{apicall.Empty(401)}
 }
 
+// OpSayNodeIsSameMachine is the operation sayNodeIsSameMachine.
+var OpSayNodeIsSameMachine = apicall.Operation{ID: "sayNodeIsSameMachine", Pattern: "POST /workspaces/api/placement-nodes/same-machine"}
+
+// SayNodeIsSameMachineCall is a call of sayNodeIsSameMachine.
+type SayNodeIsSameMachineCall struct{ isSayNodeIsSameMachineCall apicall.Call }
+
+// Body is the call's body, of at most limit bytes.
+func (c SayNodeIsSameMachineCall) Body(limit int64) (SameMachineRequest, error) {
+	return apicall.Body[SameMachineRequest](c.isSayNodeIsSameMachineCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c SayNodeIsSameMachineCall) ContentType() string {
+	return c.isSayNodeIsSameMachineCall.ContentType()
+}
+
+// SayNodeIsSameMachineAnswer is an answer of sayNodeIsSameMachine. Only the functions below make one.
+type SayNodeIsSameMachineAnswer struct{ isSayNodeIsSameMachineAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a SayNodeIsSameMachineAnswer) With(name, value string) SayNodeIsSameMachineAnswer {
+	return SayNodeIsSameMachineAnswer{a.isSayNodeIsSameMachineAnswer.With(name, value)}
+}
+
+// SayNodeIsSameMachine200 answers 200. What changed.
+func SayNodeIsSameMachine200(body SameMachine) SayNodeIsSameMachineAnswer {
+	return SayNodeIsSameMachineAnswer{apicall.JSON(200, body)}
+}
+
+// SayNodeIsSameMachine400 answers 400. INVALID_SAME_MACHINE: nodes-control does not have the
+// node or has two of its name, it still has the earlier one, or nothing waits for that.
+// Nothing changed.
+func SayNodeIsSameMachine400(body APIError) SayNodeIsSameMachineAnswer {
+	return SayNodeIsSameMachineAnswer{apicall.JSON(400, body)}
+}
+
+// SayNodeIsSameMachine403 answers 403. A desk caller that is not the platform's delivery
+// desk.
+func SayNodeIsSameMachine403(body APIError) SayNodeIsSameMachineAnswer {
+	return SayNodeIsSameMachineAnswer{apicall.JSON(403, body)}
+}
+
+// SayNodeIsSameMachine409 answers 409. NODES_CONTROL_UNAVAILABLE: nodes-control could not be
+// asked which nodes it has. Nothing changed.
+func SayNodeIsSameMachine409(body APIError) SayNodeIsSameMachineAnswer {
+	return SayNodeIsSameMachineAnswer{apicall.JSON(409, body)}
+}
+
+// SayNodeIsSameMachine413 answers 413. The body is too large
+func SayNodeIsSameMachine413(body APIError) SayNodeIsSameMachineAnswer {
+	return SayNodeIsSameMachineAnswer{apicall.JSON(413, body)}
+}
+
+// SayNodeIsSameMachine401 answers 401. Not Authorized
+func SayNodeIsSameMachine401() SayNodeIsSameMachineAnswer {
+	return SayNodeIsSameMachineAnswer{apicall.Empty(401)}
+}
+
 // OpListProjectAgents is the operation listProjectAgents.
 var OpListProjectAgents = apicall.Operation{ID: "listProjectAgents", Pattern: "GET /workspaces/api/projects/{projectId}/agents"}
 
@@ -8569,6 +8645,9 @@ type WorkspaceControllerEndpoints interface {
 	// PutPlacementNodes answers PUT /workspaces/api/placement-nodes.
 	// Replace the nodes new workspace placements go to
 	PutPlacementNodes(ctx context.Context, call PutPlacementNodesCall) (PutPlacementNodesAnswer, error)
+	// SayNodeIsSameMachine answers POST /workspaces/api/placement-nodes/same-machine.
+	// Say that a node is the machine of an earlier one
+	SayNodeIsSameMachine(ctx context.Context, call SayNodeIsSameMachineCall) (SayNodeIsSameMachineAnswer, error)
 	// ListWorkspaces answers GET /workspaces/api/workspaces.
 	// The ACTIVE workspaces: of every repository, or of one
 	ListWorkspaces(ctx context.Context, call ListWorkspacesCall) (ListWorkspacesAnswer, error)
@@ -8612,6 +8691,10 @@ func RegisterWorkspaceController(mux apicall.Mux, h WorkspaceControllerEndpoints
 	mux.Handle(OpPutPlacementNodes.Pattern, gate(OpPutPlacementNodes, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.PutPlacementNodes(ctx, PutPlacementNodesCall{c})
 		return a.isPutPlacementNodesAnswer, err
+	}, options...)))
+	mux.Handle(OpSayNodeIsSameMachine.Pattern, gate(OpSayNodeIsSameMachine, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.SayNodeIsSameMachine(ctx, SayNodeIsSameMachineCall{c})
+		return a.isSayNodeIsSameMachineAnswer, err
 	}, options...)))
 	mux.Handle(OpListWorkspaces.Pattern, gate(OpListWorkspaces, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListWorkspaces(ctx, ListWorkspacesCall{c})

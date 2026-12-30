@@ -151,8 +151,8 @@ type Service struct {
 	placeLock sync.Mutex
 	// unfilled are the nodes that could not fill a workspace lately (directories.go), by name.
 	unfilled map[string]unfilledNode
-	// nodeNames are the names of the nodes by id that the rows have, nil before nodes-control said them.
-	nodeNames map[string]string
+	// doubleNames are the names that two nodes have, as the log said them last.
+	doubleNames string
 	// pulls are the pulls of images onto nodes, by both; pullWithin is how long one may take. recreates are the recreates that wait
 	// for one, by row, and without is since when a row has had no container (imagefirst.go).
 	pulls      map[string]*imagePull
@@ -1219,7 +1219,7 @@ func (s *Service) deleteOnTarget(ctx context.Context, row store.Workspace, why s
 		// Its volume is gone or left behind, so nothing holds it on leases: its next start chooses its home (qits-5341).
 		w.Home = nil
 		clearRecreate(&w)
-		if err := s.endDirectories(ctx, q, w.ID, ""); err != nil {
+		if err := s.endDirectories(ctx, q, w.ID); err != nil {
 			return err
 		}
 		// Here, since a waiting start may store its own token right after, and one under way would write a reason (DownByFailure).
