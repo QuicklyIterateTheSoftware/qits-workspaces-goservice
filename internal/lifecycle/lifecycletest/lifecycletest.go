@@ -544,6 +544,7 @@ type Daemons struct {
 	Answers      map[string]lifecycle.CleanupAnswer
 	WholeAnswers map[string]lifecycle.CleanupAnswer // to a check of the whole workspace; without one that is Answers's
 	Dropped      []int64
+	OnDrop       func(rowID int64) // when not nil, told of each Drop
 }
 
 // Answer sets the answers while the service runs.
@@ -555,9 +556,25 @@ func (d *Daemons) Answer(answers map[string]lifecycle.CleanupAnswer) {
 
 func (d *Daemons) Drop(rowID int64) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	d.Dropped = append(d.Dropped, rowID)
 	delete(d.Live, rowID)
+	told := d.OnDrop
+	d.mu.Unlock()
+	if told != nil {
+		told(rowID)
+	}
+}
+
+// DropsOf is how often the row's daemon was dropped.
+func (d *Daemons) DropsOf(rowID int64) (n int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, id := range d.Dropped {
+		if id == rowID {
+			n++
+		}
+	}
+	return n
 }
 
 func (d *Daemons) Connect(info lifecycle.DaemonInfo) {

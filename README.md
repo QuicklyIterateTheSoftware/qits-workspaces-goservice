@@ -332,6 +332,10 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
     that somebody else holds. A container that ended while its workspace was RUNNING is no failure: that waits for a turn.
   - *The pause* is one for each workspace and all its agents, in memory. A start that works ends it: an agent runs there,
     or the workspace came up and stops later. A daemon that connects before the start fails does not.
+  - *A daemon that says that its checkout failed* stays connected and never tries it again. So the FAILED row loses its
+    token in the same write, the daemon its connection, and a lease ends; the next start replaces a container on a node,
+    or the watch stops it. A daemon that said nothing within `QITS_WORKSPACES_PROVISION_TIMEOUT` may still be cloning: it
+    keeps its token and its container for 5 minutes (`QITS_WORKSPACES_LEASELESS_GRACE`), and the tries begin after that.
   - *A work agent that never ran*, also without an instruction, when its item is open. It never ran when its row has
     neither `command_id`, `session_id`, `started_at` nor `last_activity_at`, and no `started_workspace_id` of another
     workspace: that of its own alone is a start whose answer could not be read. Its phase is PROVISIONING, with the

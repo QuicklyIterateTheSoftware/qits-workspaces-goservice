@@ -378,7 +378,8 @@ func (h home) lock(ctx context.Context, q *store.Queries) (store.Workspace, erro
 
 // awaitDaemon waits for the daemon of the container under h, whose wait the caller began (beginWait), to
 // dial home and provision itself, then writes the row RUNNING or FAILED, only if it is still PROVISIONING
-// under h.
+// under h. A daemon that said that its checkout failed never tries it again, so its container is over: the
+// token goes with the same write, and the daemon with it. One that said nothing may still be cloning, and stays.
 func (s *Service) awaitDaemon(ctx context.Context, rowID int64, h home) {
 	s.mu.Lock()
 	process := s.starts[rowID] // of this start: a newer one of the row has its own
@@ -398,6 +399,7 @@ func (s *Service) awaitDaemon(ctx context.Context, rowID int64, h home) {
 		to = apigen.WorkspaceRuntimeStatusFailed.String()
 	}
 	var written *store.Workspace
+	token := ""
 	upAlready := false
 	failedAlready := ""
 	goOnLate := func() {
@@ -456,6 +458,9 @@ func (s *Service) awaitDaemon(ctx context.Context, rowID int64, h home) {
 			s.noteLate(row, slot)
 			then = goOnLate
 		}
+		if slot.failed && !row.Adhoc {
+			token = clearToken(&row)
+		}
 		if to == apigen.WorkspaceRuntimeStatusRunning.String() && row.ProjectAgents {
 			// Here, as it may fail again before the next look (deskwaits.go).
 			if err := q.EndDeskFailure(ctx, store.EndDeskFailureParams{WorkspaceID: rowID, OverAt: s.now().UTC()}); err != nil {
@@ -495,6 +500,11 @@ func (s *Service) awaitDaemon(ctx context.Context, rowID int64, h home) {
 	if written == nil {
 		return
 	}
+	if token != "" {
+		// Its container is replaced by the next start, or stopped by the watch, whichever is first (qits-5949).
+		s.Registry.Drop(rowID)
+		s.Tokens.Delete(ctx, token)
+	}
 	s.changedHint(written.Repository().Key(), written.ID)
 	if errText == "" {
 		s.announceStarted(ctx, *written)
@@ -504,10 +514,10 @@ func (s *Service) awaitDaemon(ctx context.Context, rowID int64, h home) {
 	s.log().Warn("target workspace did not come up", "workspace", rowID, "error", errText)
 	s.announceFailed(ctx, *written)
 	s.abandonStart(rowID, errText, false)
-	if written.Adhoc && h.lease {
-		// Nothing else tells the leader's machine to stop the container.
+	if h.lease && (written.Adhoc || slot.failed) {
+		// Nothing else tells the leader's machine, or the target, to stop the container.
 		if err := s.endLease(ctx, *written, h.id.String(), "The workspace did not come up."); err != nil {
-			s.log().Warn("could not end the lease of an ad-hoc workspace that did not come up", "workspace", rowID, "error", err)
+			s.log().Warn("could not end the lease of a workspace that did not come up", "workspace", rowID, "error", err)
 		}
 	}
 }
