@@ -53,7 +53,9 @@
     "On 2026-12-27 (qits-5566): qits-release-service's ReleaseRequestPhaseEnded, from its internal/events and golden master. Which",
     "steps ReleaseRequestStepChanged is sent for depends on step and state together, so that rule is code: stepwaits.go.",
     "On 2026-12-29 (qits-5603): the events that only the open pages read are in \"unsent\", as is the begin of a turn in \"unsentValues\":",
-    "the pages hear them on the live streams of the services."
+    "the pages hear them on the live streams of the services.",
+    "On 2026-12-30 (nodes-104): NodesChanged is in \"unsent\" as well, before nodes-control-goservice stops to send it. A wait on it from",
+    "before is not closed: it still fires while the event is sent, and else times out, 24 hours after its declaration at the latest."
   ],
   "unsent": {
     "AgentCleanupDeferred": "The clean-up tries again by itself. To wait until the agent is gone, name AgentRemoved.",
@@ -67,6 +69,7 @@
     "EnvironmentCreated": "The environments are read: qits deployments environments.",
     "EnvironmentDeleted": "The environments are read: qits deployments environments.",
     "NamedAgentStateChanged": "The state of a named agent is read: qits projects agents list. To wait for the end of its turn, name AgentActivityChanged with its agentId.",
+    "NodesChanged": "How the nodes are is read: qits nodes list. For a target that is renamed or deleted, name TargetRenamed or TargetDeleted.",
     "PeerRegistered": "The peers are read: qits network-access peers. To wait for the end of one, name PeerRevoked.",
     "ProcessRunStepChanged": "The steps of a run are read: GET /orchestrator/api/runs/{id}?bodies=false. To wait for the end of a run, name ProcessRunChanged with its runId and status.",
     "ProjectAgentWaitClosed": "The agent that holds the wait is told directly. Its waits are read: qits wait list.",
@@ -783,9 +786,6 @@
       "port": "scalar",
       "roundTripMicros": "scalar",
       "suggestionId": "scalar"
-    },
-    "NodesChanged": {
-      "nodes": [{"changes": ["scalar"], "nodeId": "scalar"}]
     },
     "ApplicationRollbackRequested": {
       "applicationName": "scalar",
