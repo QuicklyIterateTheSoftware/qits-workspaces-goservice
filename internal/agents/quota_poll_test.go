@@ -182,3 +182,68 @@ func TestEgressQuotaPollSkipsRefreshBelow95AndHonorsRateLimitBackoff(t *testing.
 		t.Fatalf("expected updated weekly 98%%, got %+v", q.Quotas)
 	}
 }
+
+// A newer WEEKLY-only egress snapshot prunes an older FIVE_HOUR row past quotaClose,
+// while preserving provider_quota_history and leaving newer windows intact (qits-5978).
+func TestEgressQuotaPollPrunesOmittedOlderWindow(t *testing.T) {
+	e := newWorkers(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	e.svc.SetClock(func() time.Time { return now })
+
+	reset5h := now.Add(3 * time.Hour)
+	resetWeek := now.Add(48 * time.Hour)
+	claude, _ := e.startedAs(apigen.AgentHarnessClaude)
+	seededAt := now
+	e.report(claude, "s-1", "opus",
+		seen(0, limit("", "FIVE_HOUR", 80, &reset5h)),
+		seen(0, limit("", "WEEKLY", 97, &resetWeek)))
+	if q := e.quotas().Quotas; len(q) != 2 {
+		t.Fatalf("expected 2 seeded quotas, got %+v", q)
+	}
+
+	var observed time.Time
+	fake := &fakeEgressQuotas{
+		handler: func(bool) (egress.ClaudeQuotaStatus, error) {
+			return egress.ClaudeQuotaStatus{
+				Limits: []egress.ClaudeQuotaLimit{
+					{Window: "WEEKLY", UsedPercent: 97, ResetsAt: &resetWeek, ObservedAt: observed},
+				},
+			}, nil
+		},
+	}
+	e.svc.EgressQuotas = fake
+
+	// Within quotaClose (5s) of seeded FIVE_HOUR: FIVE_HOUR must be kept.
+	now = now.Add(3 * time.Second)
+	observed = now
+	e.svc.Reconcile(context.Background())
+	if q := e.quotas().Quotas; len(q) != 2 {
+		t.Fatalf("egress snapshot within quotaClose cleared a window: %+v", q)
+	}
+
+	// Older WEEKLY-only snapshot must NOT prune a newer FIVE_HOUR row.
+	now = now.Add(2 * time.Minute)
+	observed = seededAt.Add(-time.Minute)
+	e.svc.Reconcile(context.Background())
+	if q := e.quotas().Quotas; len(q) != 2 {
+		t.Fatalf("older egress snapshot cleared a newer window: %+v", q)
+	}
+
+	// Newer WEEKLY-only snapshot past quotaClose prunes FIVE_HOUR while keeping history.
+	now = now.Add(2 * time.Minute)
+	observed = now
+	e.svc.Reconcile(context.Background())
+	q := e.quotas().Quotas
+	if len(q) != 1 || q[0].Window != apigen.QuotaWindowWeekly || q[0].UsedPercent != 97 {
+		t.Fatalf("expected only WEEKLY after egress pruning, got %+v", q)
+	}
+	var sawFiveHour bool
+	for _, h := range e.history(apigen.AgentHarnessClaude) {
+		if h.Window == apigen.QuotaWindowFiveHour {
+			sawFiveHour = true
+		}
+	}
+	if !sawFiveHour {
+		t.Fatalf("expected FIVE_HOUR to remain in provider_quota_history")
+	}
+}

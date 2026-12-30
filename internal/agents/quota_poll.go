@@ -155,12 +155,15 @@ func (s *Service) applyEgressClaudeQuotas(ctx context.Context, limits []egress.C
 	slices.SortStableFunc(known, func(x, y quotaValue) int {
 		return cmp.Compare(x.QuotaWindow, y.QuotaWindow)
 	})
-	return s.tx(ctx, func(q *store.Queries) error {
+	if err := s.tx(ctx, func(q *store.Queries) error {
 		for _, r := range known {
 			if err := writeQuota(ctx, q, r, now); err != nil {
 				return err
 			}
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+	return s.pruneOmittedQuotas(ctx, apigen.AgentHarnessClaude.String(), known, now)
 }
