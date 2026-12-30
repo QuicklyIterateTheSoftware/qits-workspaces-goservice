@@ -93,6 +93,9 @@ func (s *Service) goalFirst(ctx context.Context, a store.AgentWorktree, held []W
 	if !s.Settings.Goals || !getsGoals(a) {
 		return nil
 	}
+	if closing, err := s.isClosing(ctx, a); err != nil || closing {
+		return err
+	}
 	waits, err := s.pausingWaits(ctx, a)
 	if err != nil {
 		return err
@@ -136,8 +139,13 @@ func (s *Service) sendGoals(ctx context.Context) {
 			s.warn("goals", err)
 			continue
 		}
-		if found && getsGoals(a) && !s.takesGoal(a) {
-			continue // it stays due
+		if found && getsGoals(a) {
+			if closing, err := s.isClosing(ctx, a); err != nil {
+				s.warn("goals", err)
+				continue
+			} else if closing || !s.takesGoal(a) {
+				continue // it stays due
+			}
 		}
 		s.warn("goals", s.sendGoal(ctx, a, g, now))
 	}
@@ -181,6 +189,9 @@ func (s *Service) sendGoal(ctx context.Context, a store.AgentWorktree, g store.A
 		}
 		row, found, err := lockAgent(ctx, q, g.AgentID)
 		if err != nil || !found || !getsGoals(row) || !s.takesGoal(row) || claimedForRemoval(row) {
+			return err
+		}
+		if closing, err := s.isClosingTx(ctx, q, row); err != nil || closing {
 			return err
 		}
 		if note != "" { // a message of its own: the goal comes once the agent is idle again

@@ -241,6 +241,9 @@ func (s *Service) onActivity(ctx context.Context, rowID int64, agentID string, a
 		if err := s.noteRemovalTurn(ctx, q, &a, awaitingInput, when); err != nil {
 			return err
 		}
+		if err := s.noteTransitionTurn(ctx, q, &a, awaitingInput, when); err != nil {
+			return err
+		}
 		row = a
 		return update(ctx, q, a)
 	})
