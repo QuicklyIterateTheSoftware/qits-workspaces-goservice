@@ -332,6 +332,10 @@ WORKSPACE lease, as the Java service's TARGET path does; `internal/workspaceapi`
     that somebody else holds. A container that ended while its workspace was RUNNING is no failure: that waits for a turn.
   - *The pause* is one for each workspace and all its agents, in memory. A start that works ends it: an agent runs there,
     or the workspace came up and stops later. A daemon that connects before the start fails does not.
+  - *A daemon that says that its checkout failed* stays connected and never tries it again. So the FAILED row loses its
+    token in the same write, the daemon its connection, and a lease ends; the next start replaces a container on a node,
+    or the watch stops it. A daemon that said nothing within `QITS_WORKSPACES_PROVISION_TIMEOUT` may still be cloning: it
+    keeps its token and its container for 5 minutes (`QITS_WORKSPACES_LEASELESS_GRACE`), and the tries begin after that.
   - *A work agent that never ran*, also without an instruction, when its item is open. It never ran when its row has
     neither `command_id`, `session_id`, `started_at` nor `last_activity_at`, and no `started_workspace_id` of another
     workspace: that of its own alone is a start whose answer could not be read. Its phase is PROVISIONING, with the
@@ -633,9 +637,9 @@ A project workspace, the desk's, gets its memory before every other workspace, o
   - No failure: a stop by a person or this service, a maintenance, a node that is away, a start refused for memory, a deploy of this service, a gone container that is started again.
   - The issue is resolved after an hour without a failure, not while the desk is down. While it is open, the one of the 15 minutes is not filed, and it does
     not begin while that one is there. The memory is kept as before.
-- **The issue of a desk that waits for memory advises what fits the reason**: to stop another workspace only when that can free memory for it, else the nodes, the
-  placement nodes, the containers of others or the percentage (`memoryAdvice`). Without percentages the reason does not tell whether another workspace has memory
-  there, so the issue says "if".
+- **The issue of a desk that waits for memory advises what fits the reason** (`memoryAdvice`): to stop other workspaces only when the percentage is large
+  enough for the desk and they have enough on the node, else the nodes, the placement nodes, the percentage or the containers of others. This service has
+  those numbers only where the percentages apply and it counted no room itself, so else the issue says "if".
 - **qits-projects refuses an issue whose description has more than 280 characters** (qits-5861). So each text is made to fit: the reason and the names of the
   nodes get the room that is left, and a cut ends in "…" or "and 3 more". The WARN has all of it. An issue that is refused is asked for again every 2 minutes;
   the reason is in the log as a WARN when it is new for this trouble, in each process, and at DEBUG after that. New is another status or message; another number in it

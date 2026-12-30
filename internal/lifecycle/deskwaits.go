@@ -1,7 +1,6 @@
 package lifecycle
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -448,58 +447,56 @@ func DeskIssueText(row store.Workspace, kind string) string {
 		before += " fails to start"
 		after = ". It is tried again by itself. With the cause gone, `qits workspaces start " + id + "` starts it at once. This issue then closes by itself."
 	default:
-		waitsFor, advice := memoryAdvice(why, deref(row.Node))
+		waitsFor, advice := memoryAdvice(why)
 		before += " waits for " + waitsFor
 		if waitsFor == "memory" {
+			node := deref(row.Node)
+			if m := nodeIsWhy.FindStringSubmatch(why); node == "" && m != nil {
+				node = m[1] // of several, the one that the reason and the advice are about
+			}
 			where := "its nodes"
-			if node := deref(row.Node); node != "" {
+			if node != "" {
 				where = "node " + shortened(node, issueNodeLimit)
 			}
 			before += " on " + where
 		}
-		after = ". " + advice
+		after = ". " + advice + " Once the desk starts, this issue closes by itself."
 	}
 	return withReason(before, why, after)
 }
 
-// What helps a start that waits for memory, in the issue of a desk and in that of a start that others may pass.
+// What memoryAdvice says when the percentage is the reason, by which passedAdvice finds that.
 const (
-	noOtherHasMemory = "No other workspace has memory there; `qits nodes containers list` shows who has. Once enough is free, this issue closes by itself."
-	stopOneThere     = " one there: `qits workspaces list`, then `qits workspaces stop <number>`. This issue then closes by itself."
+	noPercentageThere    = "The workspaces have no percentage there: `qits nodes allotments set` gives them one."
+	smallPercentageThere = "The percentage of the workspaces there is too small: `qits nodes allotments set` raises it."
 )
 
-// percentageAdvice is what helps when the percentage of the workspaces is why one gets no memory, by the reason why; "" when it is not.
-// noOther tells that no other one has memory there: then the percentage is too small.
-func percentageAdvice(why string, noOther bool) string {
-	switch {
-	case strings.Contains(why, noPercentage):
-		return "The workspaces have no percentage there: `qits nodes allotments set` gives them one. This issue then closes by itself."
-	case strings.Contains(why, percentageIsWhy) && noOther:
-		return "The percentage of the workspaces there is too small: `qits nodes allotments set` raises it. This issue then closes by itself."
-	}
-	return ""
-}
-
-// memoryAdvice is what the desk waits for, and what helps, by the reason why no node had the memory for it: stopping another workspace
-// does so only when that has memory of which the desk gets some. Only where the percentages apply does the reason tell whether one has.
-func memoryAdvice(why, node string) (waitsFor, advice string) {
+// memoryAdvice is what the desk waits for, and what helps, by the reason why no node had the memory for it. Stopping other workspaces does
+// so only when the percentage is large enough and they have enough there. Without the numbers of this service nobody knows: it says "if".
+func memoryAdvice(why string) (waitsFor, advice string) {
 	has := func(part string) bool { return strings.Contains(why, part) }
-	percentage := percentageAdvice(why, has(fmt.Sprintf(othersHave, 0)))
 	switch {
 	case has(noNodeListed), has(noNodeKnown):
-		return "a node", "Name one: `qits workspaces placement-nodes set <node>`. This issue then closes by itself."
+		return "a node", "Name one: `qits workspaces placement-nodes set <node>`."
 	case has(noNodeTakesIt):
-		return "a node", "Stopping another one does not help; `qits nodes list` shows the nodes. Once the desk starts, this issue closes by itself."
-	case percentage != "":
-		return "memory", percentage
+		return "a node", "Stopping another one does not help; `qits nodes list` shows the nodes."
+	case has(noPercentage):
+		return "memory", noPercentageThere
 	case has(budgetUnread):
-		return "memory", "Stopping another one does not help. It is tried again, and once the desk starts, this issue closes by itself."
-	case has(reasonOn(node, false)) && has(fmt.Sprintf(othersHave, 0)):
-		return "memory", noOtherHasMemory
-	case has(othersHaveSome) && !has(fmt.Sprintf(othersHave, 0)):
-		return "memory", "Stop another" + stopOneThere
+		return "memory", "Stopping another one does not help. It is tried again."
 	}
-	return "memory", "If another one has memory there, stop it: `qits workspaces list`, `qits workspaces stop <number>`. Else others have it. This issue then closes by itself."
+	m := countedByShare.FindStringSubmatch(why)
+	if m == nil {
+		return "memory", "If others have enough there, stop one: `qits workspaces list`, `qits workspaces stop <number>`."
+	}
+	number := func(i int) int64 { n, _ := strconv.ParseInt(m[i], 10, 64); return n }
+	switch asked := number(1); {
+	case number(2) < asked:
+		return "memory", smallPercentageThere
+	case number(3) < asked:
+		return "memory", "Stopping other workspaces does not free enough there; `qits nodes containers list` shows who has the memory."
+	}
+	return "memory", "Stop one or more others there: `qits workspaces list`, then `qits workspaces stop <number>`."
 }
 
 // RepeatedIssueText is the description of the issue of a desk that failed that many times within an hour, the last time for the reason why.
@@ -525,18 +522,20 @@ func PassedIssueText(row store.Workspace, mb int, nodes []string, othersHave *bo
 	return before + someOf(nodes, issueLimit-utf8.RuneCountInString(before+after)) + after
 }
 
-// passedAdvice is what helps a start that others may pass, on so many nodes. The reason why is that of one node only, so it does not
-// tell for several.
+// passedAdvice is what helps a start that others may pass, on so many nodes. The reason why is that of one node only, so for several it
+// does not tell.
 func passedAdvice(why string, nodes int, othersHave *bool) string {
-	switch {
-	case othersHave == nil:
-		return "`qits nodes containers list` shows who has it; if a workspace does, stop it. Once enough is free, this issue closes by itself."
-	case *othersHave:
-		return "Stop" + stopOneThere
-	case nodes == 1:
-		return cmp.Or(percentageAdvice(why, true), noOtherHasMemory)
+	const onceFree = " Once enough is free, this issue closes by itself."
+	if othersHave == nil {
+		return "`qits nodes containers list` shows who has it; if a workspace does, stop it." + onceFree
 	}
-	return noOtherHasMemory
+	if *othersHave {
+		return "Stop one there: `qits workspaces list`, then `qits workspaces stop <number>`. This issue then closes by itself."
+	}
+	if _, advice := memoryAdvice(why); nodes == 1 && (advice == noPercentageThere || advice == smallPercentageThere) {
+		return advice + " This issue then closes by itself."
+	}
+	return "No other workspace has memory there; `qits nodes containers list` shows who has." + onceFree
 }
 
 // someOf are the names in at most limit characters. It says how many it leaves out, and cuts the first one when even that has no room.

@@ -19,7 +19,7 @@ import (
 )
 
 // newEnvOnNodes is the agent machinery over the real lifecycle, which places workspaces on one node.
-func newEnvOnNodes(t *testing.T) (*env, *lt.Env) {
+func newEnvOnNodes(t *testing.T, change ...func(*config.Agents)) (*env, *lt.Env) {
 	t.Helper()
 	l := lt.New(t, "")
 	l.WithNodes(t)
@@ -27,6 +27,9 @@ func newEnvOnNodes(t *testing.T) (*env, *lt.Env) {
 	settings := config.AgentDefaults()
 	settings.SweepInterval, settings.ActivitySweepInterval, settings.StandingReconcileInterval = time.Hour, time.Hour, time.Hour
 	settings.SettleBeforeTurn = 0
+	for _, c := range change {
+		c(&settings)
+	}
 	pool := l.Service.DB.(*db.Pool)
 	e := &env{t: t, db: pool, q: store.New(pool), bus: l.Bus, logs: l.Logs, daemon: newDaemon(), tokens: &fakeTokens{}, projects: newProjects()}
 	e.svc = agents.New(&agents.Service{Settings: settings, Domain: "example.test", DB: pool, Lifecycle: l.Service,

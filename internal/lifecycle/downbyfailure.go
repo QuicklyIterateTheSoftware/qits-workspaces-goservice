@@ -42,6 +42,12 @@ func DownByFailure(w store.Workspace) bool {
 		slices.ContainsFunc(failedStops, func(why string) bool { return strings.HasPrefix(deref(w.RuntimeError), why) })
 }
 
+// DaemonIsOver tells whether a daemon of the workspace that is still connected is of no use: the workspace is FAILED and its
+// token is taken off, so its container ends (qits-5949). With its token the daemon may still be cloning.
+func DaemonIsOver(w store.Workspace) bool {
+	return w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() && w.CommissionedTokenID == nil
+}
+
 // stoppedMeanwhile tells whether somebody stopped the workspace, now w, since its start read it as before. It is asked while the
 // start has no token on the row yet: a stop takes that off.
 func stoppedMeanwhile(before, w store.Workspace) bool {

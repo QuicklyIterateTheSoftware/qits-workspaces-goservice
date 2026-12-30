@@ -54,7 +54,7 @@ func (s *Service) drive(ctx context.Context, a store.AgentWorktree) {
 			s.requeueFromFailed(ctx, a, *w)
 			return
 		}
-		if !s.daemonLive(w.ID) {
+		if lifecycle.DaemonIsOver(*w) { // also while it is still connected, here or to the other process
 			s.sayDown(ctx, a, *w)
 			s.startSlotForTurn(ctx, a, *w)
 			return
