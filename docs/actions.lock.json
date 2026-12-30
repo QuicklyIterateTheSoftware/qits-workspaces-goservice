@@ -666,6 +666,7 @@
         }
       ]
     },
+    "workspaces logins": {},
     "workspaces placement-nodes clear": {},
     "workspaces placement-nodes same-machine": {
       "args": [

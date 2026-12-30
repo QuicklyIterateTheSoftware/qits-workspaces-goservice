@@ -35,7 +35,7 @@ func TestAdhocTransitionAPI(t *testing.T) {
 		t.Fatalf("transition: %d %s", code, raw)
 	}
 	// Starting a second transition while one is active returns 409.
-	if code, v, raw := s.adhoc("POST", adhocPath+"/fox/transition", alice, `{"harness":"KIMI"}`); code != 409 || v.Code != agents.CodeAdhocCannotTransition {
+	if code, v, raw := s.adhoc("POST", adhocPath+"/fox/transition", alice, `{"harness":"AGY"}`); code != 409 || v.Code != agents.CodeAdhocCannotTransition {
 		t.Fatalf("duplicate transition: %d %s", code, raw)
 	}
 	// Cancel via DELETE succeeds (200).

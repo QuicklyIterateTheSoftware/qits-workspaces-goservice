@@ -10,6 +10,9 @@ package ingress
 
 import (
 	"net/http"
+	"net/url"
+	"path"
+	"strings"
 
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/cors"
@@ -39,6 +42,13 @@ var AnonymousPrefixes = []string{
 	daemonhost.StreamPathPrefix,
 }
 
+// OpenPrefixes are subtrees that authenticate with their own non-JWT bearer
+// token (such as a sign-in container's single-use token) and therefore bypass
+// the user JWT gate entirely on clean paths.
+var OpenPrefixes = []string{
+	"/workspaces/sign-in/",
+}
+
 // Options say what to put in front of the handler.
 type Options struct {
 	// Gate is the credential check; nil for none.
@@ -62,10 +72,43 @@ func Wrap(h http.Handler, o Options) http.Handler {
 	if o.Gate != nil {
 		o.Gate.HealthPaths = append(append([]string{}, HealthPaths...), OpenPaths...)
 		o.Gate.AnonymousPaths = append([]string{}, AnonymousPrefixes...)
-		out = o.Gate.Middleware(h)
+		gated := o.Gate.Middleware(h)
+		out = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if isOpenPrefix(r.URL) {
+				for k := range r.Header {
+					if strings.HasPrefix(strings.ToLower(k), "x-qits-") {
+						r.Header.Del(k)
+					}
+				}
+				h.ServeHTTP(w, r)
+				return
+			}
+			gated.ServeHTTP(w, r)
+		})
 	}
 	if o.CORS {
 		out = cors.Middleware(o.Domain)(out)
 	}
 	return out
+}
+
+func isOpenPrefix(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	raw := u.EscapedPath()
+	lower := strings.ToLower(raw)
+	if strings.Contains(lower, "%2f") || strings.Contains(lower, "%2e") || strings.Contains(raw, "//") {
+		return false
+	}
+	p := u.Path
+	if p == "" || path.Clean(p) != strings.TrimRight(p, "/") {
+		return false
+	}
+	for _, prefix := range OpenPrefixes {
+		if strings.HasPrefix(p, prefix) && len(p) > len(prefix) {
+			return true
+		}
+	}
+	return false
 }

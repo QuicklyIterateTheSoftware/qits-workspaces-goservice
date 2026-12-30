@@ -34,6 +34,11 @@ func TestOnlyTheOpenPathsPassTheGateAnonymously(t *testing.T) {
 		"/workspaces/q/health/started":                true,
 		"/workspaces/q/openapi":                       true,
 		"/workspaces/daemon/stream/abc123":            true,
+		"/workspaces/sign-in/abc123":                  true,
+		"/workspaces/sign-in/":                        false,
+		"/workspaces/sign-in/../api/workspaces":       false,
+		"/workspaces/sign-in/%2e%2e/api/workspaces":   false,
+		"/workspaces/sign-in%2F..%2Fapi":              false,
 		"/workspaces/daemon/stream/../7":              false,
 		"/workspaces/daemon/stream%2F..%2F7":          false,
 		"/workspaces/daemon/streamx/abc":              false,
@@ -49,5 +54,22 @@ func TestOnlyTheOpenPathsPassTheGateAnonymously(t *testing.T) {
 		if (served == 1) != passes || (!passes && rec.Code != http.StatusUnauthorized) {
 			t.Errorf("%s: served %d, code %d", path, served, rec.Code)
 		}
+	}
+
+	// OpenPrefixes also bypass the JWT gate when carrying a non-JWT single-use bearer token,
+	// while stripping any spoofed X-Qits-* headers.
+	var gotAuth, gotSpoofed string
+	openHandler := Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotSpoofed = r.Header.Get("X-Qits-User")
+		w.WriteHeader(http.StatusOK)
+	}), Options{Gate: &auth.Normalizer{Validator: &auth.Validator{IdpURL: "http://127.0.0.1:1/idp"}}})
+	req := httptest.NewRequest("GET", "/workspaces/sign-in/abc123", nil)
+	req.Header.Set("Authorization", "Bearer single-use-non-jwt-token")
+	req.Header.Set("X-Qits-User", "spoofed")
+	rec := httptest.NewRecorder()
+	openHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || gotAuth != "Bearer single-use-non-jwt-token" || gotSpoofed != "" {
+		t.Fatalf("sign-in open prefix: code=%d auth=%q spoofed=%q", rec.Code, gotAuth, gotSpoofed)
 	}
 }

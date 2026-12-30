@@ -85,7 +85,6 @@ func composeSpec(s config.Lifecycle, p plane, row workspaceRow, repo RepositoryW
 		"GIT_AUTHOR_EMAIL":                        "qits@local",
 		"GIT_COMMITTER_NAME":                      "qits",
 		"GIT_COMMITTER_EMAIL":                     "qits@local",
-		"KIMI_CODE_HOME":                          "/claude-home/.kimi-code",
 		"MAVEN_OPTS":                              "-Dmaven.repo.local=/caches/m2",
 		"npm_config_store_dir":                    "/caches/pnpm/store",
 		"QITS_DOMAIN":                             p.domain,

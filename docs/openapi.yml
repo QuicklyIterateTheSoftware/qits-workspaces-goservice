@@ -575,10 +575,10 @@ components:
           type: array
           items:
             type: string
-            enum: [CLAUDE, KIMI, AGY]
+            enum: [CLAUDE, AGY]
         defaultAgent:
           type: string
-          enum: [CLAUDE, KIMI, AGY]
+          enum: [CLAUDE, AGY]
         imageVersion:
           type: string
         reportedBy:
@@ -692,7 +692,7 @@ components:
       properties:
         harness:
           type: string
-          enum: [CLAUDE, KIMI, AGY]
+          enum: [CLAUDE, AGY]
         harnessVersion:
           type: string
         models:
@@ -919,8 +919,121 @@ components:
       type: string
       enum:
       - CLAUDE
-      - KIMI
       - AGY
+    SignInHarness:
+      type: string
+      enum:
+      - claude
+      - agy
+    HarnessLoginState:
+      type: string
+      enum:
+      - OK
+      - EXPIRING
+      - FAILED
+      - MISSING
+      - UNAVAILABLE
+    HarnessLoginStatus:
+      type: object
+      required:
+      - harness
+      - held
+      - usable
+      - state
+      - expiresAt
+      - refreshExpiresAt
+      - idTokenEmail
+      - source
+      - updatedAt
+      - lastRefreshAt
+      - lastRefreshError
+      - activeSignInId
+      properties:
+        harness:
+          $ref: "#/components/schemas/SignInHarness"
+        held:
+          type: boolean
+        usable:
+          type: boolean
+        state:
+          $ref: "#/components/schemas/HarnessLoginState"
+        expiresAt:
+          type: [string, "null"]
+          format: date-time
+        refreshExpiresAt:
+          type: [string, "null"]
+          format: date-time
+        idTokenEmail:
+          type: [string, "null"]
+        source:
+          type: [string, "null"]
+        updatedAt:
+          type: [string, "null"]
+          format: date-time
+        lastRefreshAt:
+          type: [string, "null"]
+          format: date-time
+        lastRefreshError:
+          type: [string, "null"]
+        activeSignInId:
+          type: [string, "null"]
+    HarnessLoginsResponse:
+      type: object
+      required: [logins]
+      properties:
+        logins:
+          type: array
+          items:
+            $ref: "#/components/schemas/HarnessLoginStatus"
+    StartSignInRequest:
+      type: object
+      required: [harness]
+      properties:
+        harness:
+          $ref: "#/components/schemas/SignInHarness"
+        renew:
+          type: boolean
+    SubmitSignInCodeRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+    SignInState:
+      type: string
+      enum:
+      - STARTING
+      - AWAITING_CODE
+      - COMPLETED
+      - FAILED
+      - CANCELLED
+    SignInStatus:
+      type: object
+      required:
+      - signInId
+      - harness
+      - state
+      - url
+      - detail
+      - startedAt
+      - updatedAt
+      properties:
+        signInId:
+          type: string
+        harness:
+          $ref: "#/components/schemas/SignInHarness"
+        state:
+          $ref: "#/components/schemas/SignInState"
+        url:
+          type: [string, "null"]
+        detail:
+          type: [string, "null"]
+        startedAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
     AgentImage:
       type: object
       required: [path]
@@ -9863,6 +9976,208 @@ paths:
         - qits:desk-admin
         - qits:system
         - qits:agent
+  /workspaces/api/logins:
+    get:
+      summary: "Shared harness login status from qits-egress"
+      description: "Live-queries qits-egress metadata for Claude and Antigravity without reading any stored secret."
+      operationId: listLogins
+      x-qits-action:
+        version: 1
+        command: workspaces logins
+        summary: "Shared Claude and Antigravity login status from qits-egress."
+        output:
+          rows: logins
+          columns: [harness, state, held, usable, expiresAt, refreshExpiresAt, idTokenEmail, activeSignInId]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HarnessLoginsResponse"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Sign In Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
+  /workspaces/api/sign-ins:
+    post:
+      summary: "Start an interactive harness sign-in"
+      operationId: startSignIn
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartSignInRequest"
+      responses:
+        "202":
+          description: Sign-in started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignInStatus"
+        "400":
+          description: Invalid harness
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: A sign-in is already running for this harness
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: No healthy Docker node available
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Sign In Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+  /workspaces/api/sign-ins/{signInId}:
+    get:
+      summary: "Read the current status of a sign-in attempt"
+      operationId: getSignIn
+      parameters:
+      - name: signInId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignInStatus"
+        "404":
+          description: Sign-in not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Sign In Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:agent
+    delete:
+      summary: "Cancel a running sign-in attempt"
+      operationId: cancelSignIn
+      parameters:
+      - name: signInId
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "202":
+          description: Sign-in cancelled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignInStatus"
+        "404":
+          description: Sign-in not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Sign In Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+  /workspaces/api/sign-ins/{signInId}/code:
+    post:
+      summary: "Submit an authorization code to a running sign-in"
+      operationId: submitSignInCode
+      parameters:
+      - name: signInId
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubmitSignInCodeRequest"
+      responses:
+        "202":
+          description: Code accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignInStatus"
+        "400":
+          description: Invalid authorization code
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Sign-in not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Sign-in is not awaiting a code
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Sign In Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
 x-qits-action-groups:
   workers memory:
     summary: "Temporary per-item worker memory grants: inspect present memory, request more up to the worker's initial allotment, grant or refuse requests, and release grants."
@@ -9926,6 +10241,10 @@ x-qits-subtrees:
       operationId: dialBackDaemonStream
       x-qits-open: A daemon's WebSocket for one stream. The single-use nonce in the path
         admits it. The daemon of a workspace that holds a token must send that token too.
+  /workspaces/sign-in/{signInId}:
+    get:
+      operationId: connectSignIn
+      x-qits-open: A sign-in container's WebSocket. Authenticated by its single-use bearer token.
   # A qits:agent caller reaches only a workspace it is bound to (403).
   /workspaces/container/:
     get:

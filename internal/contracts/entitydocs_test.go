@@ -118,6 +118,10 @@ var entityDocs = entitydocs.Options{
 		),
 		"standing_agent_notice": entitydocs.Technical("The operational events each standing agent was " +
 			"told of, so each event queues at most one turn (qits-4213); bookkeeping no API hands out"),
+		"login_issue": entitydocs.Technical("The open qits-projects ISSUEs filed for qits-egress harness login outages " +
+			"(qits-5829); bookkeeping no API hands out"),
+		"login_issue_sighting": entitydocs.Technical("When a qits-egress harness login outage was first sighted, " +
+			"persisted across restarts for the confirmation window (qits-5829); bookkeeping no API hands out"),
 		"agent_transition": entitydocs.Domain(
 			"transitionAdhocAgent", "cancelAdhocTransition",
 			"getAdhocAgent", "listAdhocAgents", "startAdhocAgent", "stopAdhocAgent",

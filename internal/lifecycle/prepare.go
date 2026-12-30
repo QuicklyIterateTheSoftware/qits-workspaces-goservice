@@ -46,8 +46,6 @@ var sessionFiles = []sessionFile{
 	{Path: ".claude/todos"},
 	{Path: ".claude/tasks"},
 	{Path: ".claude/telemetry"},
-	{Path: ".kimi-code/sessions"},
-	{Path: ".kimi-code/logs"},
 	{Path: ".gemini/antigravity-cli/brain"},
 	{Path: ".cache/claude-cli-nodejs"},
 	{Path: ".claude/history.jsonl", File: true},

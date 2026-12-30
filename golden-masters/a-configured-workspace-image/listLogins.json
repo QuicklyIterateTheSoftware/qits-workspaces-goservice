@@ -1,0 +1,32 @@
+{
+  "logins": [
+    {
+      "harness": "claude",
+      "held": false,
+      "usable": false,
+      "state": "UNAVAILABLE",
+      "expiresAt": null,
+      "refreshExpiresAt": null,
+      "idTokenEmail": null,
+      "source": null,
+      "updatedAt": null,
+      "lastRefreshAt": null,
+      "lastRefreshError": null,
+      "activeSignInId": null
+    },
+    {
+      "harness": "agy",
+      "held": false,
+      "usable": false,
+      "state": "UNAVAILABLE",
+      "expiresAt": null,
+      "refreshExpiresAt": null,
+      "idTokenEmail": null,
+      "source": null,
+      "updatedAt": null,
+      "lastRefreshAt": null,
+      "lastRefreshError": null,
+      "activeSignInId": null
+    }
+  ]
+}

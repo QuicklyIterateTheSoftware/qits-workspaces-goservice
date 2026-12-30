@@ -586,10 +586,16 @@ func (s *Service) ReconcileContainers(ctx context.Context) {
 		if named[id] || c.Wanted == "ended" || c.Consumer != Consumer || c.RequestedAt.IsZero() || c.RequestedAt.After(cutoff) {
 			continue
 		}
+		if s.KeepContainer != nil && s.KeepContainer(id) {
+			continue
+		}
 		s.log().Info("giving up a container no workspace names", "container", id, "reference", deref(c.Reference), "node", c.Node.Target)
 		if _, err := s.Containers.GiveUpContainer(ctx, id); err != nil {
 			s.log().Warn("could not give up a container no workspace names", "container", id, "error", err)
 		}
+	}
+	if s.CleanupSignIns != nil {
+		s.CleanupSignIns(ctx)
 	}
 	for _, row := range rows {
 		if !row.ProjectAgents || row.Status != apigen.WorkspaceStatusActive.String() {

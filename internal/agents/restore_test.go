@@ -27,7 +27,7 @@ func (h heldSessions) Restore(_ context.Context, row int64, _ uuid.UUID, session
 // changes, and when this service goes back to the version before (qits-5404). Only Claude's comes back:
 // another harness starts anew.
 func TestASessionComesBackOnAnotherVolume(t *testing.T) {
-	for harness, starts := range map[apigen.AgentHarness]int{apigen.AgentHarnessClaude: 2, apigen.AgentHarnessKimi: 1, apigen.AgentHarnessAgy: 1} {
+	for harness, starts := range map[apigen.AgentHarness]int{apigen.AgentHarnessClaude: 2, apigen.AgentHarnessAgy: 1} {
 		volume := map[string]bool{} // the sessions on the new one
 		restored := 0
 		e := newEnvWith(t, func(s *agents.Service) {

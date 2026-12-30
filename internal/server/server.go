@@ -28,6 +28,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/refs"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/refusal"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/sessionapi"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/signin"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workspaceapi"
@@ -64,6 +65,9 @@ func Register(mux app.Mux, d *app.Deps, probes *health.Registry) {
 	}
 	if d.Daemons != nil {
 		registerDaemons(mux, d, ids)
+	}
+	if d.SignIn != nil {
+		mux.HandleFunc(signin.SocketPath, d.SignIn.ServeSocket)
 	}
 	registerOperations(mux, d, ids)
 }
@@ -181,6 +185,10 @@ func registerOperations(mux app.Mux, d *app.Deps, ids *refs.Resolver) {
 		apigen.RegisterAgentWaitController(mux, waitsAPI, gate, failed, wire)
 		apigen.RegisterDeskWaitController(mux, waitsAPI, gate, failed, wire)
 		apigen.RegisterProjectAgentWaitController(mux, waitsAPI, gate, failed, wire)
+	}
+	if d.SignIn != nil {
+		failed := calls.Failed(d.Log, "a sign-in request failed")
+		apigen.RegisterSignInController(mux, signin.API{Service: d.SignIn}, gate, failed, wire)
 	}
 }
 
