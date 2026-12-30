@@ -146,3 +146,119 @@ func TestTheQuotaHistoryIsKeptFor90Days(t *testing.T) {
 		}
 	}
 }
+
+// A newer timed report that omits a retired window removes it from provider_quota while keeping history intact (qits-5978).
+func TestOmittedWindowIsClearedByNewerTimedReport(t *testing.T) {
+	e := newWorkers(t)
+	claude, _ := e.startedAs(apigen.AgentHarnessClaude)
+	reset, week := time.Now().Add(2*time.Hour).Truncate(time.Second), time.Now().Add(50*time.Hour).Truncate(time.Second)
+
+	e.report(claude, "s-1", "opus",
+		seen(10*time.Minute, limit("", "FIVE_HOUR", 95, &reset)),
+		seen(10*time.Minute, limit("", "WEEKLY", 40, &week)))
+	if q := e.quotas().Quotas; len(q) != 2 {
+		t.Fatalf("expected 2 stored quotas, got %+v", q)
+	}
+
+	// Untimed report, empty report, expired timed report, and older idle session report must not clear FIVE_HOUR.
+	e.report(claude, "s-legacy", "opus", limit("", "WEEKLY", 40, &week))
+	e.report(claude, "s-empty", "opus")
+	expired := time.Now().Add(-time.Minute).Truncate(time.Second)
+	e.report(claude, "s-expired", "opus", seen(0, limit("", "WEEKLY", 40, &expired)))
+	e.report(claude, "s-idle", "opus", seen(20*time.Minute, limit("", "WEEKLY", 40, &week)))
+	if q := e.quotas().Quotas; len(q) != 2 {
+		t.Fatalf("non-qualifying reports cleared a window: %+v", q)
+	}
+
+	// Within quotaClose (5s) of stored FIVE_HOUR: FIVE_HOUR is kept.
+	e.report(claude, "s-close", "opus", seen(10*time.Minute-3*time.Second, limit("", "WEEKLY", 40, &week)))
+	if q := e.quotas().Quotas; len(q) != 2 {
+		t.Fatalf("report within quotaClose cleared a window: %+v", q)
+	}
+
+	// Newer timed WEEKLY-only report (> quotaClose newer than stored FIVE_HOUR): FIVE_HOUR is removed, history kept.
+	e.report(claude, "s-2", "opus", seen(0, limit("", "WEEKLY", 40, &week)))
+	q := e.quotas().Quotas
+	if len(q) != 1 || q[0].Window != apigen.QuotaWindowWeekly || q[0].UsedPercent != 40 {
+		t.Fatalf("expected only WEEKLY after pruning, got %+v", q)
+	}
+	var sawFiveHour bool
+	for _, h := range e.history(apigen.AgentHarnessClaude) {
+		if h.Window == apigen.QuotaWindowFiveHour {
+			sawFiveHour = true
+		}
+	}
+	if !sawFiveHour {
+		t.Fatalf("expected FIVE_HOUR to remain in provider_quota_history")
+	}
+}
+
+// Pruning is strictly isolated by harness and quota_group.
+func TestOmittedWindowPruningIsolatesHarnessAndGroup(t *testing.T) {
+	e := newWorkers(t)
+	claude, _ := e.startedAs(apigen.AgentHarnessClaude)
+	agy, _ := e.placed("w-agy", "go")
+	e.setAgent(agy, func(a *store.AgentWorktree) { a.Harness = "AGY" })
+	reset, week := time.Now().Add(2*time.Hour).Truncate(time.Second), time.Now().Add(50*time.Hour).Truncate(time.Second)
+
+	e.report(claude, "c-1", "opus",
+		seen(10*time.Minute, limit("", "FIVE_HOUR", 50, &reset)),
+		seen(10*time.Minute, limit("", "WEEKLY", 20, &week)))
+	e.report(agy, "a-1", "gemini-4-neon",
+		seen(10*time.Minute, limit("gemini", "FIVE_HOUR", 30, &reset)),
+		seen(10*time.Minute, limit("gemini", "WEEKLY", 10, &week)),
+		seen(10*time.Minute, limit("3p", "FIVE_HOUR", 60, &reset)),
+		seen(10*time.Minute, limit("3p", "WEEKLY", 15, &week)))
+
+	// AGY reports only gemini WEEKLY -> drops gemini FIVE_HOUR only; 3p and CLAUDE are untouched.
+	e.report(agy, "a-2", "gemini-4-neon", seen(0, limit("gemini", "WEEKLY", 12, &week)))
+
+	type key struct {
+		harness apigen.AgentHarness
+		group   string
+		window  apigen.QuotaWindow
+	}
+	got := map[key]bool{}
+	for _, q := range e.quotas().Quotas {
+		got[key{q.Harness, deref(q.Group), q.Window}] = true
+	}
+	want := map[key]bool{
+		{apigen.AgentHarnessClaude, "", apigen.QuotaWindowFiveHour}:  true,
+		{apigen.AgentHarnessClaude, "", apigen.QuotaWindowWeekly}:    true,
+		{apigen.AgentHarnessAgy, "gemini", apigen.QuotaWindowWeekly}: true,
+		{apigen.AgentHarnessAgy, "3p", apigen.QuotaWindowFiveHour}:   true,
+		{apigen.AgentHarnessAgy, "3p", apigen.QuotaWindowWeekly}:     true,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	for k := range want {
+		if !got[k] {
+			t.Fatalf("missing %+v in %+v", k, got)
+		}
+	}
+}
+
+// Concurrent full and partial timed reports complete without deadlocking.
+func TestConcurrentFullAndOmittedWindowReportsDoNotDeadlock(t *testing.T) {
+	e := newWorkers(t)
+	id, _ := e.startedAs(apigen.AgentHarnessClaude)
+	reset, week := time.Now().Add(2*time.Hour).Truncate(time.Second), time.Now().Add(50*time.Hour).Truncate(time.Second)
+	var all sync.WaitGroup
+	for i := range 12 {
+		all.Go(func() {
+			if i%2 == 0 {
+				e.report(id, "s-full", "opus",
+					seen(time.Minute, limit("", "FIVE_HOUR", float64(10+i), &reset)),
+					seen(time.Minute, limit("", "WEEKLY", float64(20+i), &week)))
+			} else {
+				e.report(id, "s-part", "opus",
+					seen(0, limit("", "WEEKLY", float64(20+i), &week)))
+			}
+		})
+	}
+	all.Wait()
+	if q := e.quotas().Quotas; len(q) == 0 {
+		t.Fatal("expected at least WEEKLY quota to be stored")
+	}
+}
