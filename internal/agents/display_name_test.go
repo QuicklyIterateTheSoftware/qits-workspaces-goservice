@@ -28,7 +28,7 @@ func TestAnAdhocAgentIsShownByItsNumber(t *testing.T) {
 	one := e.adhoc("")
 	shown(one, "Ad hoc 1")
 	shown(e.adhoc("fox"), "fox")
-	shown(e.adhoc("adhoc-teal-owl"), "adhoc-teal-owl") // a person chose it
+	shown(e.adhoc("adhoc-cobalt-elk"), "adhoc-cobalt-elk") // a person chose it
 	shown(e.adhoc("", func(r *agents.AdhocRequest) { r.ProjectID, r.Caller = "ledger", agents.AdhocPerson(alice) }), "Ad hoc 2")
 	if one.WrapperBranch != "external/"+one.Name {
 		t.Fatalf("branch %s of %s", one.WrapperBranch, one.Name)
