@@ -385,6 +385,76 @@
         "references": {
           "qits-call": {
             "app": "qits-projects-goservice",
+            "operationId": "patchWork"
+          },
+          "qits-trigger": {
+            "app": "qits-workspaces-goservice",
+            "kind": "schedule",
+            "schedule": "AgentService.reconcile"
+          }
+        }
+      },
+      "description": "AgentService.reconcile: patchWork",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "an implementing ticket an agent holds and another needs",
+          "params": {
+            "agentAuthorization": "Bearer contract-work-agent",
+            "authorization": "Bearer contract-dana.weber",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "qualifiedId": "contract-00000001-1",
+            "ticketId": "00000000-0000-4000-8000-000000000002",
+            "waitingQualifiedId": "contract-00000001-2",
+            "waitingTicketId": "00000000-0000-4000-8000-000000000003"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "assigneeId": "00000000-0000-4000-8000-000000000002",
+            "assigneeType": "AGENT",
+            "expectedAssigneeId": "00000000-0000-4000-8000-000000000002"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "path": {
+            "expression": "/projects/api/work/${qualifiedId}",
+            "type": "ProviderState"
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "PATCH",
+        "path": "/projects/api/work/contract-00000001-1"
+      },
+      "response": {
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-projects-goservice",
             "operationId": "setWorkBlocked"
           },
           "qits-trigger": {
