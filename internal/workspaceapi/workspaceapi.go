@@ -36,6 +36,7 @@ type Lifecycle interface {
 	Discard(ctx context.Context, id int64, result string) error
 	PlacementNodes(ctx context.Context) ([]store.PlacementNode, error)
 	SetPlacementNodes(ctx context.Context, names []string, by string) ([]store.PlacementNode, error)
+	SameMachine(ctx context.Context, node, before, by string) (int64, error)
 	Capacity(ctx context.Context) (lifecycle.Capacity, error)
 }
 
@@ -281,6 +282,26 @@ func (a API) putPlacementNodes(ctx context.Context, call apigen.PutPlacementNode
 	}
 	log.Info("The placement nodes are ["+strings.Join(names, ", ")+"] by "+by, "nodes", names, "by", by)
 	return apigen.PutPlacementNodes200(placementNodes(list)), nil
+}
+
+var sameMachineBodies = calls.Bodies{Invalid: func(err error) string {
+	return "The request body names no node and the name of before: " + calls.Cut(err.Error(), 200)
+}}
+
+// sayNodeIsSameMachine is for the same callers as putPlacementNodes.
+func (a API) sayNodeIsSameMachine(ctx context.Context, call apigen.SayNodeIsSameMachineCall) (none apigen.SayNodeIsSameMachineAnswer, _ error) {
+	if desk.Bound(ctx) && !desk.IsPlatform(ctx) {
+		return none, calls.Refuse(http.StatusForbidden, "Only the platform's delivery desk may say which machine a node is")
+	}
+	b, err := calls.Body(sameMachineBodies, call.Body)
+	if err != nil {
+		return none, err
+	}
+	n, err := a.Lifecycle.SameMachine(ctx, b.Node, b.Before, principal(ctx))
+	if err != nil {
+		return none, err
+	}
+	return apigen.SayNodeIsSameMachine200(apigen.SameMachine{Node: b.Node, Before: b.Before, Changed: n}), nil
 }
 
 // audit is the one line each container verb writes.

@@ -60,14 +60,14 @@ type workspaceDirectory struct {
 
 // directoryFor is the row's directory, nil when it has a volume: it was placed with one before, the
 // toggle is off, or its repository is no project's wrapper, and those are all that is linked. A
-// directory that was in use pins the row to its node.
+// directory that was in use pins the row to its node, whatever the row says: without it the workspace would be empty.
 func (s *Service) directoryFor(ctx context.Context, row *store.Workspace, repo RepositoryWithProject) (*workspaceDirectory, error) {
 	used, err := s.q.FindUsedWorkspaceDirectory(ctx, row.ID)
 	switch {
-	case err == nil && (row.Node == nil || *row.Node == used.Node):
+	case err == nil:
 		row.Node = &used.Node
 		return &workspaceDirectory{path: used.Directory}, nil
-	case err != nil && !errors.Is(err, pgx.ErrNoRows):
+	case !errors.Is(err, pgx.ErrNoRows):
 		return nil, err
 	}
 	// The toggle comes before the projects: with it off, a start does not depend on them.
@@ -226,9 +226,12 @@ func (s *Service) fill(ctx context.Context, rowID int64, spec leases.LeaseSpec, 
 	return said, nil
 }
 
+// errNotAtDirectory: the container came to another machine than the directory it mounts, since names of nodes changed during the start.
+var errNotAtDirectory = errors.New("the names of the nodes changed during the start, and the container came to another machine than the workspace's directory; start it again")
+
 // recordContainer writes the placement on the row, and with it which directory is in use: any other
-// that was filled for the row, on a node that then did not take the container, has ended. dir is nil for
-// a row with a volume.
+// that was filled for the row, on a node that then did not take the container, has ended. One that was in
+// use never ends here: errNotAtDirectory when it is not on the container's node. dir is nil for a row with a volume.
 func (s *Service) recordContainer(ctx context.Context, p store.RecordContainerParams, dir *workspaceDirectory) (n int64, err error) {
 	err = s.tx(ctx, func(q *store.Queries) error {
 		if n, err = q.RecordContainer(ctx, p); err != nil || n == 0 {
@@ -237,20 +240,25 @@ func (s *Service) recordContainer(ctx context.Context, p store.RecordContainerPa
 		keep := ""
 		if dir != nil {
 			keep = p.Node
-			if err := q.UseWorkspaceDirectory(ctx, store.UseWorkspaceDirectoryParams{WorkspaceID: p.ID, Node: p.Node, At: s.now().UTC()}); err != nil {
+			hit, err := q.UseWorkspaceDirectory(ctx, store.UseWorkspaceDirectoryParams{WorkspaceID: p.ID, Node: p.Node, At: s.now().UTC(), Filled: dir.fill != nil})
+			if err != nil {
 				return err
 			}
+			if hit == 0 {
+				return errNotAtDirectory
+			}
 		}
-		return s.endDirectories(ctx, q, p.ID, keep)
+		at := s.now().UTC()
+		return q.EndUnusedWorkspaceDirectories(ctx, store.EndUnusedWorkspaceDirectoriesParams{WorkspaceID: p.ID, KeepNode: keep, At: at, Stamp: endedStamp(at)})
 	})
 	return n, err
 }
 
-// endDirectories ends the row's directories, except the one on the node keep. It goes in the transaction
+// endDirectories ends the row's directories: by an explicit end alone. It goes in the transaction
 // that takes the node off the row: afterwards nothing else knows where they are.
-func (s *Service) endDirectories(ctx context.Context, q *store.Queries, rowID int64, keep string) error {
+func (s *Service) endDirectories(ctx context.Context, q *store.Queries, rowID int64) error {
 	at := s.now().UTC()
-	return q.EndWorkspaceDirectories(ctx, store.EndWorkspaceDirectoriesParams{WorkspaceID: rowID, KeepNode: keep, At: at, Stamp: endedStamp(at)})
+	return q.EndWorkspaceDirectories(ctx, store.EndWorkspaceDirectoriesParams{WorkspaceID: rowID, At: at, Stamp: endedStamp(at)})
 }
 
 func endedStamp(at time.Time) string { return at.Format("20060102T150405.000000Z") }
@@ -267,6 +275,9 @@ func (s *Service) SweepDirectories(ctx context.Context) {
 	if err := s.q.EndAbandonedWorkspaceDirectories(ctx, store.EndAbandonedWorkspaceDirectoriesParams{At: now, Stamp: endedStamp(now)}); err != nil {
 		s.log().Warn("could not end the directories of workspaces that are over", "error", err)
 		return
+	}
+	if _, err := s.followNodes(ctx); err != nil {
+		s.log().Debug("the names of the nodes could not be compared; the directories are cleaned by the names of before", "error", err)
 	}
 	before := now.Add(-endedDirectoriesFor)
 	rows, err := s.q.ListWorkspaceDirectoriesToClean(ctx, before)

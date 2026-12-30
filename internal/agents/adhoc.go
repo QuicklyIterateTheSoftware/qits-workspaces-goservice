@@ -665,6 +665,11 @@ func (s *Service) StartAdhoc(ctx context.Context, caller AdhocCaller, ref, by st
 	if claimedForRemoval(a) {
 		return AdhocAgent{}, conflict(CodeRemoved, beingRemovedText)
 	}
+	if claimed, err := claimedForTransitionTx(ctx, s.q, a.ID); err != nil {
+		return AdhocAgent{}, err
+	} else if claimed {
+		return AdhocAgent{}, conflict(CodeRemoved, beingTransitionedText)
+	}
 	if a.RunState == apigen.AgentRunStateRunning.String() && liveRuntime(w) {
 		return s.adhocByID(ctx, a.ID)
 	}
@@ -686,6 +691,11 @@ func (s *Service) StartAdhoc(ctx context.Context, caller AdhocCaller, ref, by st
 		}
 		if claimedForRemoval(row) {
 			return conflict(CodeRemoved, beingRemovedText)
+		}
+		if claimed, err := claimedForTransitionTx(ctx, q, row.ID); err != nil {
+			return err
+		} else if claimed {
+			return conflict(CodeRemoved, beingTransitionedText)
 		}
 		s.stopRemoving(&row, true) // who starts it wants it; why it stayed is of its last run
 		row.RunState = apigen.AgentRunStateRunning.String()
@@ -799,6 +809,11 @@ func (s *Service) endAdhocWhenQuiet(ctx context.Context, rowID int64, by string)
 	if err != nil || len(live) == 0 || !allStopped(live) || slices.ContainsFunc(live, claimedForRemoval) {
 		return err
 	}
+	for _, a := range live {
+		if going, err := transitionGoesOnTx(ctx, s.q, a.ID); err != nil || going {
+			return err
+		}
+	}
 	s.log().Info("an ad-hoc workspace stops: no agent runs in it", "workspace", rowID)
 	return s.Lifecycle.StopAdhoc(ctx, rowID, by)
 }
@@ -812,6 +827,8 @@ func (s *Service) sweepAdhoc(ctx context.Context) {
 	}
 	defer s.adhocLock.Unlock()
 	s.resolveRemovals(ctx)
+	s.resolveTransitions(ctx)
+	s.sweepAdhocQuota(ctx)
 	slots, err := s.q.ListActiveSlots(ctx)
 	if err != nil {
 		s.warn("ad-hoc", err)

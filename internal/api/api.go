@@ -79,6 +79,7 @@ var Routes = []Route{
 	// Where new workspaces are placed (qits-5341): a setting of this service, no Java controller's.
 	op(apigen.OpListPlacementNodes, everyone...),
 	op(apigen.OpPutPlacementNodes, Admin, AdminAgent, DeskAdmin, System),
+	op(apigen.OpSayNodeIsSameMachine, Admin, AdminAgent, DeskAdmin, System),
 	// How many more workspaces can start now (qits-5341): qits-projects' desk reads it with qits:system.
 	op(apigen.OpGetWorkspaceCapacity, everyone...),
 	// WorkspaceEventsController: the server-sent events of one workspace.
@@ -114,6 +115,8 @@ var Routes = []Route{
 	op(apigen.OpRemoveAdhocAgent, people...),
 	op(apigen.OpResolveAdhocRemoval, people...),
 	op(apigen.OpKeepAdhocAgent, people...),
+	op(apigen.OpTransitionAdhocAgent, people...),
+	op(apigen.OpCancelAdhocTransition, people...),
 	// /adhoc/leases (qits-5350): the handler admits only the lease's holder.
 	op(apigen.OpClaimAdhocLease, holders...),
 	op(apigen.OpReportAdhocLease, holders...),

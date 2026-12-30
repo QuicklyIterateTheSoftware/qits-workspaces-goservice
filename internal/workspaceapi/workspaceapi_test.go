@@ -122,8 +122,8 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 			t.Errorf("%s as an agent (admitted %v): %d %s", r.Key(), admitted, code, body)
 		}
 	}
-	if n != 11 {
-		t.Fatalf("%d built routes, want 11", n)
+	if n != 12 {
+		t.Fatalf("%d built routes, want 12", n)
 	}
 }
 
@@ -269,6 +269,30 @@ func TestThePlacementNodes(t *testing.T) {
 	platform := s.idp.MintWith(t, map[string]any{"project": lt.PlatformProjectID, "preferred_username": "desk"}, api.Desk, api.DeskAdmin)
 	if code, body := s.do(t, http.MethodPut, path, platform, []byte(`{"nodes":[]}`)); code != http.StatusOK || strings.TrimSpace(string(body)) != `{"nodes":[]}` {
 		t.Fatalf("the platform's desk emptied it: %d %s", code, body)
+	}
+}
+
+// Who may say that a node is the machine of an earlier one (qits-5997), and what the answers are.
+func TestTheSameMachine(t *testing.T) {
+	s := start(t, "")
+	s.env.WithNodes(t)
+	const path = "/workspaces/api/placement-nodes/same-machine"
+	if _, err := s.env.Service.DB.Exec(t.Context(), "insert into placement_node (name, position, added_at) values ('gone', 1, now())"); err != nil {
+		t.Fatal(err)
+	}
+	said := []byte(`{"node":"` + lt.NodeNas + `","before":"gone"}`)
+	if code, _ := s.do(t, http.MethodPost, path, s.idp.Mint(t, api.Agent), said); code != http.StatusForbidden {
+		t.Fatalf("qits:agent said it: %d", code)
+	}
+	other := s.idp.MintWith(t, map[string]any{"project": uuid.NewString()}, api.Desk, api.DeskAdmin)
+	if code, body := s.do(t, http.MethodPost, path, other, said); code != http.StatusForbidden || !strings.Contains(string(body), "platform's delivery desk") {
+		t.Fatalf("another project's desk: %d %s", code, body)
+	}
+	if code, body := s.do(t, http.MethodPost, path, s.bearer, said); code != http.StatusOK || strings.TrimSpace(string(body)) != `{"node":"nas","before":"gone","changed":1}` {
+		t.Fatalf("said: %d %s", code, body)
+	}
+	if code, body := s.do(t, http.MethodPost, path, s.bearer, said); code != http.StatusBadRequest || !strings.Contains(string(body), "INVALID_SAME_MACHINE") {
+		t.Fatalf("said again: %d %s", code, body)
 	}
 }
 

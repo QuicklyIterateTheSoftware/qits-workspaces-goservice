@@ -41,29 +41,47 @@ func (q *Queries) EndAbandonedWorkspaceDirectories(ctx context.Context, arg EndA
 	return err
 }
 
-const endWorkspaceDirectories = `-- name: EndWorkspaceDirectories :exec
+const endUnusedWorkspaceDirectories = `-- name: EndUnusedWorkspaceDirectories :exec
 update workspace_directory set
   ended_at = $1::timestamptz,
   ended_directory = directory || '.ended-' || $2::text
-where workspace_id = $3 and node <> $4::text and ended_at is null
+where workspace_id = $3 and node <> $4::text and used_at is null and ended_at is null
 `
 
-type EndWorkspaceDirectoriesParams struct {
+type EndUnusedWorkspaceDirectoriesParams struct {
 	At          time.Time
 	Stamp       string
 	WorkspaceID int64
 	KeepNode    string
 }
 
-// Every directory of the workspace except the one on keep_node ("" keeps none). stamp is
-// the time in the new name, which makes it one that was never there.
-func (q *Queries) EndWorkspaceDirectories(ctx context.Context, arg EndWorkspaceDirectoriesParams) error {
-	_, err := q.db.Exec(ctx, endWorkspaceDirectories,
+// Those that were filled on a node that then did not take the container. One in use never ends this way.
+func (q *Queries) EndUnusedWorkspaceDirectories(ctx context.Context, arg EndUnusedWorkspaceDirectoriesParams) error {
+	_, err := q.db.Exec(ctx, endUnusedWorkspaceDirectories,
 		arg.At,
 		arg.Stamp,
 		arg.WorkspaceID,
 		arg.KeepNode,
 	)
+	return err
+}
+
+const endWorkspaceDirectories = `-- name: EndWorkspaceDirectories :exec
+update workspace_directory set
+  ended_at = $1::timestamptz,
+  ended_directory = directory || '.ended-' || $2::text
+where workspace_id = $3 and ended_at is null
+`
+
+type EndWorkspaceDirectoriesParams struct {
+	At          time.Time
+	Stamp       string
+	WorkspaceID int64
+}
+
+// Every directory of the workspace, by an explicit end. stamp is the time in the new name, which makes it one that was never there.
+func (q *Queries) EndWorkspaceDirectories(ctx context.Context, arg EndWorkspaceDirectoriesParams) error {
+	_, err := q.db.Exec(ctx, endWorkspaceDirectories, arg.At, arg.Stamp, arg.WorkspaceID)
 	return err
 }
 
@@ -225,21 +243,31 @@ func (q *Queries) OpenWorkspaceDirectory(ctx context.Context, arg OpenWorkspaceD
 	return err
 }
 
-const useWorkspaceDirectory = `-- name: UseWorkspaceDirectory :exec
+const useWorkspaceDirectory = `-- name: UseWorkspaceDirectory :execrows
 update workspace_directory set used_at = coalesce(used_at, $1::timestamptz)
-where workspace_id = $2 and node = $3 and ended_at is null
+where workspace_id = $2 and node = $3 and ended_at is null and (used_at is not null or $4::boolean)
 `
 
 type UseWorkspaceDirectoryParams struct {
 	At          time.Time
 	WorkspaceID int64
 	Node        string
+	Filled      bool
 }
 
-// A container got it: from now on it may hold work.
-func (q *Queries) UseWorkspaceDirectory(ctx context.Context, arg UseWorkspaceDirectoryParams) error {
-	_, err := q.db.Exec(ctx, useWorkspaceDirectory, arg.At, arg.WorkspaceID, arg.Node)
-	return err
+// A container got it: from now on it may hold work. Answers 0 when the node has none, or without filled when the one there was never used:
+// the container is then on another machine than the directory.
+func (q *Queries) UseWorkspaceDirectory(ctx context.Context, arg UseWorkspaceDirectoryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, useWorkspaceDirectory,
+		arg.At,
+		arg.WorkspaceID,
+		arg.Node,
+		arg.Filled,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const wasWorkspaceFilled = `-- name: WasWorkspaceFilled :one

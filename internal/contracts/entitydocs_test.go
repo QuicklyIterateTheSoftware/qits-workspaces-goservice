@@ -24,6 +24,7 @@ var entityDocs = entitydocs.Options{
 	OpenAPI: contracts.OpenAPIFile,
 	Tables: map[string]entitydocs.Marking{
 		"workspace": entitydocs.Domain("createAdhocAgent", "getAdhocAgent", "listAdhocAgents", "startAdhocAgent", "stopAdhocAgent", "removeAdhocAgent", "resolveAdhocRemoval", "keepAdhocAgent",
+			"transitionAdhocAgent", "cancelAdhocTransition",
 			"cancelAgentWait", "cancelDeskWait",
 			"createAgentWait", "createDeskWait", "deleteWorkspaceContainer", "discardAgent",
 			"ensureWorkspaceContainer", "getAgent", "getAgentActiveProcess",
@@ -39,6 +40,7 @@ var entityDocs = entitydocs.Options{
 		"adhoc_lease":     entitydocs.Domain("claimAdhocLease", "reportAdhocLease", "listRemovedAdhocLeases").Through(apigen.AdhocLease{}, apigen.ClaimedLeaseSpec{}, apigen.RemovedAdhocLease{}),
 		"workspace_event": entitydocs.Domain("getWorkspaceHistory", "updateWorkspaceHistory").Through(readapi.HistoryDetail{}, readapi.HistoryEvent{}),
 		"agent_worktree": entitydocs.Domain("createAdhocAgent", "getAdhocAgent", "listAdhocAgents", "startAdhocAgent", "stopAdhocAgent", "removeAdhocAgent", "resolveAdhocRemoval", "keepAdhocAgent",
+			"transitionAdhocAgent", "cancelAdhocTransition",
 			"cancelAgentWait", "cancelDeskWait",
 			"cancelProjectAgentWait", "createAgentWait", "createDeskWait",
 			"createProjectAgentWait", "deliverAgentTurn", "discardAgent", "getAgent", "getMe",
@@ -69,6 +71,8 @@ var entityDocs = entitydocs.Options{
 		"placement_node": entitydocs.Domain("listPlacementNodes", "putPlacementNodes").Through(apigen.PlacementNodes{}),
 		"workspace_directory": entitydocs.Technical("The directories of the workspaces on the nodes and when each " +
 			"ended, so that it is deleted a week later (qits-5400); bookkeeping no API hands out"),
+		"node_name": entitydocs.Technical("The nodes of nodes-control by id with the name that the rows here have for each, so that a renamed node " +
+			"keeps its workspaces (qits-5997); bookkeeping no API hands out"),
 		"kept_work_volume": entitydocs.Technical("The work volumes that a recreate left behind and when, so that each " +
 			"is purged a week later (qits-5400); bookkeeping no API hands out"),
 		"desk_failure": entitydocs.Technical("When a desk was down through a fault and why, so that one that fails again and again is told of (qits-5837); " +
@@ -104,7 +108,7 @@ var entityDocs = entitydocs.Options{
 		// The lives of the workers (qits-5421).
 		"provider_quota":         entitydocs.Domain("listQuotas", "reportQuota").Through(apigen.ProviderQuota{}, apigen.HarnessQuotaGroup{}),
 		"provider_quota_history": entitydocs.Domain("listQuotaHistory").Through(apigen.ProviderQuota{}),
-		"worker": entitydocs.Domain("listWorkers", "createWorker", "endWorker").Through(agents.Worker{}),
+		"worker":                 entitydocs.Domain("listWorkers", "createWorker", "endWorker").Through(agents.Worker{}),
 		"worker_memory_request": entitydocs.Domain(
 			"listWorkerMemoryRequests", "requestWorkerMemory", "getWorkerMemoryStatus",
 			"grantWorkerMemoryRequest", "refuseWorkerMemoryRequest", "releaseWorkerMemory",
@@ -114,6 +118,12 @@ var entityDocs = entitydocs.Options{
 		),
 		"standing_agent_notice": entitydocs.Technical("The operational events each standing agent was " +
 			"told of, so each event queues at most one turn (qits-4213); bookkeeping no API hands out"),
+		"agent_transition": entitydocs.Domain(
+			"transitionAdhocAgent", "cancelAdhocTransition",
+			"getAdhocAgent", "listAdhocAgents", "startAdhocAgent", "stopAdhocAgent",
+			"removeAdhocAgent", "resolveAdhocRemoval", "keepAdhocAgent",
+			"getAgent", "listAgents", "listWorkspaceAgents",
+		).Through(apigen.AgentTransition{}, agents.AdhocAgent{}, agents.Agent{}),
 	},
 }
 

@@ -372,7 +372,7 @@ func (s *Service) whyGivenUp(ctx context.Context, a store.AgentWorktree, slot st
 	if discardsVolume(slot.RuntimeError) {
 		return "its clone is damaged"
 	}
-	if s.startsNow(slot) || s.awaitsLateDaemon(slot) {
+	if s.startsNow(slot) || s.holdsForDaemon(slot) {
 		return ""
 	}
 	s.mu.Lock()
@@ -433,7 +433,7 @@ func (s *Service) startsNow(slot store.Workspace) bool {
 }
 
 func (s *Service) restartInPlace(a store.AgentWorktree, slot store.Workspace) {
-	if s.awaitsLateDaemon(slot) || s.startsNow(slot) {
+	if s.holdsForDaemon(slot) || s.startsNow(slot) {
 		return
 	}
 	now := s.now()

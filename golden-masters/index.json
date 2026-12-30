@@ -4897,6 +4897,50 @@
       ]
     },
     {
+      "name": "a placement node that joined again",
+      "slug": "a-placement-node-that-joined-again",
+      "params": {},
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "sayNodeIsSameMachine",
+          "method": "POST",
+          "path": "/workspaces/api/placement-nodes/same-machine",
+          "body": {
+            "node": "nas",
+            "before": "gone"
+          },
+          "status": 200,
+          "file": "a-placement-node-that-joined-again/sayNodeIsSameMachine.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "sayNodeIsSameMachine",
+          "method": "POST",
+          "path": "/workspaces/api/placement-nodes/same-machine",
+          "body": {
+            "node": "nas",
+            "before": "moon"
+          },
+          "status": 400,
+          "file": "a-placement-node-that-joined-again/sayNodeIsSameMachine-unknown.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "two placement nodes",
       "slug": "two-placement-nodes",
       "params": {},

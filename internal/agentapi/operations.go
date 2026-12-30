@@ -129,6 +129,16 @@ func (a API) KeepAdhocAgent(ctx context.Context, call apigen.KeepAdhocAgentCall)
 	return calls.Refusals[apigen.KeepAdhocAgentAnswer]{403: apigen.KeepAdhocAgent403, 404: apigen.KeepAdhocAgent404, 409: apigen.KeepAdhocAgent409}.Of(a.keepAdhocAgent(ctx, call))
 }
 
+// TransitionAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/transition.
+func (a API) TransitionAdhocAgent(ctx context.Context, call apigen.TransitionAdhocAgentCall) (apigen.TransitionAdhocAgentAnswer, error) {
+	return calls.Refusals[apigen.TransitionAdhocAgentAnswer]{400: apigen.TransitionAdhocAgent400, 403: apigen.TransitionAdhocAgent403, 404: apigen.TransitionAdhocAgent404, 409: apigen.TransitionAdhocAgent409, 413: apigen.TransitionAdhocAgent413}.Of(a.transitionAdhocAgent(ctx, call))
+}
+
+// CancelAdhocTransition answers DELETE /workspaces/api/adhoc/agents/{id}/transition.
+func (a API) CancelAdhocTransition(ctx context.Context, call apigen.CancelAdhocTransitionCall) (apigen.CancelAdhocTransitionAnswer, error) {
+	return calls.Refusals[apigen.CancelAdhocTransitionAnswer]{403: apigen.CancelAdhocTransition403, 404: apigen.CancelAdhocTransition404, 409: apigen.CancelAdhocTransition409}.Of(a.cancelAdhocTransition(ctx, call))
+}
+
 // ReplaceAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/replace.
 func (a API) ReplaceAdhocAgent(ctx context.Context, call apigen.ReplaceAdhocAgentCall) (apigen.ReplaceAdhocAgentAnswer, error) {
 	return calls.Refusals[apigen.ReplaceAdhocAgentAnswer]{400: apigen.ReplaceAdhocAgent400, 403: apigen.ReplaceAdhocAgent403, 404: apigen.ReplaceAdhocAgent404, 409: apigen.ReplaceAdhocAgent409, 426: apigen.ReplaceAdhocAgent426, 503: apigen.ReplaceAdhocAgent503}.Of(a.replaceAdhocAgent(ctx, call))

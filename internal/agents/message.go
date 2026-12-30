@@ -449,6 +449,9 @@ func (s *Service) messageHeard(ctx context.Context, agentID, id uuid.UUID, at ti
 		if err := s.noteRemovalHeard(ctx, q, &a, ended); err != nil {
 			return err
 		}
+		if err := s.noteTransitionHeard(ctx, q, &a, ended); err != nil {
+			return err
+		}
 		if goal, err = goalTaken(ctx, q, agentID, id); err != nil {
 			return err
 		}

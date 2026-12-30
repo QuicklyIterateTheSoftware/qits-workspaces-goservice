@@ -50,8 +50,8 @@ const (
 )
 
 // adhocRemovalPrompt tells the agent what the check found. branch is its own.
-func adhocRemovalPrompt(branch, found string) string {
-	return "Your person asked to remove you, with your checkout and your conversation, but the check before the removal found " +
+func adhocRemovalPrompt(branch, found, harness string) string {
+	text := "Your person asked to remove you, with your checkout and your conversation, but the check before the removal found " +
 		"what would be lost: " + found + ". Resolve that now, and start nothing new. Look at each thing first. What you " +
 		"made and is wanted, commit and push to a branch of its own scope: that of its work item, or " + branch + "-<topic>. " +
 		"What you made and nobody needs, discard. What you did not make, neither delete nor push: leave it, and say what and " +
@@ -59,6 +59,10 @@ func adhocRemovalPrompt(branch, found string) string {
 		"or a login file: leave it, and say where it is. End what you still run in the background. Say in short what you did " +
 		"with each, then end your turn. Once you are idle and nothing is left, you are removed without another question. If " +
 		"something is left, you stay, and your person is told what it is."
+	if harness == apigen.AgentHarnessAgy.String() {
+		text += agyCancelGoalHint
+	}
+	return text
 }
 
 // removalCalledOff is said to an agent that may have heard adhocRemovalPrompt.
@@ -162,7 +166,7 @@ func (s *Service) ResolveAdhoc(ctx context.Context, caller AdhocCaller, ref, by 
 	if found == "" {
 		found = foundBy(answer.check)
 	}
-	prompt := adhocRemovalPrompt(deref(a.WrapperBranch), found)
+	prompt := adhocRemovalPrompt(deref(a.WrapperBranch), found, a.Harness)
 	begun := false
 	if err := s.tx(ctx, func(q *store.Queries) error {
 		row, err := lockedLive(ctx, q, a.ID)

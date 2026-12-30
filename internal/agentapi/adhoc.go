@@ -258,6 +258,46 @@ func (a API) keepAdhocAgent(ctx context.Context, call apigen.KeepAdhocAgentCall)
 	return apigen.KeepAdhocAgent200(v), err
 }
 
+func (a API) transitionAdhocAgent(ctx context.Context, call apigen.TransitionAdhocAgentCall) (none apigen.TransitionAdhocAgentAnswer, _ error) {
+	p, err := a.caller(ctx, endingLeader)
+	if err != nil {
+		return none, err
+	}
+	b, err := calls.Body(bodies, call.Body)
+	if err != nil {
+		return none, err
+	}
+	var target *string
+	var reason string
+	if b != nil {
+		reason = b.Reason
+		if b.Harness != nil && !b.Harness.IsZero() {
+			raw := b.Harness.String()
+			h, err := harnessOf(&raw)
+			if err != nil {
+				return none, err
+			}
+			target = &h
+		}
+	}
+	if target != nil {
+		if err := a.mayStart(ctx, p, call.ID()); err != nil {
+			return none, err
+		}
+	}
+	v, err := a.Service.TransitionAdhoc(ctx, p, call.ID(), target, reason, principal(ctx))
+	return apigen.TransitionAdhocAgent200(v), err
+}
+
+func (a API) cancelAdhocTransition(ctx context.Context, call apigen.CancelAdhocTransitionCall) (none apigen.CancelAdhocTransitionAnswer, _ error) {
+	p, err := a.caller(ctx, endingLeader)
+	if err != nil {
+		return none, err
+	}
+	v, err := a.Service.CancelAdhocTransition(ctx, p, call.ID())
+	return apigen.CancelAdhocTransition200(v), err
+}
+
 // claimAdhocLease and reportAdhocLease are the CLI's side of a lease
 // (qits-5350). Who is no person is no holder either, and is refused as such.
 func (a API) claimAdhocLease(ctx context.Context, call apigen.ClaimAdhocLeaseCall) (none apigen.ClaimAdhocLeaseAnswer, _ error) {
