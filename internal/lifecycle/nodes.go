@@ -810,7 +810,7 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 			} else if p.Code == nodescontrol.CodeNoSpace && on {
 				s.noteAsked(row.ID)
 				waitsForRoom, fullAsked = true, fullAsked || full != nil
-				p = toldByShare(p, node)
+				p = toldByShare(p, node, full)
 			}
 			if process != nil {
 				process.AppendLine(segQueued, "Node "+node+" cannot take it: "+p.Message)

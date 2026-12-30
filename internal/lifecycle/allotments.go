@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -39,12 +40,14 @@ const (
 	codeTooLarge = "WORKSPACE_REQUEST_TOO_LARGE"
 )
 
-// Parts of the reasons by which the issue of a desk finds what helps (memoryAdvice).
-const (
-	noPercentage    = "the workspaces have no percentage of the memory of node "
-	percentageIsWhy = "The percentage of the workspaces on node "
-	othersHaveSome  = "their other containers have "
-	othersHave      = othersHaveSome + "%d MiB of it"
+// By these the issue of a desk finds in a reason what helps (memoryAdvice).
+const noPercentage = "the workspaces have no percentage of the memory of node "
+
+var (
+	// nodeIsWhy finds the node in reasonOn.
+	nodeIsWhy = regexp.MustCompile(`node (\S+) is the reason`)
+	// countedByShare finds what was asked for, what the percentage is (share.room), and what the node has without the other workspaces.
+	countedByShare = regexp.MustCompile(`(\d+) MiB were asked for.* which is (\d+) MiB, .* and (\d+) MiB without them`)
 )
 
 // share is what this service has of a node whose percentages apply.
@@ -104,15 +107,19 @@ func (h share) room(name string, res nodescontrol.Resources) nodeRoom {
 	if h.row.Percent != nil {
 		percent = *h.row.Percent
 	}
-	r.keeps = fmt.Sprintf("the percentage of the workspaces there is %d %%, which is %d MiB, and "+othersHave+"; the node has %d MiB free",
-		percent, *h.row.AllottedMb, h.row.UsedMb-h.ownMb, max(r.free, 0)/mib)
+	others, onNode := h.row.UsedMb-h.ownMb, r.free/mib+h.ownMb
+	if room < left || res.ContainerMemory == nil {
+		onNode = min(onNode, room/mib)
+	}
+	r.keeps = fmt.Sprintf("the percentage of the workspaces there is %d %%, which is %d MiB, and their other containers have %d MiB of it; "+
+		"the node has %d MiB free, and %d MiB without them", percent, *h.row.AllottedMb, others, max(r.free, 0)/mib, max(onNode+others, 0))
 	return r
 }
 
 // reasonOn says for people why a node whose percentages apply has no room.
 func reasonOn(name string, byAllotment bool) string {
 	if byAllotment {
-		return percentageIsWhy + name + " is the reason, not its memory"
+		return "The percentage of the workspaces on node " + name + " is the reason, not its memory"
 	}
 	return "The memory of node " + name + " is the reason, not the percentage of the workspaces"
 }
@@ -139,13 +146,18 @@ func (r nodeRoom) noRoomByShare(name string, size int64) *nodescontrol.Problem {
 	return p
 }
 
-// toldByShare is a refusal for memory as people read it on a node whose percentages apply: it says what the reason is.
-func toldByShare(p *nodescontrol.Problem, node string) *nodescontrol.Problem {
+// toldByShare is a refusal for memory as people read it on a node whose percentages apply: it says what the reason is. counted is
+// that of this service before it asked, nil when it had none: for the same reason it is told instead, as it has the numbers.
+func toldByShare(p *nodescontrol.Problem, node string, counted *nodescontrol.Problem) *nodescontrol.Problem {
 	if p.OthersFirst {
 		return p // it says so
 	}
 	t := *p
 	t.ByAllotment = t.FreeMemoryNeededMb == nil
+	if counted != nil && !counted.OthersFirst && counted.ByAllotment == t.ByAllotment {
+		t.Message = counted.Message
+		return &t
+	}
 	t.Message = strings.TrimSuffix(t.Message, ".") + ". " + reasonOn(node, t.ByAllotment)
 	return &t
 }

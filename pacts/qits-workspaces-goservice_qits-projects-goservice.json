@@ -3372,7 +3372,7 @@
         "body": {
           "content": {
             "archetype": "ISSUE",
-            "description": "The desk is down: workspace 9223372036854775807 waits for memory on node nnnnnnnnnnnnnnnnnnnnnnn… (10240 MiB were asked for…). If another one has memory there, stop it: `qits workspaces list`, `qits workspaces stop <number>`. Else others have it. This issue then closes by itself.",
+            "description": "The desk is down: workspace 9223372036854775807 waits for memory on node nnnnnnnnnnnnnnnnnnnnnnn… (10240 MiB were asked for. 10240…). If others have enough there, stop one: `qits workspaces list`, `qits workspaces stop <number>`. Once the desk starts, this issue closes by itself.",
             "project": "00000000-0000-4000-8000-000000000001",
             "title": "The desk of pppppppppppppppppppppppppppppppppppppppp waits for memory since 2026-12-29 10:00:00 UTC"
           },

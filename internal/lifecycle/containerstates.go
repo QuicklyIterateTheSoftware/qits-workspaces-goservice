@@ -440,7 +440,7 @@ func (s *Service) restartGone(ctx context.Context, row store.Workspace, c nodesc
 			if waits {
 				refusals := []*nodescontrol.Problem{p}
 				if !closed {
-					refusals[0] = toldByShare(p, deref(w.Node))
+					refusals[0] = toldByShare(p, deref(w.Node), nil)
 				}
 				s.setWaiting(&w, nil, noSpaceText(refusals, nil)+waitsOn(refusals))
 			}
