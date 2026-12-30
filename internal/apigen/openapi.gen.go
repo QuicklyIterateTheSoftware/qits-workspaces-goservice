@@ -1463,6 +1463,52 @@ func (e *AgentState) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
+// AgentStateFilter is the document's schema.
+type AgentStateFilter struct{ isAgentStateFilter string }
+
+// The values of AgentStateFilter. There are no others: the zero AgentStateFilter is no value, and is not written.
+var (
+	AgentStateFilterActive   = AgentStateFilter{"ACTIVE"}
+	AgentStateFilterObsolete = AgentStateFilter{"OBSOLETE"}
+	AgentStateFilterRemoved  = AgentStateFilter{"REMOVED"}
+	AgentStateFilterArchived = AgentStateFilter{"ARCHIVED"}
+)
+
+// ParseAgentStateFilter is the AgentStateFilter that s names, or an *apicall.EnumError.
+func ParseAgentStateFilter(s string) (AgentStateFilter, error) {
+	switch s {
+	case "ACTIVE":
+		return AgentStateFilterActive, nil
+	case "OBSOLETE":
+		return AgentStateFilterObsolete, nil
+	case "REMOVED":
+		return AgentStateFilterRemoved, nil
+	case "ARCHIVED":
+		return AgentStateFilterArchived, nil
+	}
+	return AgentStateFilter{}, &apicall.EnumError{Enum: "AgentStateFilter", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero AgentStateFilter.
+func (e AgentStateFilter) String() string { return e.isAgentStateFilter }
+
+// IsZero reports whether e is no value.
+func (e AgentStateFilter) IsZero() bool { return e == AgentStateFilter{} }
+
+// MarshalText refuses the zero AgentStateFilter.
+func (e AgentStateFilter) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "AgentStateFilter"}
+	}
+	return []byte(e.isAgentStateFilter), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *AgentStateFilter) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseAgentStateFilter(string(text))
+	return err
+}
+
 // AgentWaitState is the document's schema.
 type AgentWaitState struct{ isAgentWaitState string }
 
@@ -2361,6 +2407,8 @@ type Response19 struct {
 // Response2 is the document's schema.
 type Response2 struct {
 	Agents []AgentDto `json:"agents"`
+	// True when more matching agents exist past limit and offset. Omitted when limit is not set.
+	HasMore *bool `json:"hasMore,omitempty"`
 }
 
 // Response3 is the document's schema.
@@ -4485,17 +4533,45 @@ var OpListAgents = apicall.Operation{ID: "listAgents", Pattern: "GET /workspaces
 // ListAgentsCall is a call of listAgents.
 type ListAgentsCall struct{ isListAgentsCall apicall.Call }
 
-// ProjectID is the query parameter projectId. The project: its slug (qits) or name. Only the
-// agents whose repository is its own; a repository whose project cannot be named is in none.
+// ProjectID is the query parameter projectId. The project: its slug (qits) or name. Matches
+// agents whose project or repository belongs to it.
 func (c ListAgentsCall) ProjectID() string { return c.isListAgentsCall.Text("query", "projectId") }
 
 // HasProjectID reports whether the call has the parameter projectId, be it empty.
 func (c ListAgentsCall) HasProjectID() bool { return c.isListAgentsCall.Given("query", "projectId") }
 
-// State is the query parameter state. Only the agents in this state, in any case. How each
-// runs is its runState, not a filter.
-func (c ListAgentsCall) State() (AgentState, error) {
-	return apicall.OrZero(c.isListAgentsCall, "query", "state", ParseAgentState)
+// State is the query parameter state. Only the agents in this state, in any case (`ARCHIVED`
+// matches `REMOVED` and `OBSOLETE`). How each runs is its runState, not a filter.
+func (c ListAgentsCall) State() (AgentStateFilter, error) {
+	return apicall.OrZero(c.isListAgentsCall, "query", "state", ParseAgentStateFilter)
+}
+
+// Kind is the query parameter kind. Only the agents of this kind, in any case.
+func (c ListAgentsCall) Kind() (AgentKind, error) {
+	return apicall.OrZero(c.isListAgentsCall, "query", "kind", ParseAgentKind)
+}
+
+// Harness is the query parameter harness. Only the agents of this harness, in any case.
+func (c ListAgentsCall) Harness() (AgentHarness, error) {
+	return apicall.OrZero(c.isListAgentsCall, "query", "harness", ParseAgentHarness)
+}
+
+// Q is the query parameter q. Case-insensitive substring search across name, session name,
+// work item id, title, wrapper branch, and agent id.
+func (c ListAgentsCall) Q() string { return c.isListAgentsCall.Text("query", "q") }
+
+// HasQ reports whether the call has the parameter q, be it empty.
+func (c ListAgentsCall) HasQ() bool { return c.isListAgentsCall.Given("query", "q") }
+
+// Limit is the query parameter limit. Maximum number of agents to return (1..200). When
+// omitted, all matching agents are returned.
+func (c ListAgentsCall) Limit() (*int64, error) {
+	return apicall.Optional(c.isListAgentsCall, "query", "limit", apicall.Int64)
+}
+
+// Offset is the query parameter offset. Number of matching agents to skip (0 or more).
+func (c ListAgentsCall) Offset() (*int64, error) {
+	return apicall.Optional(c.isListAgentsCall, "query", "offset", apicall.Int64)
 }
 
 // WorkID is the query parameter workId. The work item: its qualified id (qits-123). Only its
@@ -4521,6 +4597,9 @@ func (a ListAgentsAnswer) With(name, value string) ListAgentsAnswer {
 
 // ListAgents200 answers 200. OK
 func ListAgents200(body Response2) ListAgentsAnswer { return ListAgentsAnswer{apicall.JSON(200, body)} }
+
+// ListAgents400 answers 400. Bad Request
+func ListAgents400(body APIError) ListAgentsAnswer { return ListAgentsAnswer{apicall.JSON(400, body)} }
 
 // ListAgents401 answers 401. Not Authorized
 func ListAgents401() ListAgentsAnswer { return ListAgentsAnswer{apicall.Empty(401)} }

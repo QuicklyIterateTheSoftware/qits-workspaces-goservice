@@ -220,14 +220,34 @@ select * from agent_worktree where state = 'ACTIVE' and kind = 'WORK' order by c
 select * from agent_worktree where state = 'ACTIVE' or attention_code is not null order by created_at;
 
 -- name: SearchAgents :many
--- The agent list API's query. Each filter is optional (null); newest first.
+-- The agent list API's query. Each filter is optional (null); archived queries order newest-first by
+-- removal/obsolescence/activity/creation time, active and unfiltered queries by created_at desc.
 select * from agent_worktree
 where (not @by_work::boolean
        or work_qualified_id = nullif(@qualified_id::text, '')
        or (work_id = @work_id::text and (@qualified_id::text = '' or work_qualified_id is null)))
   and (sqlc.narg(workspace_id)::bigint is null or workspace_id = sqlc.narg(workspace_id)::bigint)
-  and (sqlc.narg(state)::text is null or state = sqlc.narg(state)::text)
-order by created_at desc;
+  and (sqlc.narg(state)::text is null
+       or (sqlc.narg(state)::text = 'ARCHIVED' and state in ('REMOVED', 'OBSOLETE'))
+       or state = sqlc.narg(state)::text)
+  and (sqlc.narg(kind)::text is null or kind = sqlc.narg(kind)::text)
+  and (sqlc.narg(harness)::text is null or harness = sqlc.narg(harness)::text)
+  and (sqlc.narg(search_pattern)::text is null
+       or coalesce(agent_name, '') ilike sqlc.narg(search_pattern)::text escape '\'
+       or coalesce(session_name, '') ilike sqlc.narg(search_pattern)::text escape '\'
+       or coalesce(entity_id, '') ilike sqlc.narg(search_pattern)::text escape '\'
+       or coalesce(work_qualified_id, '') ilike sqlc.narg(search_pattern)::text escape '\'
+       or coalesce(entity_title, '') ilike sqlc.narg(search_pattern)::text escape '\'
+       or coalesce(wrapper_branch, '') ilike sqlc.narg(search_pattern)::text escape '\'
+       or id::text ilike sqlc.narg(search_pattern)::text escape '\')
+order by
+  case when sqlc.narg(state)::text in ('ARCHIVED', 'REMOVED', 'OBSOLETE')
+       then coalesce(removed_at, obsolete_at, last_activity_at, created_at)
+  end desc,
+  created_at desc,
+  id desc
+limit sqlc.narg(row_limit)::int
+offset coalesce(sqlc.narg(row_offset)::int, 0);
 
 -- name: ListPlacedAgentsByWorkRef :many
 -- Every placed agent of a work item, newest first. entity_id is the item an ad-hoc agent was created for;

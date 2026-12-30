@@ -234,6 +234,20 @@ var stateSetups = map[string]stateSetup{
 			t.Fatal(err)
 		}
 	}),
+	"a-project-with-archived-agents": seed(func(t testing.TB, b *backend) {
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusRunning.String(), leased: true})
+		base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		b.agent(t, agentRemoved, &slot, apigen.AgentStateRemoved.String(), apigen.AgentRunStateStopped.String(), bugTicket, wrapperRepo, base.Add(1*time.Minute))
+		b.exec(t, `update agent_worktree set obsolete_at = $2, removed_at = $3, last_activity_at = $3 where id = $1`, agentRemoved, base.Add(15*time.Minute), base.Add(20*time.Minute))
+		b.agent(t, agentObsolete, &slot, apigen.AgentStateObsolete.String(), apigen.AgentRunStateStopped.String(), epic, wrapperRepo, base.Add(5*time.Minute))
+		b.exec(t, `update agent_worktree set obsolete_at = $2, removed_at = null, last_activity_at = $2 where id = $1`, agentObsolete, base.Add(10*time.Minute))
+		b.agent(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String(), bugTicket, wrapperRepo, base.Add(30*time.Minute))
+		sha := "0123456789abcdef0123456789abcdef01234567"
+		if err := b.q.UpsertAgentBranch(context.Background(), store.UpsertAgentBranchParams{AgentID: uuid.MustParse(agentRemoved),
+			RepositoryID: releasedRepo, Branch: "ticket/contract-00000001-9-totals", Sha: &sha, PushedAt: base.Add(18 * time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+	}),
 	// Whose an agent's repository is, or that it is gone, or that it is not known (qits-4915).
 	"an-agent-whose-repository-belongs-to-another-project": seed(func(t testing.TB, b *backend) { b.agentIn(t, otherRepo) }),
 	"an-agent-whose-repository-is-gone":                    seed(func(t testing.TB, b *backend) { b.agentIn(t, goneRepo) }),

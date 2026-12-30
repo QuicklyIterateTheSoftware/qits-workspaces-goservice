@@ -518,3 +518,101 @@ func TestWhetherATurnIsOpen(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchAgentsFiltersAndPagination(t *testing.T) {
+	ctx := context.Background()
+	pool := testkit.Database(t)
+	q := store.New(pool)
+
+	// ACTIVE agent created newest: must not appear in ARCHIVED.
+	active := newAgent(t, q, "w-active", 30)
+	active.EntityTitle = ptr("Active feature 100% done")
+	save(t, q, active)
+
+	// REMOVED WORK agent (CLAUDE), removed at minute 25.
+	removedWork := newAgent(t, q, "w-rem", 10)
+	removedWork.State = apigen.AgentStateRemoved.String()
+	removedWork.RunState = apigen.AgentRunStateStopped.String()
+	removedWork.RemovedAt = ptr(at(25))
+	removedWork.EntityTitle = ptr("Fix 100% invoice_rounding bug")
+	save(t, q, removedWork)
+	if _, err := pool.Exec(ctx, `update agent_worktree set work_qualified_id = 'qits-901' where id = $1`, removedWork.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// OBSOLETE WORK agent (AGY), obsolete at minute 20.
+	obsoleteWork := newAgent(t, q, "w-obs", 15)
+	obsoleteWork.State = apigen.AgentStateObsolete.String()
+	obsoleteWork.RunState = apigen.AgentRunStateStopped.String()
+	obsoleteWork.Harness = apigen.AgentHarnessAgy.String()
+	obsoleteWork.ObsoleteAt = ptr(at(20))
+	obsoleteWork.EntityTitle = ptr("Export ledger CSV")
+	save(t, q, obsoleteWork)
+	if _, err := pool.Exec(ctx, `update agent_worktree set session_name = 'csv-exporter' where id = $1`, obsoleteWork.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// REMOVED WORKER agent (AGY), removed at minute 28 (newest archived!).
+	workerID := uuid.New()
+	removedWorker, err := q.InsertWorkerAgent(ctx, store.InsertWorkerAgentParams{
+		ID: workerID, RepositoryID: "wrapper", Harness: apigen.AgentHarnessAgy.String(), CreatedAt: at(5),
+	})
+	must(t, "insert worker", err)
+	if _, err := pool.Exec(ctx, `update agent_worktree set agent_name = 'worker-archive-1' where id = $1`, workerID); err != nil {
+		t.Fatal(err)
+	}
+	removedWorker, err = q.GetAgent(ctx, workerID)
+	must(t, "get worker", err)
+	removedWorker.State = apigen.AgentStateRemoved.String()
+	removedWorker.RunState = apigen.AgentRunStateStopped.String()
+	removedWorker.RemovedAt = ptr(at(28))
+	save(t, q, removedWorker)
+
+	// state=ARCHIVED: REMOVED + OBSOLETE ordered by coalesce(removed_at, obsolete_at, last_activity_at, created_at) desc.
+	archived, err := q.SearchAgents(ctx, store.SearchAgentsParams{State: ptr("ARCHIVED")})
+	must(t, "archived", err)
+	sameAgents(t, "archived newest first", archived, removedWorker, removedWork, obsoleteWork)
+
+	// state=ACTIVE preserves created_at desc.
+	activeOnly, err := q.SearchAgents(ctx, store.SearchAgentsParams{State: ptr("ACTIVE")})
+	must(t, "active", err)
+	sameAgents(t, "active", activeOnly, active)
+
+	// kind filter.
+	workers, err := q.SearchAgents(ctx, store.SearchAgentsParams{State: ptr("ARCHIVED"), Kind: ptr("WORKER")})
+	must(t, "workers", err)
+	sameAgents(t, "archived workers", workers, removedWorker)
+
+	// harness filter.
+	agy, err := q.SearchAgents(ctx, store.SearchAgentsParams{State: ptr("ARCHIVED"), Harness: ptr("AGY")})
+	must(t, "agy", err)
+	sameAgents(t, "archived agy", agy, removedWorker, obsoleteWork)
+
+	// search_pattern across agent_name, session_name, work_qualified_id, entity_title (with % and _ escaped), wrapper_branch, id::text.
+	for name, pat := range map[string]struct {
+		pattern string
+		want    store.AgentWorktree
+	}{
+		"agent_name":        {"%archive-1%", removedWorker},
+		"session_name":      {"%CSV-EXPORTER%", obsoleteWork},
+		"work_qualified_id": {"%qits-901%", removedWork},
+		"escaped_like":      {`%100\% invoice\_rounding%`, removedWork},
+		"wrapper_branch":    {"%ticket/w-obs%", obsoleteWork},
+		"id_text":           {"%" + removedWorker.ID.String()[:8] + "%", removedWorker},
+	} {
+		got, err := q.SearchAgents(ctx, store.SearchAgentsParams{State: ptr("ARCHIVED"), SearchPattern: ptr(pat.pattern)})
+		must(t, "search "+name, err)
+		sameAgents(t, "search "+name, got, pat.want)
+	}
+
+	// Pagination: limit + offset.
+	lim, off := int32(2), int32(0)
+	page1, err := q.SearchAgents(ctx, store.SearchAgentsParams{State: ptr("ARCHIVED"), RowLimit: &lim, RowOffset: &off})
+	must(t, "page 1", err)
+	sameAgents(t, "page 1", page1, removedWorker, removedWork)
+
+	off = 2
+	page2, err := q.SearchAgents(ctx, store.SearchAgentsParams{State: ptr("ARCHIVED"), RowLimit: &lim, RowOffset: &off})
+	must(t, "page 2", err)
+	sameAgents(t, "page 2", page2, obsoleteWork)
+}

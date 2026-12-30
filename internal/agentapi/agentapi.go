@@ -191,28 +191,62 @@ func harnessOf(v *string) (string, error) {
 // --- the operations ----------------------------------------------------------------------------
 
 func (a API) listAgents(ctx context.Context, call apigen.ListAgentsCall) (none apigen.ListAgentsAnswer, _ error) {
-	var workID, state *string
-	var workspaceID *int64
+	filter := agents.ListFilter{
+		ProjectID: call.ProjectID(),
+		Query:     call.Q(),
+	}
 	if call.HasWorkID() {
 		v := call.WorkID()
-		workID = &v
+		filter.WorkID = &v
 	}
 	if v := calls.QueryText(ctx, "workspaceId"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
 			return none, calls.Refuse(http.StatusNotFound, "Not a workspace id: "+calls.Cut(v, 64))
 		}
-		workspaceID = &n
+		filter.WorkspaceID = &n
 	}
 	if v := calls.QueryText(ctx, "state"); v != "" {
 		upper := strings.ToUpper(v)
-		if _, err := apigen.ParseAgentState(upper); err != nil {
+		if _, err := apigen.ParseAgentStateFilter(upper); err != nil {
 			return none, calls.Refuse(http.StatusNotFound, "Not an agent state: "+calls.Cut(v, 64))
 		}
-		state = &upper
+		filter.State = &upper
 	}
-	list, err := a.Service.List(ctx, workID, workspaceID, state, call.ProjectID())
-	return apigen.ListAgents200(apigen.Response2{Agents: list}), err
+	if v := calls.QueryText(ctx, "kind"); v != "" {
+		upper := strings.ToUpper(v)
+		if _, err := apigen.ParseAgentKind(upper); err != nil {
+			return none, calls.Refuse(http.StatusNotFound, "Not an agent kind: "+calls.Cut(v, 64))
+		}
+		filter.Kind = &upper
+	}
+	if v := calls.QueryText(ctx, "harness"); v != "" {
+		upper := strings.ToUpper(v)
+		if _, err := apigen.ParseAgentHarness(upper); err != nil {
+			return none, calls.Refuse(http.StatusNotFound, "Not an agent harness: "+calls.Cut(v, 64))
+		}
+		filter.Harness = &upper
+	}
+	if raw, err := call.Limit(); err != nil {
+		return none, badRequest("limit is a number from 1 to 200")
+	} else if raw != nil {
+		if *raw < 1 || *raw > 200 {
+			return none, badRequest("limit is a number from 1 to 200")
+		}
+		n := int(*raw)
+		filter.Limit = &n
+	}
+	if raw, err := call.Offset(); err != nil {
+		return none, badRequest("offset is a number from 0")
+	} else if raw != nil {
+		if *raw < 0 {
+			return none, badRequest("offset is a number from 0")
+		}
+		n := int(*raw)
+		filter.Offset = &n
+	}
+	page, err := a.Service.Search(ctx, filter)
+	return apigen.ListAgents200(apigen.Response2{Agents: page.Agents, HasMore: page.HasMore}), err
 }
 
 func (a API) listWorkspaceAgents(ctx context.Context, call apigen.ListWorkspaceAgentsCall) (none apigen.ListWorkspaceAgentsAnswer, _ error) {

@@ -3499,19 +3499,44 @@ where (not $1::boolean
        or work_qualified_id = nullif($2::text, '')
        or (work_id = $3::text and ($2::text = '' or work_qualified_id is null)))
   and ($4::bigint is null or workspace_id = $4::bigint)
-  and ($5::text is null or state = $5::text)
-order by created_at desc
+  and ($5::text is null
+       or ($5::text = 'ARCHIVED' and state in ('REMOVED', 'OBSOLETE'))
+       or state = $5::text)
+  and ($6::text is null or kind = $6::text)
+  and ($7::text is null or harness = $7::text)
+  and ($8::text is null
+       or coalesce(agent_name, '') ilike $8::text escape '\'
+       or coalesce(session_name, '') ilike $8::text escape '\'
+       or coalesce(entity_id, '') ilike $8::text escape '\'
+       or coalesce(work_qualified_id, '') ilike $8::text escape '\'
+       or coalesce(entity_title, '') ilike $8::text escape '\'
+       or coalesce(wrapper_branch, '') ilike $8::text escape '\'
+       or id::text ilike $8::text escape '\')
+order by
+  case when $5::text in ('ARCHIVED', 'REMOVED', 'OBSOLETE')
+       then coalesce(removed_at, obsolete_at, last_activity_at, created_at)
+  end desc,
+  created_at desc,
+  id desc
+limit $10::int
+offset coalesce($9::int, 0)
 `
 
 type SearchAgentsParams struct {
-	ByWork      bool
-	QualifiedID string
-	WorkID      string
-	WorkspaceID *int64
-	State       *string
+	ByWork        bool
+	QualifiedID   string
+	WorkID        string
+	WorkspaceID   *int64
+	State         *string
+	Kind          *string
+	Harness       *string
+	SearchPattern *string
+	RowOffset     *int32
+	RowLimit      *int32
 }
 
-// The agent list API's query. Each filter is optional (null); newest first.
+// The agent list API's query. Each filter is optional (null); archived queries order newest-first by
+// removal/obsolescence/activity/creation time, active and unfiltered queries by created_at desc.
 func (q *Queries) SearchAgents(ctx context.Context, arg SearchAgentsParams) ([]AgentWorktree, error) {
 	rows, err := q.db.Query(ctx, searchAgents,
 		arg.ByWork,
@@ -3519,6 +3544,11 @@ func (q *Queries) SearchAgents(ctx context.Context, arg SearchAgentsParams) ([]A
 		arg.WorkID,
 		arg.WorkspaceID,
 		arg.State,
+		arg.Kind,
+		arg.Harness,
+		arg.SearchPattern,
+		arg.RowOffset,
+		arg.RowLimit,
 	)
 	if err != nil {
 		return nil, err
