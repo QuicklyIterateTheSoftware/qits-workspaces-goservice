@@ -262,6 +262,21 @@ func TestTheEventsThatOnlyThePagesReadAreRefused(t *testing.T) {
 	}
 }
 
+// nodes-104: only the open pages read it. The refusal names events that can be waited for.
+func TestAWaitOnNodesChangedIsRefused(t *testing.T) {
+	log := &fakeRecent{}
+	log.add("e1", "NodesChanged", lNow.Add(-5*time.Minute), `{"nodes":[{"changes":["report"],"nodeId":"n"}]}`)
+	want := "'NodesChanged' is not sent any more. How the nodes are is read: qits nodes list." +
+		" For a target that is renamed or deleted, name TargetRenamed or TargetDeleted."
+	pEq(t, lCheck(t, log, "NodesChanged"), want)
+	pEq(t, lCheck(t, log, "NodesChanged", pEx("nodes[].nodeId", "n")), want)
+	for _, instead := range []string{"TargetRenamed", "TargetDeleted"} {
+		if !ShippedCatalog().Knows(instead) {
+			t.Errorf("nobody can wait for %s", instead)
+		}
+	}
+}
+
 // The end of a turn can still be waited for, by its state or by any; only its begin is sent no more (qits-5603).
 func TestOnlyTheBeginOfATurnIsRefused(t *testing.T) {
 	check := func(activity string, when ...selection.Condition) string {
