@@ -28,7 +28,6 @@ type Leases interface {
 	RefreshLease(ctx context.Context, id string) (leases.Lease, error)
 	FollowLeases(ctx context.Context, opts leases.FollowOptions) error
 	PurgeWorkVolume(ctx context.Context, workKey string) (leases.WorkVolume, bool, error)
-	ListTargets(ctx context.Context) ([]leases.Target, error)
 }
 
 // Repository is a repository row as the githost answers it.

@@ -101,6 +101,8 @@ type Service struct {
 	// TargetReserves tells what each qits-system target keeps of its node for releases (qits-5341); nil
 	// leaves no room on a node, as qits-system's answer would when it fails.
 	TargetReserves TargetReserves
+	// TargetNames tells each qits-system target's name by its id (qits-5345).
+	TargetNames TargetNames
 	// FillProjects, when set, lists every project's wrapper: what a new workspace is filled with on its
 	// node (qits-5400, directories.go).
 	FillProjects func(ctx context.Context) ([]workspacefill.Project, error)

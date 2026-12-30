@@ -784,7 +784,9 @@ func New(t testing.TB, systemURL string) *Env {
 		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
 	e.Service = lifecycle.New(&lifecycle.Service{
-		Settings: Settings(), DB: testkit.Database(t), Leases: client, SlotCapacity: client, Tokens: e.Tokens, Repositories: e.Repos,
+		Settings: Settings(), DB: testkit.Database(t), Leases: client, SlotCapacity: client,
+		TargetNames: &lifecycle.TargetVolumeClient{URL: systemURL, HTTP: &http.Client{Timeout: 10 * time.Second}},
+		Tokens:      e.Tokens, Repositories: e.Repos,
 		Registry: e.Daemons, AgentDaemons: e.Daemons, Agents: e.Agents, Bus: e.Bus, Log: e.Logs.Logger(log.Handler()),
 	})
 	ctx, cancel := context.WithCancel(context.Background())
