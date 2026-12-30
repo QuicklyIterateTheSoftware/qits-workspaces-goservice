@@ -168,6 +168,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	d.Branches.Kick, d.Branches.StillWorks, d.Branches.HoldsOpenItem = agentsSvc.Kick, agentsSvc.StillWorks, agentsSvc.HoldsOpenItem
 	agentsSvc.Branches = mirrorBranches{mirrors: d.Branches.Mirrors}
 	agentsSvc.Sessions = sessionRestore{store: transcripts, daemons: d.Daemons.Client}
+	agentsSvc.Handovers = newTranscriptHandovers(pool, transcripts)
 	agentsSvc.Memory = memory
 	life.BeforeEnd = memory.BeforeEnd
 	agentsSvc.Run(sweepCtx)

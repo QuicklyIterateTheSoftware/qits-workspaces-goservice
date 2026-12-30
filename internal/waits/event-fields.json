@@ -55,7 +55,8 @@
     "On 2026-12-29 (qits-5603): the events that only the open pages read are in \"unsent\", as is the begin of a turn in \"unsentValues\":",
     "the pages hear them on the live streams of the services.",
     "On 2026-12-30 (nodes-104): NodesChanged is in \"unsent\" as well, before nodes-control-goservice stops to send it. A wait on it from",
-    "before is not closed: it still fires while the event is sent, and else times out, 24 hours after its declaration at the latest."
+    "before is not closed: it still fires while the event is sent, and else times out, 24 hours after its declaration at the latest.",
+    "On 2026-12-30 (qits-4989): qits-network-access and the old private edge are retired, so PeerRegistered, PeerRevoked and PrivateEdgeAnnounced are gone."
   ],
   "unsent": {
     "AgentCleanupDeferred": "The clean-up tries again by itself. To wait until the agent is gone, name AgentRemoved.",
@@ -70,7 +71,6 @@
     "EnvironmentDeleted": "The environments are read: qits deployments environments.",
     "NamedAgentStateChanged": "The state of a named agent is read: qits projects agents list. To wait for the end of its turn, name AgentActivityChanged with its agentId.",
     "NodesChanged": "How the nodes are is read: qits nodes list. For a target that is renamed or deleted, name TargetRenamed or TargetDeleted.",
-    "PeerRegistered": "The peers are read: qits network-access peers. To wait for the end of one, name PeerRevoked.",
     "ProcessRunStepChanged": "The steps of a run are read: GET /orchestrator/api/runs/{id}?bodies=false. To wait for the end of a run, name ProcessRunChanged with its runId and status.",
     "ProjectAgentWaitClosed": "The agent that holds the wait is told directly. Its waits are read: qits wait list.",
     "ProjectAgentWaitNotice": "The agent that holds the wait is told directly. Its waits are read: qits wait list.",
@@ -594,25 +594,6 @@
       "projectIds": ["scalar"],
       "targetId": "scalar",
       "targetName": "scalar"
-    },
-    "PeerRevoked": {
-      "kind": "scalar",
-      "peerId": "scalar",
-      "peerName": "scalar",
-      "publicKey": "scalar",
-      "reason": "scalar",
-      "tunnelIp": "scalar"
-    },
-    "PrivateEdgeAnnounced": {
-      "application": "scalar",
-      "dnsAddress": "scalar",
-      "domain": "scalar",
-      "listenPort": "scalar",
-      "mtu": "scalar",
-      "publicAddress": "scalar",
-      "publicKey": "scalar",
-      "tunnelAddress": "scalar",
-      "tunnelCidr": "scalar"
     },
     "EntityAssigned": {
       "archetype": "scalar",

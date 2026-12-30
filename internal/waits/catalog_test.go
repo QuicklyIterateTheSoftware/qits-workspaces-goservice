@@ -145,8 +145,8 @@ func TestAnEventTheCatalogDoesNotNameIsRefused(t *testing.T) {
 		t.Fatal(r)
 	}
 	cAdmitted(t, "ReleaseRequestStepChanged")
-	// qits-ci's run events went with it (qits-4063).
-	for _, gone := range []string{"BuildStatusChanged", "BuildSuccessful", "BuildFailed"} {
+	// qits-ci's run events went with it (qits-4063), and qits-network-access's / old private edge's with qits-4989.
+	for _, gone := range []string{"BuildStatusChanged", "BuildSuccessful", "BuildFailed", "PeerRegistered", "PeerRevoked", "PrivateEdgeAnnounced"} {
 		cRefused(t, gone, pEx("runId", "r"))
 	}
 }

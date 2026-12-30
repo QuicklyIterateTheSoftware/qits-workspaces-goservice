@@ -240,7 +240,6 @@ func TestTheEventsThatOnlyThePagesReadAreRefused(t *testing.T) {
 		"EnvironmentCreated":     "qits deployments environments",
 		"EnvironmentDeleted":     "qits deployments environments",
 		"NamedAgentStateChanged": "AgentActivityChanged",
-		"PeerRegistered":         "PeerRevoked",
 		"ProjectAgentWaitClosed": "qits wait list",
 		"ProjectAgentWaitNotice": "qits wait list",
 		"RefinementRoomChanged":  "EntityTransitioned",

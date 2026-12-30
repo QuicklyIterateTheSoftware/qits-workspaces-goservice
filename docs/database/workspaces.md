@@ -70,6 +70,26 @@ erDiagram
     text serialized_prompt
     timestamptz updated_at "not null"
   }
+  %% agent_transition: qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentTransition (service)
+  agent_transition {
+    uuid source_agent_id PK, FK "not null"
+    boolean automatic "not null"
+    timestamptz claimed_at
+    timestamptz completed_at
+    text failure_reason
+    timestamptz handover_at
+    text handover_text
+    timestamptz heard_at
+    timestamptz idle_at
+    text prompt "not null"
+    text reason
+    uuid replacement_agent_id FK
+    timestamptz requested_at "not null"
+    text requested_by "not null"
+    timestamptz seen_at
+    text status "not null"
+    text target_harness
+  }
   %% agent_usage: qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentUsage (service)
   agent_usage {
     uuid agent_id PK "not null"
@@ -494,6 +514,8 @@ erDiagram
   agent_goal }o--|| agent_worktree : "agent_id"
   agent_prompt_attachment }o--|| agent_worktree : "agent_id"
   agent_prompt_draft }o--|| agent_worktree : "agent_id"
+  agent_transition }o--o| agent_worktree : "replacement_agent_id"
+  agent_transition }o--|| agent_worktree : "source_agent_id"
   agent_wait }o--o| agent_worktree : "agent_id"
   agent_worktree }o--o| workspace : "workspace_id"
   desk_failure }o--|| workspace : "workspace_id"

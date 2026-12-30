@@ -167,7 +167,7 @@ type connection struct {
 func (s *Service) takeOver(ctx context.Context, rowID int64, slot *provisionSlot, by connection) {
 	var row *store.Workspace
 	var h home
-	var late, moved bool
+	var late, moved, mayClone bool
 	waits, keep := by.waits, by.expected
 	err := s.tx(ctx, func(q *store.Queries) error {
 		w, err := q.LockWorkspace(ctx, rowID)
@@ -182,6 +182,7 @@ func (s *Service) takeOver(ctx context.Context, rowID int64, slot *provisionSlot
 		queued := h.lease && w.RuntimeStatus == apigen.WorkspaceRuntimeStatusQueued.String()
 		if !late && !(h != home{} && w.Status == apigen.WorkspaceStatusActive.String() &&
 			(queued || w.RuntimeStatus == apigen.WorkspaceRuntimeStatusProvisioning.String())) {
+			mayClone = MayStillClone(w)
 			return nil
 		}
 		if !waits {
@@ -213,6 +214,13 @@ func (s *Service) takeOver(ctx context.Context, rowID int64, slot *provisionSlot
 			s.endWait(rowID, h, slot, false)
 		case !keep:
 			s.forgetProvisionSlot(rowID, slot)
+			if mayClone {
+				select {
+				case r := <-slot.result:
+					s.provisionedLate(ctx, rowID, r)
+				default:
+				}
+			}
 		}
 		return
 	}
