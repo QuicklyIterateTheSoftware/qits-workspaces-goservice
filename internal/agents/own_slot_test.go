@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -378,11 +379,25 @@ func TestAFailedWorkspaceTheAgentCannotUseIsNotStarted(t *testing.T) {
 	}
 	e.idle()
 	e.fails(slot, cloneFailed)
-	before := e.lifeStarts(slot)
+	// The first agent ran there, so its own tries of the workspace go on (qits-5949).
+	startsOf := func(agent string) (n int) {
+		for _, said := range []string{"starting it", "again in place"} {
+			for _, r := range e.logs.With(said) {
+				if fmt.Sprint(r["agent"]) == agent && fmt.Sprint(r["workspace"]) == strconv.FormatInt(slot, 10) {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	before, firsts := startsOf(id), startsOf(first)
 	e.pass()
 	e.pass()
-	if r := e.row(id); r.WorkspaceID == nil || *r.WorkspaceID == slot || e.lifeStarts(slot) != before {
-		t.Fatalf("%d starts: %+v", e.lifeStarts(slot)-before, r)
+	if r := e.row(id); r.WorkspaceID == nil || *r.WorkspaceID == slot || startsOf(id) != before {
+		t.Fatalf("%d starts: %+v", startsOf(id)-before, r)
+	}
+	if n := startsOf(first) - firsts; n != 1 {
+		t.Fatalf("%d starts for the first agent", n)
 	}
 	if said := *e.row(id).StartRefusal; !strings.Contains(said, "another agent works there") {
 		t.Fatalf("it says %q", said)
@@ -718,6 +733,30 @@ func TestADaemonThatConnectsBeforeTheStartFailsKeepsThePause(t *testing.T) {
 				t.Fatalf("%s started in the minutes %v, want %v", id, at, tries)
 			}
 		})
+	}
+}
+
+// The daemon of a try that failed says nothing of the next one, which ends without a reason before its daemon connects.
+func TestTheDaemonOfAnEarlierTryDoesNotEndThePause(t *testing.T) {
+	e, _, slot := ranWorker(t)
+	e.down(slot, failed, cloneFailed)
+	begin := time.Now()
+	e.svc.SetClock(func() time.Time { return begin })
+	e.pass()
+	e.connected(slot, 0)
+	e.gone(slot)
+	e.down(slot, failed, cloneFailed)
+	e.svc.SetClock(func() time.Time { return begin.Add(time.Minute) })
+	before := e.lifeStarts(slot)
+	e.pass()
+	if n := e.lifeStarts(slot) - before; n != 1 {
+		t.Fatalf("%d starts after the pause", n)
+	}
+	e.down(slot, stopped, "")
+	e.svc.Port().ContainerStopped(context.Background(), slot, repoID, "", "the lease ended")
+	e.pass()
+	if n := e.lifeStarts(slot) - before; n != 1 {
+		t.Fatalf("%d starts, the last without a pause", n)
 	}
 }
 
