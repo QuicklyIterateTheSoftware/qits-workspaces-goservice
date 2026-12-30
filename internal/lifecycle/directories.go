@@ -261,6 +261,13 @@ func (s *Service) endDirectories(ctx context.Context, q *store.Queries, rowID in
 	return q.EndWorkspaceDirectories(ctx, store.EndWorkspaceDirectoriesParams{WorkspaceID: rowID, At: at, Stamp: endedStamp(at)})
 }
 
+// endDirectoriesToTell ends the row's directories when a desk leaves a node in maintenance (qits-6005):
+// a directory that was in use is marked for notice before it may be deleted.
+func (s *Service) endDirectoriesToTell(ctx context.Context, q *store.Queries, rowID int64) error {
+	at := s.now().UTC()
+	return q.EndWorkspaceDirectoriesToTell(ctx, store.EndWorkspaceDirectoriesToTellParams{WorkspaceID: rowID, At: at, Stamp: endedStamp(at)})
+}
+
 func endedStamp(at time.Time) string { return at.Format("20060102T150405.000000Z") }
 
 // SweepDirectories renames the directories that have ended and deletes those that ended a week ago, with
@@ -368,11 +375,18 @@ func cleanArguments(rows []store.WorkspaceDirectory, before time.Time) (argv []s
 		}
 	}
 	for _, d := range rows {
-		if d.MovedAt != nil && d.EndedAt != nil && !d.EndedAt.After(before) {
+		if d.MovedAt != nil && readyToDelete(d, before) {
 			argv, deleted = append(argv, "delete", deref(d.EndedDirectory)), append(deleted, d.ID)
 		}
 	}
 	return argv, moved, deleted
+}
+
+func readyToDelete(d store.WorkspaceDirectory, before time.Time) bool {
+	if d.TellBeforeDelete {
+		return d.ToldAt != nil && !d.ToldAt.After(before)
+	}
+	return d.EndedAt != nil && !d.EndedAt.After(before)
 }
 
 // directoriesRequest is a container that works on the workspaces' directories of node: as root, with

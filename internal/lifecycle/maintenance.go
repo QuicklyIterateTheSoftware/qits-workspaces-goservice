@@ -168,7 +168,7 @@ func (s *Service) deskElsewhere(ctx context.Context, rowID int64) (bool, error) 
 		"workspace", row.ID, "node", *row.Node, "to", to, "until", untilWhen(m.Until, m.Reason))
 	// A person who stops it meanwhile goes first.
 	wanted := func(w store.Workspace) bool { return live(w.RuntimeStatus) || keptByMaintenance(w) }
-	return true, s.giveUpThen(ctx, row, inMaintenance(*row.Node, m)+", and node "+to+" has room", wanted)
+	return true, s.giveUpThen(ctx, row, inMaintenance(*row.Node, m)+", and node "+to+" has room", wanted, true)
 }
 
 // keptByMaintenance tells whether the row is a desk that does not run only since its node is in maintenance.

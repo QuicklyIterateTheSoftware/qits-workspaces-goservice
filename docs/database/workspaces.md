@@ -491,8 +491,12 @@ erDiagram
     text directory "not null"
     timestamptz ended_at
     text ended_directory
+    timestamptz filing_at
+    text issue
     timestamptz moved_at
     text node "not null"
+    boolean tell_before_delete "not null"
+    timestamptz told_at
     timestamptz used_at
     bigint workspace_id "not null"
   }

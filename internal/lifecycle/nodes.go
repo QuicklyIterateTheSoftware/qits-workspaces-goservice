@@ -1158,11 +1158,12 @@ func (s *Service) GiveUpPlacement(ctx context.Context, rowID int64, by string) e
 // With restart its next start waits (qits-5432), from the same write on. A caller that went away once
 // nodes-control took the giving-up does not stop the rest.
 func (s *Service) giveUp(ctx context.Context, row store.Workspace, why string, restart bool) error {
-	return s.giveUpThen(ctx, row, why, func(store.Workspace) bool { return restart })
+	return s.giveUpThen(ctx, row, why, func(store.Workspace) bool { return restart }, false)
 }
 
 // giveUpThen is giveUp, where restart tells of the row as it is when its container is taken off it.
-func (s *Service) giveUpThen(ctx context.Context, row store.Workspace, why string, restart func(w store.Workspace) bool) error {
+// With tellBeforeDelete, any used directory is marked so somebody is told before it is deleted (qits-6005).
+func (s *Service) giveUpThen(ctx context.Context, row store.Workspace, why string, restart func(w store.Workspace) bool, tellBeforeDelete bool) error {
 	if s.Containers == nil {
 		return nodesUnavailable(row.ID, "give its placement up", errors.New("this service has no nodes-control"))
 	}
@@ -1184,7 +1185,12 @@ func (s *Service) giveUpThen(ctx context.Context, row store.Workspace, why strin
 		if w.ContainerID == nil || *w.ContainerID != id {
 			return nil
 		}
-		if err := s.endDirectories(ctx, q, w.ID); err != nil {
+		if tellBeforeDelete {
+			err = s.endDirectoriesToTell(ctx, q, w.ID)
+		} else {
+			err = s.endDirectories(ctx, q, w.ID)
+		}
+		if err != nil {
 			return err
 		}
 		again := restart(w)

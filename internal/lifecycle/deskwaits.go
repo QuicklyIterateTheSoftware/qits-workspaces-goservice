@@ -86,6 +86,9 @@ func (s *Service) TellOfDeskWaits(ctx context.Context) {
 	if err := s.tellOfDeskWaits(ctx); err != nil && ctx.Err() == nil {
 		s.log().Warn("could not look for desks that do not run; the next pass does", "error", err)
 	}
+	if err := s.tellOfLeftDirectories(ctx); err != nil && ctx.Err() == nil {
+		s.log().Warn("could not tell of desk directories left behind; the next pass does", "error", err)
+	}
 }
 
 // failedBy tells whether the container c, which made now of the row was, has the workspace down through a fault, and why: it failed, or

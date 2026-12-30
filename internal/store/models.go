@@ -490,15 +490,19 @@ type Workspace struct {
 }
 
 type WorkspaceDirectory struct {
-	ID             uuid.UUID
-	WorkspaceID    int64
-	Node           string
-	Directory      string
-	CreatedAt      time.Time
-	UsedAt         *time.Time
-	EndedAt        *time.Time
-	EndedDirectory *string
-	MovedAt        *time.Time
+	ID               uuid.UUID
+	WorkspaceID      int64
+	Node             string
+	Directory        string
+	CreatedAt        time.Time
+	UsedAt           *time.Time
+	EndedAt          *time.Time
+	EndedDirectory   *string
+	MovedAt          *time.Time
+	TellBeforeDelete bool
+	FilingAt         *time.Time
+	ToldAt           *time.Time
+	Issue            *string
 }
 
 type WorkspaceEvent struct {

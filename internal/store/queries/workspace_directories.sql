@@ -33,6 +33,30 @@ update workspace_directory set
   ended_directory = directory || '.ended-' || @stamp::text
 where workspace_id = @workspace_id and ended_at is null;
 
+-- name: EndWorkspaceDirectoriesToTell :exec
+-- Every directory of a desk leaving a node in maintenance (qits-6005): a used one is told of before it is deleted.
+update workspace_directory set
+  ended_at = @at::timestamptz,
+  ended_directory = directory || '.ended-' || @stamp::text,
+  tell_before_delete = (used_at is not null)
+where workspace_id = @workspace_id and ended_at is null;
+
+-- name: ListWorkspaceDirectoriesToTell :many
+-- Ended directories that must be told of before they may be deleted.
+select * from workspace_directory
+where ended_at is not null and tell_before_delete and told_at is null
+order by ended_at, id;
+
+-- name: ClaimWorkspaceDirectoryFiling :execrows
+-- 1 for the one process that asks for the issue now: nobody has since the time before.
+update workspace_directory set filing_at = @filing_at::timestamptz
+where id = @id and ended_at is not null and tell_before_delete and told_at is null
+  and (filing_at is null or filing_at <= @before::timestamptz);
+
+-- name: MarkWorkspaceDirectoryTold :exec
+update workspace_directory set told_at = @told_at::timestamptz, issue = @issue::text
+where id = @id and told_at is null;
+
 -- name: EndUnusedWorkspaceDirectories :exec
 -- Those that were filled on a node that then did not take the container. One in use never ends this way.
 update workspace_directory set
@@ -55,9 +79,13 @@ where workspace_id = @workspace_id and node = @node and ended_at is not null and
 order by ended_at;
 
 -- name: ListWorkspaceDirectoriesToClean :many
--- What the sweep has to rename, or to delete because it ended before the given time.
+-- What the sweep has to rename, or to delete because it ended before the given time (or, when tell_before_delete is set, was told of before it).
 select * from workspace_directory
-where ended_at is not null and (moved_at is null or ended_at <= @before::timestamptz)
+where ended_at is not null and (
+  moved_at is null
+  or (not tell_before_delete and ended_at <= @before::timestamptz)
+  or (tell_before_delete and told_at is not null and told_at <= @before::timestamptz)
+)
 order by node, ended_at;
 
 -- name: MoveWorkspaceDirectories :exec

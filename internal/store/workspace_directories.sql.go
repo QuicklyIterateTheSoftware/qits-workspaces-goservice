@@ -12,6 +12,27 @@ import (
 	"github.com/google/uuid"
 )
 
+const claimWorkspaceDirectoryFiling = `-- name: ClaimWorkspaceDirectoryFiling :execrows
+update workspace_directory set filing_at = $1::timestamptz
+where id = $2 and ended_at is not null and tell_before_delete and told_at is null
+  and (filing_at is null or filing_at <= $3::timestamptz)
+`
+
+type ClaimWorkspaceDirectoryFilingParams struct {
+	FilingAt time.Time
+	ID       uuid.UUID
+	Before   time.Time
+}
+
+// 1 for the one process that asks for the issue now: nobody has since the time before.
+func (q *Queries) ClaimWorkspaceDirectoryFiling(ctx context.Context, arg ClaimWorkspaceDirectoryFilingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimWorkspaceDirectoryFiling, arg.FilingAt, arg.ID, arg.Before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteWorkspaceDirectories = `-- name: DeleteWorkspaceDirectories :exec
 delete from workspace_directory where id = any($1::uuid[]) and ended_at is not null
 `
@@ -85,8 +106,28 @@ func (q *Queries) EndWorkspaceDirectories(ctx context.Context, arg EndWorkspaceD
 	return err
 }
 
+const endWorkspaceDirectoriesToTell = `-- name: EndWorkspaceDirectoriesToTell :exec
+update workspace_directory set
+  ended_at = $1::timestamptz,
+  ended_directory = directory || '.ended-' || $2::text,
+  tell_before_delete = (used_at is not null)
+where workspace_id = $3 and ended_at is null
+`
+
+type EndWorkspaceDirectoriesToTellParams struct {
+	At          time.Time
+	Stamp       string
+	WorkspaceID int64
+}
+
+// Every directory of a desk leaving a node in maintenance (qits-6005): a used one is told of before it is deleted.
+func (q *Queries) EndWorkspaceDirectoriesToTell(ctx context.Context, arg EndWorkspaceDirectoriesToTellParams) error {
+	_, err := q.db.Exec(ctx, endWorkspaceDirectoriesToTell, arg.At, arg.Stamp, arg.WorkspaceID)
+	return err
+}
+
 const findUsedWorkspaceDirectory = `-- name: FindUsedWorkspaceDirectory :one
-select id, workspace_id, node, directory, created_at, used_at, ended_at, ended_directory, moved_at from workspace_directory
+select id, workspace_id, node, directory, created_at, used_at, ended_at, ended_directory, moved_at, tell_before_delete, filing_at, told_at, issue from workspace_directory
 where workspace_id = $1 and used_at is not null and ended_at is null
 order by used_at desc limit 1
 `
@@ -105,6 +146,10 @@ func (q *Queries) FindUsedWorkspaceDirectory(ctx context.Context, workspaceID in
 		&i.EndedAt,
 		&i.EndedDirectory,
 		&i.MovedAt,
+		&i.TellBeforeDelete,
+		&i.FilingAt,
+		&i.ToldAt,
+		&i.Issue,
 	)
 	return i, err
 }
@@ -122,7 +167,7 @@ func (q *Queries) IsWorkspaceBeingFilled(ctx context.Context, workspaceID int64)
 }
 
 const listUnmovedWorkspaceDirectories = `-- name: ListUnmovedWorkspaceDirectories :many
-select id, workspace_id, node, directory, created_at, used_at, ended_at, ended_directory, moved_at from workspace_directory
+select id, workspace_id, node, directory, created_at, used_at, ended_at, ended_directory, moved_at, tell_before_delete, filing_at, told_at, issue from workspace_directory
 where workspace_id = $1 and node = $2 and ended_at is not null and moved_at is null
 order by ended_at
 `
@@ -152,6 +197,10 @@ func (q *Queries) ListUnmovedWorkspaceDirectories(ctx context.Context, arg ListU
 			&i.EndedAt,
 			&i.EndedDirectory,
 			&i.MovedAt,
+			&i.TellBeforeDelete,
+			&i.FilingAt,
+			&i.ToldAt,
+			&i.Issue,
 		); err != nil {
 			return nil, err
 		}
@@ -164,12 +213,16 @@ func (q *Queries) ListUnmovedWorkspaceDirectories(ctx context.Context, arg ListU
 }
 
 const listWorkspaceDirectoriesToClean = `-- name: ListWorkspaceDirectoriesToClean :many
-select id, workspace_id, node, directory, created_at, used_at, ended_at, ended_directory, moved_at from workspace_directory
-where ended_at is not null and (moved_at is null or ended_at <= $1::timestamptz)
+select id, workspace_id, node, directory, created_at, used_at, ended_at, ended_directory, moved_at, tell_before_delete, filing_at, told_at, issue from workspace_directory
+where ended_at is not null and (
+  moved_at is null
+  or (not tell_before_delete and ended_at <= $1::timestamptz)
+  or (tell_before_delete and told_at is not null and told_at <= $1::timestamptz)
+)
 order by node, ended_at
 `
 
-// What the sweep has to rename, or to delete because it ended before the given time.
+// What the sweep has to rename, or to delete because it ended before the given time (or, when tell_before_delete is set, was told of before it).
 func (q *Queries) ListWorkspaceDirectoriesToClean(ctx context.Context, before time.Time) ([]WorkspaceDirectory, error) {
 	rows, err := q.db.Query(ctx, listWorkspaceDirectoriesToClean, before)
 	if err != nil {
@@ -189,6 +242,10 @@ func (q *Queries) ListWorkspaceDirectoriesToClean(ctx context.Context, before ti
 			&i.EndedAt,
 			&i.EndedDirectory,
 			&i.MovedAt,
+			&i.TellBeforeDelete,
+			&i.FilingAt,
+			&i.ToldAt,
+			&i.Issue,
 		); err != nil {
 			return nil, err
 		}
@@ -198,6 +255,63 @@ func (q *Queries) ListWorkspaceDirectoriesToClean(ctx context.Context, before ti
 		return nil, err
 	}
 	return items, nil
+}
+
+const listWorkspaceDirectoriesToTell = `-- name: ListWorkspaceDirectoriesToTell :many
+select id, workspace_id, node, directory, created_at, used_at, ended_at, ended_directory, moved_at, tell_before_delete, filing_at, told_at, issue from workspace_directory
+where ended_at is not null and tell_before_delete and told_at is null
+order by ended_at, id
+`
+
+// Ended directories that must be told of before they may be deleted.
+func (q *Queries) ListWorkspaceDirectoriesToTell(ctx context.Context) ([]WorkspaceDirectory, error) {
+	rows, err := q.db.Query(ctx, listWorkspaceDirectoriesToTell)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WorkspaceDirectory
+	for rows.Next() {
+		var i WorkspaceDirectory
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.Node,
+			&i.Directory,
+			&i.CreatedAt,
+			&i.UsedAt,
+			&i.EndedAt,
+			&i.EndedDirectory,
+			&i.MovedAt,
+			&i.TellBeforeDelete,
+			&i.FilingAt,
+			&i.ToldAt,
+			&i.Issue,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markWorkspaceDirectoryTold = `-- name: MarkWorkspaceDirectoryTold :exec
+update workspace_directory set told_at = $1::timestamptz, issue = $2::text
+where id = $3 and told_at is null
+`
+
+type MarkWorkspaceDirectoryToldParams struct {
+	ToldAt time.Time
+	Issue  string
+	ID     uuid.UUID
+}
+
+func (q *Queries) MarkWorkspaceDirectoryTold(ctx context.Context, arg MarkWorkspaceDirectoryToldParams) error {
+	_, err := q.db.Exec(ctx, markWorkspaceDirectoryTold, arg.ToldAt, arg.Issue, arg.ID)
+	return err
 }
 
 const moveWorkspaceDirectories = `-- name: MoveWorkspaceDirectories :exec
