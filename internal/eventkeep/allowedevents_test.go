@@ -40,10 +40,10 @@ func TestWhatMayGoOnQitsEvents(t *testing.T) {
 		agents.EventRequeued:         {Kind: eventrule.Outcome, ActedOnBy: "the web app: the agent lost its workspace"},
 		agents.EventStarted: {Kind: eventrule.Outcome, ActedOnBy: "the web app, which opens the agent's terminal and chat",
 			Although: map[string]string{"Started": "the start came out well: the agent can be talked to"}},
-		agents.EventStartRefused:          {Kind: eventrule.Outcome, ActedOnBy: "a person, whom the web app shows what the agent lacks, such as a sign-in"},
+		agents.EventStartRefused: {Kind: eventrule.Outcome, ActedOnBy: "a person, whom the web app shows what the agent lacks, such as a sign-in"},
 		agents.EventWorkerMemoryRequested: {Kind: eventrule.Request,
 			ActedOnBy: "qits-projects, which wakes the delivery desk to grant or deny the worker's memory request",
 			Although:  map[string]string{"Memory": "not a memory measurement: a worker's request for a temporary memory grant on a work item"}},
-		agents.NameThreadUnattended:       {Kind: eventrule.Request, ActedOnBy: "qits-release, as no agent could be told of the thread"},
+		agents.NameThreadUnattended: {Kind: eventrule.Request, ActedOnBy: "qits-release, as no agent could be told of the thread"},
 	})
 }
