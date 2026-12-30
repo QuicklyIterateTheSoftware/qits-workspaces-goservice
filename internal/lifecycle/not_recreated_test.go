@@ -100,7 +100,6 @@ func TestARecreateThatEndsAfterItsAnswerSaysWhy(t *testing.T) {
 			jobEnds(t, e, "")
 		}, "connection refused"},
 		"the service ends": {func(t *testing.T, e *lt.Env, _ store.Workspace, _ *breaksLater, end func()) {
-			eventually(t, "the pull runs", func() bool { return len(e.Nodes.PullPuts()) == 1 })
 			end()
 			e.Service.Wait()
 		}, "qits-workspaces was stopped meanwhile"},
@@ -120,6 +119,7 @@ func TestARecreateThatEndsAfterItsAnswerSaysWhy(t *testing.T) {
 			if got := runsOn(t, e, w); got.RuntimeError != nil {
 				t.Fatalf("during the pull the row says %q", *got.RuntimeError)
 			}
+			eventually(t, "the pull runs", func() bool { return len(e.Nodes.PullPuts()) == 1 })
 			c.breaks(t, e, w, b, end)
 			eventually(t, "the row says why", func() bool { return row(t, e, w.ID).RuntimeError != nil })
 			got := str(runsOn(t, e, w).RuntimeError)
