@@ -89,11 +89,13 @@ func (s *Service) onLeaseChanged(ctx context.Context, f eventstream.Frame) {
 // harness lacks a usable login, and since when. The agent machinery reads it.
 func (s *Service) Logins() *Logins { return s.logins }
 
-// Logins holds shared egress harness sign-in absences.
+// Logins holds shared egress harness sign-in absences and the names qits-system
+// last gave each target.
 type Logins struct {
 	mu           sync.Mutex
 	claudeAbsent time.Time
 	agyAbsent    time.Time
+	targetNames  map[string]string
 }
 
 // Absence is a harness sign-in that is currently unavailable.
@@ -140,7 +142,22 @@ func (l *Logins) Absent(_ string, harness string) (Absence, bool) {
 	return Absence{TargetName: "qits-egress", Harness: which, Since: since}, true
 }
 
-func (l *Logins) targetName(_ *uuid.UUID) string { return "" }
+func (l *Logins) setTargetNames(names map[string]string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.targetNames = names
+}
+
+// targetName is the name qits-system last gave the target, "" when it gave none yet. It is held in
+// memory alone: a target may be renamed, and a deleted one's name used again.
+func (l *Logins) targetName(id *uuid.UUID) string {
+	if id == nil {
+		return ""
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.TrimSpace(l.targetNames[id.String()])
+}
 
 // --- the sweeps -----------------------------------------------------------------------------
 
@@ -217,11 +234,27 @@ func (s *Service) ReconcileLeases(ctx context.Context) {
 	}
 }
 
-// ReconcileLogins polls qits-egress for shared Claude and Antigravity login
-// availability, updates workspace attention state, and sweeps LoginIssues.
+// ReconcileLogins refreshes target names from qits-system, polls qits-egress
+// for shared Claude and Antigravity login availability, updates workspace
+// attention state, and sweeps LoginIssues.
 func (s *Service) ReconcileLogins(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
+	}
+	if s.Leases != nil {
+		if targets, err := s.Leases.ListTargets(ctx); err != nil {
+			s.log().Warn("could not list the targets; the next pass tries again", "error", err)
+		} else {
+			names := make(map[string]string, len(targets))
+			for _, t := range targets {
+				key := t.ID
+				if id := parseUUID(t.ID); id != nil {
+					key = id.String()
+				}
+				names[key] = t.Name
+			}
+			s.logins.setTargetNames(names)
+		}
 	}
 	if s.Egress == nil {
 		return
