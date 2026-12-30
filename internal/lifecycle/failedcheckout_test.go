@@ -117,6 +117,9 @@ func TestAStopAfterAFailedCheckoutHolds(t *testing.T) {
 	e.Service.Wait()
 	reconciles(e.Service)
 	stoppedAndSilent(t, e, w.ID)
+	if lifecycle.DaemonIsOver(row(t, e, w.ID)) {
+		t.Error("a workspace that is stopped counts as one whose checkout failed")
+	}
 }
 
 // An ad-hoc workspace keeps its token until its lease has ended on the person's machine, as before.

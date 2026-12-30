@@ -24,7 +24,8 @@ type cloning struct {
 	l    *lt.Env
 	id   string
 	slot int64
-	// elsewhere: the daemon does not go when this process drops it, as one that is connected to the other process.
+	// elsewhere: the daemon is still there after the drop, as one that is connected to the other process, and goes only when the
+	// next container has replaced its own.
 	elsewhere bool
 }
 
@@ -60,7 +61,7 @@ func (c *cloning) passes() {
 	w := c.workspace(c.slot)
 	if w.ContainerID == nil {
 		c.gone(c.slot)
-	} else if got, _, ok := c.l.Nodes.Container(w.ContainerID.String()); ok && got.Wanted == "stopped" && c.daemon.Live(c.slot) {
+	} else if got, _, ok := c.l.Nodes.Container(w.ContainerID.String()); ok && got.Wanted == "stopped" && c.daemon.Live(c.slot) && !c.elsewhere {
 		c.l.Daemons.Disconnect(c.slot)
 		c.gone(c.slot)
 	}
@@ -189,6 +190,24 @@ func TestTheTriesAfterAFailedCheckoutDoNotWaitForTheDaemonToGo(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A daemon that said nothing in time may still be cloning: its workspace is not started over it, however often a pass looks.
+func TestAWorkspaceIsNotStartedOverADaemonThatStillClones(t *testing.T) {
+	e, _, slot := ranWorker(t)
+	e.down(slot, failed, "workspace-daemon self-provision failed: no result within 900000ms")
+	e.setWorkspace(slot, func(w *store.Workspace) { w.CommissionedTokenID = ptr("token-1") })
+	e.daemon.on(func(call) (*daemonhost.Answer, error) {
+		return answer(503, `{"message":"Agents are not available yet"}`), nil
+	})
+	e.hello(slot, "2026.1229.1")
+	if at := e.startedIn(slot, 5, func(int) {}); at != nil {
+		t.Fatalf("started in the minutes %v", at)
+	}
+	e.setWorkspace(slot, func(w *store.Workspace) { w.CommissionedTokenID = nil }) // endDeadStarts
+	if at := e.startedIn(slot, 5, func(int) {}); !slices.Equal(at, tries[:4]) {
+		t.Fatalf("started in the minutes %v once its token is taken off", at)
 	}
 }
 
