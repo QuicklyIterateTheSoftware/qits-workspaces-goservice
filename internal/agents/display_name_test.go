@@ -82,7 +82,7 @@ func TestTheSessionNameHasTheDisplayName(t *testing.T) {
 	one.Status = "DONE"
 	e.holds(a, one, two)
 	e.transitioned(one, "VERIFIED")
-	e.namesTold("0/2 Ad hoc 1", "1/2 qits-202 Item 202")
+	e.namesTold("0/2 Ad hoc 1", "1/2 Ad hoc 1")
 }
 
 // The number of a removed agent may be another one's; an item in the title stays.
@@ -120,7 +120,13 @@ func TestARemovedAgentsSessionNameHasNoNumber(t *testing.T) {
 	if a, got := removed("1/3 Ad hoc 1", workItem("201", "READY"), workItem("202", "READY"), workItem("203", "DONE")); got != "1/3 "+a.Name {
 		t.Errorf("with items: %q", got)
 	}
-	if _, got := removed("0/1 qits-204 Item 204", workItem("204", "READY")); got != "0/1 qits-204 Item 204" {
+	if a, got := removed("0/1 Ad hoc 1", workItem("204", "READY")); got != "0/1 "+a.Name {
 		t.Errorf("with one item: %q", got)
+	} else {
+		// Historical pre-qits-6107 removed rows whose session_name named an item stay untouched.
+		e.exec(`update agent_worktree set session_name = $2 where id = $1`, a.AgentID, "0/1 qits-204 Item 204")
+		if historic, err := e.svc.Get(ctx, uuid.MustParse(a.AgentID)); err != nil || historic.SessionName != "0/1 qits-204 Item 204" {
+			t.Errorf("historical item-titled removed row: %q %v", historic.SessionName, err)
+		}
 	}
 }

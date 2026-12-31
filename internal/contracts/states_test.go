@@ -985,7 +985,7 @@ func (b *backend) adhocAgent(t testing.TB, runtime string, state leases.LeaseSta
 func runningAdhocAgent(t testing.TB, b *backend) {
 	slot := b.adhocAgent(t, apigen.WorkspaceRuntimeStatusRunning.String(), leases.StateRunning)
 	b.exec(t, `update workspace set host = 'contract-laptop' where id = $1`, slot)
-	b.exec(t, `update agent_worktree set session_name = '1/2 contract-qits-12 Fix the login' where id = $1`, agentActive)
+	b.exec(t, `update agent_worktree set session_name = '1/2 Ad hoc 1' where id = $1`, agentActive)
 	b.change(t, agentActive, func(a *store.AgentWorktree) {
 		a.CommandID, a.SessionID, a.StartedAt, a.StartedWorkspaceID = ptr("00000000-0000-4000-8000-000000000100"), ptr(sessionID), ptr(time.Now()), &slot
 	})
