@@ -280,9 +280,9 @@ func directoriesOn(project string) nodeDirectories {
 
 // containerRequest is the request of a workspace's container on node, from the spec a lease would
 // carry: the same image, user and environment, the runner's CLAUDE_CONFIG_DIR, --init and /dev/shm,
-// the secrets sealed, its own volume at /workspace (replaced by a bind mount when filled from the
-// mirror) and managed /srv/qits/<component>/<name> directories for shared home, caches, mirror routes
-// and project sessions.
+// the secrets sealed, a managed /srv/qits/qits-workspaces/work-<workKey> directory at /workspace
+// (replaced by a filled directory bind mount when filled from the mirror) and managed
+// /srv/qits/<component>/<name> directories for shared home, caches, mirror routes and project sessions.
 func containerRequest(memoryMb int, rowID int64, spec leases.LeaseSpec, node string, d nodeDirectories) nodescontrol.Request {
 	env, secrets := map[string]string{}, map[string]string{}
 	for k, val := range spec.Env {
@@ -294,6 +294,7 @@ func containerRequest(memoryMb int, rowID int64, spec leases.LeaseSpec, node str
 	}
 	env["CLAUDE_CONFIG_DIR"] = claudeConfigDir
 	dirs := []nodescontrol.Directory{
+		{Name: "work-" + workKey(rowID), Path: "/workspace"},
 		{Name: dirDotClaude, Path: claudeHome},
 		{Name: dirM2, Path: "/caches/m2", Cache: true},
 		{Name: dirPnpm, Path: "/caches/pnpm", Cache: true},
@@ -314,7 +315,6 @@ func containerRequest(memoryMb int, rowID int64, spec leases.LeaseSpec, node str
 		Reference: workKey(rowID), MemoryMb: memoryMb, Node: node,
 		Image: spec.Image, User: spec.User, Environment: env, Restart: &nodescontrol.Restart{Policy: "no"},
 		Init: true, SharedMemoryMb: sharedMemoryMb,
-		Volumes:     []nodescontrol.Mount{{Name: "workspace", Path: "/workspace"}},
 		Directories: dirs,
 	}
 	if len(secrets) > 0 {

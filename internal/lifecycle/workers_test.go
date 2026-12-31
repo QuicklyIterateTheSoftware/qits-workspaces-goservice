@@ -3,7 +3,6 @@ package lifecycle_test
 import (
 	"context"
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
@@ -50,9 +49,9 @@ func TestAWorkersWorkspaceIsFilledWithoutTheToggle(t *testing.T) {
 	}
 	other := startedOnNodes(t, e)
 	puts := e.Nodes.WorkspacePuts()
-	hasWorkspaceDir := len(puts) >= 2 && slices.ContainsFunc(puts[1].Request.Directories, func(d nodescontrol.Directory) bool { return d.Path == "/workspace" })
-	if len(e.Nodes.FillPuts()) != 1 || len(puts) != 2 || hasWorkspaceDir {
-		t.Fatalf("the workspace %d is filled too", other.ID)
+	wantDir := nodescontrol.Directory{Name: "work-ws-" + lt.Itoa(other.ID), Path: "/workspace"}
+	if len(e.Nodes.FillPuts()) != 1 || len(puts) != 2 || dirMount(t, puts[1].Request.Directories, "/workspace") != wantDir || len(puts[1].Request.Volumes) != 0 {
+		t.Fatalf("the workspace %d is filled too: %+v", other.ID, puts)
 	}
 }
 

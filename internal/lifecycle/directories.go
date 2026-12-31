@@ -96,10 +96,11 @@ func hasWrapper(projects []workspacefill.Project, repo RepositoryWithProject) bo
 	})
 }
 
-// mountDirectory replaces the request's own volume at /workspace by the directory.
+// mountDirectory replaces the request's /workspace mount by the filled directory.
 func mountDirectory(req *nodescontrol.Request, path string) {
 	req.Volumes = nil
-	req.Directories = append([]nodescontrol.Directory{{Source: path, Path: "/workspace"}}, req.Directories...)
+	dirs := slices.DeleteFunc(slices.Clone(req.Directories), func(d nodescontrol.Directory) bool { return d.Path == "/workspace" })
+	req.Directories = append([]nodescontrol.Directory{{Source: path, Path: "/workspace"}}, dirs...)
 }
 
 // cannotFill is the refusal of a node that a workspace cannot be filled on.

@@ -142,11 +142,14 @@ func TestAStartOnAListedNode(t *testing.T) {
 			t.Fatalf("%s is no secret: %v", k, slices.Collect(mapKeys(r.Secrets)))
 		}
 	}
-	if len(r.Volumes) != 1 || r.Volumes[0] != (nodescontrol.Mount{Name: "workspace", Path: "/workspace"}) {
-		t.Fatalf("volumes: %+v", r.Volumes)
+	if len(r.Volumes) != 0 {
+		t.Fatalf("volumes must be empty: %+v", r.Volumes)
 	}
 	if len(r.SharedVolumes) != 0 {
 		t.Fatalf("shared volumes must be empty: %+v", r.SharedVolumes)
+	}
+	if d := dirMount(t, r.Directories, "/workspace"); d != (nodescontrol.Directory{Name: "work-ws-" + lt.Itoa(w.ID), Path: "/workspace"}) {
+		t.Fatalf("workspace dir: %+v", d)
 	}
 	// Shared home, caches, mirror routes and project sessions are /srv directories, never Docker volumes.
 	if d := dirMount(t, r.Directories, "/claude-home"); d != (nodescontrol.Directory{Name: "dot-claude", Path: "/claude-home"}) {

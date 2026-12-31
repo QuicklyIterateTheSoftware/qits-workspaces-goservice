@@ -50,8 +50,8 @@ func workspaceRequest(node string) nodescontrol.Request {
 		Environment: map[string]string{"CLAUDE_CONFIG_DIR": "/claude-home/.claude", "QITS_WORKSPACE_DAEMON_WORKSPACE_ID": "ws-1"},
 		Secrets:     map[string]string{"QITS_TOKEN": "qits_tok_contract"},
 		Restart:     &nodescontrol.Restart{Policy: "no"}, Init: true, SharedMemoryMb: 1024,
-		Volumes: []nodescontrol.Mount{{Name: "workspace", Path: "/workspace"}},
 		Directories: []nodescontrol.Directory{
+			{Name: "work-ws-1", Path: "/workspace"},
 			{Name: "dot-claude", Path: "/claude-home"},
 			{Name: "m2", Path: "/caches/m2", Cache: true},
 			{Name: "pnpm", Path: "/caches/pnpm", Cache: true},
@@ -80,9 +80,15 @@ func prepareRequest(node string) nodescontrol.Request {
 // subdirectories are /srv directories of its node (qits-5400, qits-5999).
 func inDirectory(r nodescontrol.Request, source string) nodescontrol.Request {
 	r.Volumes = nil
+	var dirs []nodescontrol.Directory
+	for _, d := range r.Directories {
+		if d.Path != "/workspace" {
+			dirs = append(dirs, d)
+		}
+	}
 	r.Directories = append([]nodescontrol.Directory{
 		{Source: source, Path: "/workspace"},
-	}, r.Directories...)
+	}, dirs...)
 	if strings.HasPrefix(source, "/srv/qits/") {
 		r.Directories = append(r.Directories,
 			nodescontrol.Directory{Source: "/srv/qits/qits-mirror/node-git", Path: "/run/qits-node", ReadOnly: true, Create: true, Cache: true},

@@ -89,15 +89,15 @@ func TestTheToggleDecidesAtEachNewPlacement(t *testing.T) {
 	if len(e.Nodes.FillPuts()) != 1 {
 		t.Fatal("a recreate with the toggle on does not fill")
 	}
-	// Off again: the next placement has a volume.
+	// Off again: the next placement uses a managed /srv directory instead of filling from the mirror.
 	on = false
 	recreate(t, e, w.ID)
 	e.Nodes.Forget(w.ContainerID.String())
 	startsNow(t, e, w)
 	puts := e.Nodes.WorkspacePuts()
 	last := puts[len(puts)-1].Request
-	hasWorkspaceDir := slices.ContainsFunc(last.Directories, func(d nodescontrol.Directory) bool { return d.Path == "/workspace" })
-	if len(e.Nodes.FillPuts()) != 1 || hasWorkspaceDir || len(last.Directories) == 0 || len(last.Volumes) != 1 || mount(t, last.Volumes, "/workspace").Name != "workspace" {
+	wantDir := nodescontrol.Directory{Name: "work-ws-" + lt.Itoa(w.ID), Path: "/workspace"}
+	if len(e.Nodes.FillPuts()) != 1 || dirMount(t, last.Directories, "/workspace") != wantDir || len(last.Volumes) != 0 {
 		t.Fatalf("off again: %+v", last)
 	}
 }
