@@ -85,6 +85,12 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				return err
 			}}
 	}
+	patchOp, err := projects.Operation("an implementing ticket an agent holds and another needs", "patchWork")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromID := uuid.MustParse(patchOp.Params["agentId"])
+	toID := uuid.MustParse(patchOp.Params["replacementAgentId"])
 	return projects.Pact(t, "qits-workspaces-goservice", nil,
 		// The agent machinery (qits-3344).
 		contracts.GoldenRow{Trigger: contracts.OnOperation("renewAgentToken"), State: "a bug ticket in detail", OperationID: "getWork",
@@ -204,12 +210,12 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 			OperationID: "patchWork", Client: agentsProjects,
 			Body: mustJSON(t, map[string]any{
 				"assigneeType":       "AGENT",
-				"assigneeId":         developerID(t).String(),
-				"expectedAssigneeId": developerID(t).String(),
+				"assigneeId":         toID.String(),
+				"expectedAssigneeId": fromID.String(),
 			}),
 			BodyType: "application/json",
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				return (&agents.ProjectsClient{URL: base}).ReassignWork(ctx, op.Params["qualifiedId"], developerID(t), "developer", true, developerID(t))
+				return (&agents.ProjectsClient{URL: base}).ReassignWork(ctx, op.Params["qualifiedId"], fromID, "developer", true, toID)
 			}},
 		// The one read of a project's id: the token's claim and the lease name a project by it (qits-4964).
 		contracts.GoldenRow{Trigger: contracts.OnOperation("ensureWorkspaceContainer"), State: "two projects exist", OperationID: "listProjects",

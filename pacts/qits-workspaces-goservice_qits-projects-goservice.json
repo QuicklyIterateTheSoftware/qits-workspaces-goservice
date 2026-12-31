@@ -401,9 +401,11 @@
           "name": "an implementing ticket an agent holds and another needs",
           "params": {
             "agentAuthorization": "Bearer contract-work-agent",
+            "agentId": "00000000-0000-4000-8000-000000000004",
             "authorization": "Bearer contract-dana.weber",
             "projectId": "00000000-0000-4000-8000-000000000001",
             "qualifiedId": "contract-00000001-1",
+            "replacementAgentId": "00000000-0000-4000-8000-000000000005",
             "ticketId": "00000000-0000-4000-8000-000000000002",
             "waitingQualifiedId": "contract-00000001-2",
             "waitingTicketId": "00000000-0000-4000-8000-000000000003"
@@ -413,9 +415,9 @@
       "request": {
         "body": {
           "content": {
-            "assigneeId": "00000000-0000-4000-8000-000000000002",
+            "assigneeId": "00000000-0000-4000-8000-000000000005",
             "assigneeType": "AGENT",
-            "expectedAssigneeId": "00000000-0000-4000-8000-000000000002"
+            "expectedAssigneeId": "00000000-0000-4000-8000-000000000004"
           },
           "contentType": "application/json",
           "encoded": false
@@ -737,9 +739,11 @@
           "name": "an implementing ticket an agent holds and another needs",
           "params": {
             "agentAuthorization": "Bearer contract-work-agent",
+            "agentId": "00000000-0000-4000-8000-000000000004",
             "authorization": "Bearer contract-dana.weber",
             "projectId": "00000000-0000-4000-8000-000000000001",
             "qualifiedId": "contract-00000001-1",
+            "replacementAgentId": "00000000-0000-4000-8000-000000000005",
             "ticketId": "00000000-0000-4000-8000-000000000002",
             "waitingQualifiedId": "contract-00000001-2",
             "waitingTicketId": "00000000-0000-4000-8000-000000000003"
@@ -764,7 +768,7 @@
           "archetype": "TICKET",
           "assignedAt": "2026-01-01T00:00:00Z",
           "assignee": "dana.weber",
-          "assigneeId": "00000000-0000-4000-8000-000000000004",
+          "assigneeId": "00000000-0000-4000-8000-000000000006",
           "assigneeType": "USER",
           "changedBy": "dana.weber",
           "changedByName": "dana.weber",
@@ -778,7 +782,7 @@
           ],
           "number": 1,
           "previousAssignee": "developer",
-          "previousAssigneeId": "00000000-0000-4000-8000-000000000005",
+          "previousAssigneeId": "00000000-0000-4000-8000-000000000004",
           "previousAssigneeType": "AGENT",
           "projectId": "contract-00000001",
           "qualifiedId": "contract-00000001-1",
@@ -979,9 +983,11 @@
           "name": "an implementing ticket an agent holds and another needs",
           "params": {
             "agentAuthorization": "Bearer contract-work-agent",
+            "agentId": "00000000-0000-4000-8000-000000000004",
             "authorization": "Bearer contract-dana.weber",
             "projectId": "00000000-0000-4000-8000-000000000001",
             "qualifiedId": "contract-00000001-1",
+            "replacementAgentId": "00000000-0000-4000-8000-000000000005",
             "ticketId": "00000000-0000-4000-8000-000000000002",
             "waitingQualifiedId": "contract-00000001-2",
             "waitingTicketId": "00000000-0000-4000-8000-000000000003"
@@ -1302,9 +1308,11 @@
           "name": "an implementing ticket an agent holds and another needs",
           "params": {
             "agentAuthorization": "Bearer contract-work-agent",
+            "agentId": "00000000-0000-4000-8000-000000000004",
             "authorization": "Bearer contract-dana.weber",
             "projectId": "00000000-0000-4000-8000-000000000001",
             "qualifiedId": "contract-00000001-1",
+            "replacementAgentId": "00000000-0000-4000-8000-000000000005",
             "ticketId": "00000000-0000-4000-8000-000000000002",
             "waitingQualifiedId": "contract-00000001-2",
             "waitingTicketId": "00000000-0000-4000-8000-000000000003"
@@ -1398,9 +1406,11 @@
           "name": "an implementing ticket an agent holds and another needs",
           "params": {
             "agentAuthorization": "Bearer contract-work-agent",
+            "agentId": "00000000-0000-4000-8000-000000000004",
             "authorization": "Bearer contract-dana.weber",
             "projectId": "00000000-0000-4000-8000-000000000001",
             "qualifiedId": "contract-00000001-1",
+            "replacementAgentId": "00000000-0000-4000-8000-000000000005",
             "ticketId": "00000000-0000-4000-8000-000000000002",
             "waitingQualifiedId": "contract-00000001-2",
             "waitingTicketId": "00000000-0000-4000-8000-000000000003"
@@ -1422,7 +1432,7 @@
       },
       "contents": {
         "content": {
-          "author": "00000000-0000-4000-8000-000000000005",
+          "author": "00000000-0000-4000-8000-000000000007",
           "authorAgentOf": "contract-00000001-2",
           "authorName": "tok-workspace-agent-contract",
           "changedBy": "tok-workspace-agent-contract",
@@ -1601,9 +1611,11 @@
           "name": "an implementing ticket an agent holds and another needs",
           "params": {
             "agentAuthorization": "Bearer contract-work-agent",
+            "agentId": "00000000-0000-4000-8000-000000000004",
             "authorization": "Bearer contract-dana.weber",
             "projectId": "00000000-0000-4000-8000-000000000001",
             "qualifiedId": "contract-00000001-1",
+            "replacementAgentId": "00000000-0000-4000-8000-000000000005",
             "ticketId": "00000000-0000-4000-8000-000000000002",
             "waitingQualifiedId": "contract-00000001-2",
             "waitingTicketId": "00000000-0000-4000-8000-000000000003"
@@ -1774,9 +1786,11 @@
           "name": "an implementing ticket an agent holds and another needs",
           "params": {
             "agentAuthorization": "Bearer contract-work-agent",
+            "agentId": "00000000-0000-4000-8000-000000000004",
             "authorization": "Bearer contract-dana.weber",
             "projectId": "00000000-0000-4000-8000-000000000001",
             "qualifiedId": "contract-00000001-1",
+            "replacementAgentId": "00000000-0000-4000-8000-000000000005",
             "ticketId": "00000000-0000-4000-8000-000000000002",
             "waitingQualifiedId": "contract-00000001-2",
             "waitingTicketId": "00000000-0000-4000-8000-000000000003"
