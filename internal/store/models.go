@@ -289,11 +289,6 @@ type DeskTrouble struct {
 	UnsettledAt *time.Time
 }
 
-type KeptWorkVolume struct {
-	WorkspaceID int64
-	EndedAt     time.Time
-}
-
 type LoginIssue struct {
 	Subject     string
 	Harness     string

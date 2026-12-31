@@ -43,7 +43,6 @@ const (
 	startupRepo    = "00000000-0000-4000-8000-00000000001a"
 	otherRepo      = "00000000-0000-4000-8000-0000000000e1"
 	releasedRepo   = "00000000-0000-4000-8000-000000000015"
-	targetID       = "00000000-0000-4000-8000-000000000020"
 	leaseID        = "00000000-0000-4000-8000-000000000023"
 	agentActive    = "00000000-0000-4000-8000-0000000000a1"
 	agentObsolete  = "00000000-0000-4000-8000-0000000000a2"
@@ -169,9 +168,9 @@ func (s *server) slot(repository, label, runtime string, leased bool) int64 {
 	}
 	s.exec("update workspace set workspace_id = $1, runtime_status = $2 where id = $3", label, runtime, w.ID)
 	if leased {
-		s.exec(`update workspace set lease_id = $1, target_id = $2, commissioned_token_id = '00000000-0000-4000-8000-000000000022',
-			commissioned_token_subject = 'contract-workspace-token', commissioned_token = 'qits_tok_contract-workspace' where id = $3`,
-			leaseID, targetID, w.ID)
+		s.exec(`update workspace set lease_id = $1, commissioned_token_id = '00000000-0000-4000-8000-000000000022',
+			commissioned_token_subject = 'contract-workspace-token', commissioned_token = 'qits_tok_contract-workspace' where id = $2`,
+			leaseID, w.ID)
 	}
 	if runtime == apigen.WorkspaceRuntimeStatusQueued.String() && !leased && repository == waitingRepo {
 		s.exec("update workspace set lease_id = $1 where id = $2", uuid.New(), w.ID)

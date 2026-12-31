@@ -1,9 +1,6 @@
 -- The workspace rows: WorkspaceRepository of the Java service, and the row reads and writes its
 -- services make through Hibernate. A workspace is soft-deleted: a resolved row stays.
 -- agents.sql says how a repository is found.
---
--- Queries name columns explicitly (excluding target_id) so Release 1 neither reads nor writes
--- workspace.target_id before Release 2 drops it (qits-5398).
 
 -- name: InsertSlot :one
 -- WorkspaceService.createSlot: a new ACTIVE, STOPPED slot named after its own id (`ws-<id>`).

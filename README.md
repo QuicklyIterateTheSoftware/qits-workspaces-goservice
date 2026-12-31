@@ -732,10 +732,6 @@ A recreate gives the workspace a new `/workspace`. What was in the old one **sta
 
 - **It was placed through nodes-control** (`home` is `nodes`): nodes-control keeps the volume, for its
   `QITS_NODES_ORPHAN_VOLUMES_FOR`. `qits nodes orphans list` has it, with `DELETE AT`.
-- **It was on a lease** (`home` is `lease`): this service keeps the volume when the workspace goes on through
-  nodes-control, and purges it with the sweep a week later (`kept_work_volume`, `internal/lifecycle/keptvolumes.go`).
-  `qits targets work-volumes list` has it. A **delete-container** purges it at once, and so does the end of a workspace
-  that is still on its lease.
 - **It was a directory**: see "The end" above.
 
 The sessions and the memory of Claude are not in it, but on the shared volumes of the node. A recreate that a project's own agent
@@ -744,7 +740,7 @@ not move from one to the other. For that somebody else has to recreate it.
 
 **Before** the recreate, note `home`, `node` and the container's id: `qits workspaces show 1000400` and
 `qits nodes containers list -o json | jq -r '.[] | select(.reference=="ws-1000400") | .id'`. The volume's name on the node is
-`nodes-<container id>-workspace`, or `VOLUME NAME` in `qits targets work-volumes list`.
+`nodes-<container id>-workspace`.
 
 Both ways below need somebody with Docker and root on that node. The variables are gone in a new shell: set `OLD`,
 `NEW` and `IMAGE` again there. The checks before each `docker run` are part of it, as Docker makes an empty volume for a
@@ -753,7 +749,7 @@ name that it does not know.
 **To save some files** within the week. They are then in `/workspace/old` of the workspace, which has a directory:
 
 ```bash
-OLD=nodes-<old container id>-workspace   # from a lease: VOLUME NAME of `qits targets work-volumes list`
+OLD=nodes-<old container id>-workspace
 IMAGE=$(docker inspect -f '{{.Config.Image}}' nodes-<container id now>)
 docker volume inspect "$OLD" > /dev/null &&
   docker run --rm --user 0 --entrypoint cp -v "$OLD":/old:ro \
@@ -775,7 +771,7 @@ submodule as the repository.
 2. It has to be on the node of the old volume. On that node, with the id of the container it has now:
 
    ```bash
-   OLD=nodes-<old container id>-workspace   # from a lease: VOLUME NAME of `qits targets work-volumes list`
+   OLD=nodes-<old container id>-workspace
    NEW=nodes-<container id now>-workspace
    IMAGE=$(docker inspect -f '{{.Config.Image}}' "${NEW%-workspace}")
    # This empties NEW. With NEW the same as OLD it would delete the old work.
@@ -784,10 +780,6 @@ submodule as the repository.
        -c 'find /new -mindepth 1 -delete && cp -a /old/. /new/'
    ```
 3. `qits workspaces start 1000400`: a stopped container keeps its volume.
-
-A volume that was on a lease comes back without Docker too: `qits workspaces placement-nodes clear`, recreate the
-workspace, and set the placement nodes again once it runs. Its lease mounts the old volume. The target needs a free
-WORKSPACE slot, and any other workspace that is made meanwhile goes to a lease as well.
 
 ## What an agent is told (qits-4749)
 

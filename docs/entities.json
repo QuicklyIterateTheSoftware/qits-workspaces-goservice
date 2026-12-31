@@ -1379,18 +1379,6 @@
       "operations": []
     },
     {
-      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.KeptWorkVolume",
-      "table": "kept_work_volume",
-      "marking": "technical",
-      "reason": "The work volumes that a recreate left behind (qits-5400); nothing uses it any more, and a later migration drops it",
-      "projectionOf": null,
-      "knownGap": null,
-      "backedUp": true,
-      "backupExcludedReason": null,
-      "dtos": [],
-      "operations": []
-    },
-    {
       "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.LoginIssue",
       "table": "login_issue",
       "marking": "technical",
@@ -1861,61 +1849,7 @@
       ]
     },
     {
-      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.WorkspaceDirectory",
-      "table": "workspace_directory",
-      "marking": "technical",
-      "reason": "The directories of the workspaces on the nodes and when each ended, so that it is deleted a week later (qits-5400); bookkeeping no API hands out",
-      "projectionOf": null,
-      "knownGap": null,
-      "backedUp": true,
-      "backupExcludedReason": null,
-      "dtos": [],
-      "operations": []
-    },
-    {
-      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.WorkspaceEvent",
-      "table": "workspace_event",
-      "marking": "domain",
-      "reason": null,
-      "projectionOf": null,
-      "knownGap": null,
-      "backedUp": true,
-      "backupExcludedReason": null,
-      "dtos": [
-        {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkspaceEventDto",
-          "kind": "declared",
-          "via": null,
-          "site": null
-        },
-        {
-          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkspaceHistoryDetailDto",
-          "kind": "declared",
-          "via": null,
-          "site": null
-        }
-      ],
-      "operations": [
-        {
-          "operationId": "getWorkspaceHistory",
-          "method": "GET",
-          "path": "/workspaces/api/history/{id}",
-          "dto": "Response15",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "updateWorkspaceHistory",
-          "method": "PATCH",
-          "path": "/workspaces/api/history/{id}",
-          "dto": "Response13",
-          "kind": "schema",
-          "cardinality": "single"
-        }
-      ]
-    },
-    {
-      "entity": "workspace",
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.Workspace",
       "table": "workspace",
       "marking": "domain",
       "reason": null,
@@ -2365,6 +2299,60 @@
           "method": "POST",
           "path": "/workspaces/api/adhoc/agents/{id}/transition",
           "dto": "AdhocAgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "updateWorkspaceHistory",
+          "method": "PATCH",
+          "path": "/workspaces/api/history/{id}",
+          "dto": "Response13",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.WorkspaceDirectory",
+      "table": "workspace_directory",
+      "marking": "technical",
+      "reason": "The directories of the workspaces on the nodes and when each ended, so that it is deleted a week later (qits-5400); bookkeeping no API hands out",
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-workspaces-goservice/internal/store.WorkspaceEvent",
+      "table": "workspace_event",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "backedUp": true,
+      "backupExcludedReason": null,
+      "dtos": [
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkspaceEventDto",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.WorkspaceHistoryDetailDto",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        }
+      ],
+      "operations": [
+        {
+          "operationId": "getWorkspaceHistory",
+          "method": "GET",
+          "path": "/workspaces/api/history/{id}",
+          "dto": "Response15",
           "kind": "schema",
           "cardinality": "single"
         },
