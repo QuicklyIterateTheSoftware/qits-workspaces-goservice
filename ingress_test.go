@@ -452,7 +452,7 @@ func TestTheDeployersEnvironmentDecidesDirectIngress(t *testing.T) {
 		if err != nil {
 			return false, false, false, err
 		}
-		o := ingressOptions(cfg, src, &auth.Validator{IdpURL: "http://idp.invalid/idp"}, nil, nil)
+		o := ingressOptions(cfg, src, &auth.Normalizer{Validator: &auth.Validator{IdpURL: "http://idp.invalid/idp"}})
 		return src != nil, o.Gate != nil, o.CORS, nil
 	}
 	both := map[string]string{"QITS_TLS_CERT_FILE": crt, "QITS_TLS_KEY_FILE": key}

@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -99,7 +100,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	if _, err := db.Migrate(ctx, esdb, eventstream.Migrations, db.MigrateOptions{}); err != nil {
 		return err
 	}
-	life, signInSvc, err := lifecycleService(cfg, pool, tokens, trustAnchors(ctx, tokens), log)
+	anchors := trustAnchors(ctx, tokens)
+	life, signInSvc, err := lifecycleService(cfg, pool, tokens, anchors, log)
 	if err != nil {
 		return err
 	}
@@ -138,12 +140,19 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	defer func() { stopSweeps(); <-sweeps; agentsSvc.Wait() }()
 
 	validator := auth.NewValidator()
+	normalizer := &auth.Normalizer{Validator: validator, Client: tokens, Log: log}
+	var tuiWait sync.WaitGroup
+	defer tuiWait.Wait()
 	d := &app.Deps{
-		Config: cfg,
-		DB:     pool,
-		Auth:   validator,
-		Bus:    kept,
-		Log:    log,
+		Config:       cfg,
+		DB:           pool,
+		Auth:         validator,
+		Bus:          kept,
+		Log:          log,
+		ShutdownCtx:  ctx,
+		TUIWait:      &tuiWait,
+		TokenCheck:   normalizer.Check,
+		TrustAnchors: anchors,
 	}
 	d.Daemons = daemonhost.New(pool, cfg.DaemonAPIToken, telemetry.Logger("daemonhost"))
 	life.UseDaemons(d.Daemons)
@@ -195,7 +204,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		})
 	}
 
-	handler := ingress.Wrap(server.New(d, &probes), ingressOptions(cfg, certificate, validator, tokens, log))
+	handler := ingress.Wrap(server.New(d, &probes), ingressOptions(cfg, certificate, normalizer))
 	plain, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return err
@@ -250,14 +259,13 @@ func certificateListener(listeners []eventstream.Listener, certificate *tlscert.
 
 // ingressOptions: with a certificate, the gate (unless turned off) and CORS
 // (unless turned off); without one, nothing, as before qits-3260.
-func ingressOptions(cfg config.Config, certificate *tlscert.Holder, validator *auth.Validator,
-	tokens *auth.ClientCredentials, log *slog.Logger) ingress.Options {
+func ingressOptions(cfg config.Config, certificate *tlscert.Holder, normalizer *auth.Normalizer) ingress.Options {
 	if certificate == nil {
 		return ingress.Options{}
 	}
 	o := ingress.Options{CORS: cfg.Ingress.CORS}
 	if cfg.Ingress.Gate {
-		o.Gate = &auth.Normalizer{Validator: validator, Client: tokens, Log: log}
+		o.Gate = normalizer
 	}
 	return o
 }

@@ -52,6 +52,8 @@ type Config struct {
 	Sessions Sessions
 	// Waits is the declared waits' settings (qits-3346).
 	Waits Waits
+	// TUI is the web TUI session settings (qits-6045).
+	TUI TUI
 }
 
 // Ingress are the switches of direct ingress (qits-3260). They act only
@@ -114,6 +116,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if c.Waits, err = loadWaits(c.Lifecycle.Domain); err != nil {
+		return Config{}, err
+	}
+	if c.TUI, err = loadTUI(); err != nil {
 		return Config{}, err
 	}
 	return c, nil

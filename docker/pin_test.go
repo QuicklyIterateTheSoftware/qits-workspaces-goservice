@@ -30,6 +30,21 @@ func TestTheDockerfilePinsTheWorkspaceImage(t *testing.T) {
 	}
 }
 
+// The build's own Dockerfile pins a calver of qits-platform-access-mcp-service for /usr/local/bin/qits (qits-6045).
+func TestTheDockerfilePinsTheQitsCLIImage(t *testing.T) {
+	re := regexp.MustCompile(`(?m)^ARG QITS_CLI_IMAGE=registry\.qits\.\$\{QITS_DOMAIN\}/qits/qits-platform-access-mcp-service:(\d{4}\.\d{3,4}\.\d{1,6})$`)
+	m := re.FindStringSubmatch(dockerfile)
+	if len(m) != 2 {
+		t.Fatalf("Dockerfile must declare ARG QITS_CLI_IMAGE=registry.qits.${QITS_DOMAIN}/qits/qits-platform-access-mcp-service:<calver>")
+	}
+	if !strings.Contains(dockerfile, "FROM ${QITS_CLI_IMAGE} AS qits-cli\n") {
+		t.Fatalf("Dockerfile must define the qits-cli stage from QITS_CLI_IMAGE")
+	}
+	if !strings.Contains(dockerfile, "COPY --from=qits-cli --chown=1001:root --chmod=0755 /work/qits /usr/local/bin/qits\n") {
+		t.Fatalf("Dockerfile must copy /work/qits from qits-cli to /usr/local/bin/qits")
+	}
+}
+
 func TestThePinsShape(t *testing.T) {
 	for file, want := range map[string]string{
 		"ARG WORKSPACE_IMAGE=registry.qits.${QITS_DOMAIN}/qits/workspace:2026.1213.221832\n": "2026.1213.221832",

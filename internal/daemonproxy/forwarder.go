@@ -61,6 +61,7 @@ type Proxies struct {
 	host    *daemonhost.Host
 	queries *store.Queries
 	log     *slog.Logger
+	tui     tuiState
 }
 
 // New returns the proxies of host's daemons, reading rows from db.
@@ -160,14 +161,20 @@ func selectBearerProtocol(offer http.Header, res *http.Response) {
 	if res.StatusCode != http.StatusSwitchingProtocols || res.Header.Get(webSocketProtocol) != "" {
 		return
 	}
+	if offersBearerProtocol(offer) {
+		res.Header.Set(webSocketProtocol, auth.WebSocketBearerMarker)
+	}
+}
+
+func offersBearerProtocol(offer http.Header) bool {
 	for _, line := range offer.Values(webSocketProtocol) {
 		for p := range strings.SplitSeq(line, ",") {
 			if strings.TrimSpace(p) == auth.WebSocketBearerMarker {
-				res.Header.Set(webSocketProtocol, auth.WebSocketBearerMarker)
-				return
+				return true
 			}
 		}
 	}
+	return false
 }
 
 // isUpgrade reports whether r asks for a WebSocket.

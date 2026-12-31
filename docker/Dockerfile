@@ -30,6 +30,13 @@ ARG QITS_DOMAIN=wohlben.eu
 # the shape both the bump train and docker/pin.go read.
 ARG WORKSPACE_IMAGE=registry.qits.${QITS_DOMAIN}/qits/workspace:2026.1231.3359
 
+# THE QITS CLI PIN (qits-6045): the image of its MCP service, which holds the static `qits`
+# binary at /work/qits, used by WS /workspaces/agent/{agentId}/tui (`qits agents open --web`).
+# qits-maintenance moves this pin automatically on every qits-platform-access-monorepo release.
+ARG QITS_CLI_IMAGE=registry.qits.${QITS_DOMAIN}/qits/qits-platform-access-mcp-service:2026.1231.83331
+
+FROM ${QITS_CLI_IMAGE} AS qits-cli
+
 # --- build: the static binary -----------------------------------------------------------------
 FROM registry.qits.${QITS_DOMAIN}/hub/library/golang:1.27 AS build
 ARG QITS_DOMAIN
@@ -70,6 +77,10 @@ RUN microdnf install -y --nodocs --setopt=install_weak_deps=0 git-core \
  && git --version && curl --version >/dev/null
 
 COPY --from=build --chown=1001:root /out/qits-workspaces-goservice /work/qits-workspaces-goservice
+COPY --from=qits-cli --chown=1001:root --chmod=0755 /work/qits /usr/local/bin/qits
+RUN scratch=$(mktemp -d) \
+ && HOME="$scratch" TMPDIR="$scratch" /usr/local/bin/qits -V >/dev/null \
+ && rm -rf "$scratch"
 
 # The service's volumes: /data for the transcript store (qits-3345) and /git-cache for the
 # internal git mirrors and worktrees cache (qits-3347, split in qits-6000). Writable by the
