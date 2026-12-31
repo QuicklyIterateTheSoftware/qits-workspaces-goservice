@@ -112,10 +112,10 @@ func TestAWorkspaceThatIsNotFilledKeepsItsVolume(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			e := filled(t, lt.NodeLab)
 			change(e)
-			startedOnNodes(t, e)
+			w := startedOnNodes(t, e)
 			r := e.Nodes.WorkspacePuts()[0].Request
-			hasWorkspaceDir := slices.ContainsFunc(r.Directories, func(d nodescontrol.Directory) bool { return d.Path == "/workspace" })
-			if hasWorkspaceDir || mount(t, r.Volumes, "/workspace").Name != "workspace" || len(e.Nodes.FillPuts()) != 0 || len(directories(t, e)) != 0 {
+			wantDir := nodescontrol.Directory{Name: "work-ws-" + lt.Itoa(w.ID), Path: "/workspace"}
+			if dirMount(t, r.Directories, "/workspace") != wantDir || len(r.Volumes) != 0 || len(e.Nodes.FillPuts()) != 0 || len(directories(t, e)) != 0 {
 				t.Fatalf("it mounts %+v and %+v", r.Volumes, r.Directories)
 			}
 		})
@@ -134,8 +134,8 @@ func TestAWorkspaceWithAVolumeKeepsItWhenTheFillingIsTurnedOn(t *testing.T) {
 	}
 	puts := e.Nodes.WorkspacePuts()
 	last := puts[len(puts)-1].Request
-	hasWorkspaceDir := slices.ContainsFunc(last.Directories, func(d nodescontrol.Directory) bool { return d.Path == "/workspace" })
-	if len(puts) != 2 || hasWorkspaceDir || len(last.Volumes) != 1 || len(e.Nodes.FillPuts()) != 0 {
+	wantDir := nodescontrol.Directory{Name: "work-ws-" + lt.Itoa(w.ID), Path: "/workspace"}
+	if len(puts) != 2 || dirMount(t, last.Directories, "/workspace") != wantDir || len(last.Volumes) != 0 || len(e.Nodes.FillPuts()) != 0 {
 		t.Fatalf("%d requests, the last %+v", len(puts), last)
 	}
 }

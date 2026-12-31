@@ -4478,6 +4478,10 @@
             "consumer": "qits-workspaces",
             "directories": [
               {
+                "name": "work-ws-1",
+                "path": "/workspace"
+              },
+              {
                 "name": "dot-claude",
                 "path": "/claude-home"
               },
@@ -4513,13 +4517,7 @@
               "QITS_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "user": "1000",
-            "volumes": [
-              {
-                "name": "workspace",
-                "path": "/workspace"
-              }
-            ]
+            "user": "1000"
           },
           "contentType": "application/json",
           "encoded": false
@@ -4705,6 +4703,10 @@
             "consumer": "qits-workspaces",
             "directories": [
               {
+                "name": "work-ws-1",
+                "path": "/workspace"
+              },
+              {
                 "name": "dot-claude",
                 "path": "/claude-home"
               },
@@ -4739,13 +4741,7 @@
               "QITS_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "user": "1000",
-            "volumes": [
-              {
-                "name": "workspace",
-                "path": "/workspace"
-              }
-            ]
+            "user": "1000"
           },
           "contentType": "application/json",
           "encoded": false
@@ -4867,6 +4863,10 @@
             "consumer": "qits-workspaces",
             "directories": [
               {
+                "name": "work-ws-1",
+                "path": "/workspace"
+              },
+              {
                 "name": "dot-claude",
                 "path": "/claude-home"
               },
@@ -4901,13 +4901,7 @@
               "QITS_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "user": "1000",
-            "volumes": [
-              {
-                "name": "workspace",
-                "path": "/workspace"
-              }
-            ]
+            "user": "1000"
           },
           "contentType": "application/json",
           "encoded": false
@@ -5029,6 +5023,10 @@
             "consumer": "qits-workspaces",
             "directories": [
               {
+                "name": "work-ws-1",
+                "path": "/workspace"
+              },
+              {
                 "name": "dot-claude",
                 "path": "/claude-home"
               },
@@ -5063,13 +5061,7 @@
               "QITS_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "user": "1000",
-            "volumes": [
-              {
-                "name": "workspace",
-                "path": "/workspace"
-              }
-            ]
+            "user": "1000"
           },
           "contentType": "application/json",
           "encoded": false
@@ -5194,6 +5186,10 @@
             "consumer": "qits-workspaces",
             "directories": [
               {
+                "name": "work-ws-1",
+                "path": "/workspace"
+              },
+              {
                 "name": "dot-claude",
                 "path": "/claude-home"
               },
@@ -5229,13 +5225,7 @@
               "QITS_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "user": "1000",
-            "volumes": [
-              {
-                "name": "workspace",
-                "path": "/workspace"
-              }
-            ]
+            "user": "1000"
           },
           "contentType": "application/json",
           "encoded": false
@@ -5411,6 +5401,10 @@
             "consumer": "qits-workspaces",
             "directories": [
               {
+                "name": "work-ws-1",
+                "path": "/workspace"
+              },
+              {
                 "name": "dot-claude",
                 "path": "/claude-home"
               },
@@ -5445,13 +5439,7 @@
               "QITS_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "user": "1000",
-            "volumes": [
-              {
-                "name": "workspace",
-                "path": "/workspace"
-              }
-            ]
+            "user": "1000"
           },
           "contentType": "application/json",
           "encoded": false
@@ -5584,6 +5572,10 @@
             "consumer": "qits-workspaces",
             "directories": [
               {
+                "name": "work-ws-1",
+                "path": "/workspace"
+              },
+              {
                 "name": "dot-claude",
                 "path": "/claude-home"
               },
@@ -5620,13 +5612,7 @@
               "QITS_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "user": "1000",
-            "volumes": [
-              {
-                "name": "workspace",
-                "path": "/workspace"
-              }
-            ]
+            "user": "1000"
           },
           "contentType": "application/json",
           "encoded": false
@@ -6235,6 +6221,10 @@
             "consumer": "qits-workspaces",
             "directories": [
               {
+                "name": "work-ws-1",
+                "path": "/workspace"
+              },
+              {
                 "name": "dot-claude",
                 "path": "/claude-home"
               },
@@ -6270,13 +6260,7 @@
               "QITS_TOKEN": "qits_tok_contract"
             },
             "sharedMemoryMb": 1024,
-            "user": "1000",
-            "volumes": [
-              {
-                "name": "workspace",
-                "path": "/workspace"
-              }
-            ]
+            "user": "1000"
           },
           "contentType": "application/json",
           "encoded": false
