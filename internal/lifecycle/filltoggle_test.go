@@ -97,7 +97,7 @@ func TestTheToggleDecidesAtEachNewPlacement(t *testing.T) {
 	puts := e.Nodes.WorkspacePuts()
 	last := puts[len(puts)-1].Request
 	wantDir := nodescontrol.Directory{Name: "work-ws-" + lt.Itoa(w.ID), Path: "/workspace"}
-	if len(e.Nodes.FillPuts()) != 1 || dirMount(t, last.Directories, "/workspace") != wantDir || len(last.Volumes) != 0 {
+	if len(e.Nodes.FillPuts()) != 1 || dirMount(t, last.Directories, "/workspace") != wantDir {
 		t.Fatalf("off again: %+v", last)
 	}
 }

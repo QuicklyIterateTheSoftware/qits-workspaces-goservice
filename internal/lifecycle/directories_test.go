@@ -53,8 +53,8 @@ func directories(t *testing.T, e *lt.Env) []store.WorkspaceDirectory {
 func inDirectory(t *testing.T, p lt.Put, id int64) {
 	t.Helper()
 	want := nodescontrol.Directory{Source: directoryOf(id), Path: "/workspace"}
-	if d := dirMount(t, p.Request.Directories, "/workspace"); d != want || len(p.Request.Volumes) != 0 || len(p.Request.SharedVolumes) != 0 {
-		t.Fatalf("the workspace mounts %+v, volumes %+v, shared %+v", p.Request.Directories, p.Request.Volumes, p.Request.SharedVolumes)
+	if d := dirMount(t, p.Request.Directories, "/workspace"); d != want {
+		t.Fatalf("the workspace mounts %+v", p.Request.Directories)
 	}
 }
 
@@ -79,7 +79,7 @@ func TestANewWorkspaceIsFilledFromTheMirrorOfItsNode(t *testing.T) {
 		t.Fatalf("the filling command ends with %q", got[max(0, len(got)-8):])
 	}
 	// One mount: a hard link leads to no other. And non-root, without the credential volume.
-	if r.User != "1000:1000" || r.MemoryMb != 1024 || r.Node != lt.NodeLab || len(r.Volumes)+len(r.SharedVolumes)+len(r.Secrets) != 0 ||
+	if r.User != "1000:1000" || r.MemoryMb != 1024 || r.Node != lt.NodeLab || len(r.Secrets) != 0 ||
 		len(r.Directories) != 1 || r.Directories[0] != (nodescontrol.Directory{Source: workspacefill.Root, Path: workspacefill.Root}) {
 		t.Fatalf("the filling container is %+v", r)
 	}
@@ -115,8 +115,8 @@ func TestAWorkspaceThatIsNotFilledKeepsItsVolume(t *testing.T) {
 			w := startedOnNodes(t, e)
 			r := e.Nodes.WorkspacePuts()[0].Request
 			wantDir := nodescontrol.Directory{Name: "work-ws-" + lt.Itoa(w.ID), Path: "/workspace"}
-			if dirMount(t, r.Directories, "/workspace") != wantDir || len(r.Volumes) != 0 || len(e.Nodes.FillPuts()) != 0 || len(directories(t, e)) != 0 {
-				t.Fatalf("it mounts %+v and %+v", r.Volumes, r.Directories)
+			if dirMount(t, r.Directories, "/workspace") != wantDir || len(e.Nodes.FillPuts()) != 0 || len(directories(t, e)) != 0 {
+				t.Fatalf("it mounts %+v", r.Directories)
 			}
 		})
 	}
@@ -135,7 +135,7 @@ func TestAWorkspaceWithAVolumeKeepsItWhenTheFillingIsTurnedOn(t *testing.T) {
 	puts := e.Nodes.WorkspacePuts()
 	last := puts[len(puts)-1].Request
 	wantDir := nodescontrol.Directory{Name: "work-ws-" + lt.Itoa(w.ID), Path: "/workspace"}
-	if len(puts) != 2 || dirMount(t, last.Directories, "/workspace") != wantDir || len(last.Volumes) != 0 || len(e.Nodes.FillPuts()) != 0 {
+	if len(puts) != 2 || dirMount(t, last.Directories, "/workspace") != wantDir || len(e.Nodes.FillPuts()) != 0 {
 		t.Fatalf("%d requests, the last %+v", len(puts), last)
 	}
 }

@@ -196,7 +196,7 @@ func TestFullSignInFlowAndZeroLeak(t *testing.T) {
 	contID := nc.lastID
 	nc.mu.Unlock()
 	if req.Consumer != "qits-workspaces" || req.MemoryMb != 1024 || req.User != "1000" || !req.Init ||
-		req.Restart == nil || req.Restart.Policy != "no" || len(req.Volumes) != 0 || len(req.SharedVolumes) != 0 ||
+		req.Restart == nil || req.Restart.Policy != "no" ||
 		req.Environment["QITS_AGENT_DAEMON_MODE"] != "sign-in" || req.Environment["QITS_SIGN_IN_HARNESS"] != "claude" ||
 		req.Environment["QITS_EGRESS"] != "off" || req.Secrets["QITS_TRUST_ANCHORS"] != "PEM-ANCHOR" {
 		t.Fatalf("unexpected container request: %+v", req)

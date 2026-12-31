@@ -50,7 +50,7 @@ func TestAWorkersWorkspaceIsFilledWithoutTheToggle(t *testing.T) {
 	other := startedOnNodes(t, e)
 	puts := e.Nodes.WorkspacePuts()
 	wantDir := nodescontrol.Directory{Name: "work-ws-" + lt.Itoa(other.ID), Path: "/workspace"}
-	if len(e.Nodes.FillPuts()) != 1 || len(puts) != 2 || dirMount(t, puts[1].Request.Directories, "/workspace") != wantDir || len(puts[1].Request.Volumes) != 0 {
+	if len(e.Nodes.FillPuts()) != 1 || len(puts) != 2 || dirMount(t, puts[1].Request.Directories, "/workspace") != wantDir {
 		t.Fatalf("the workspace %d is filled too: %+v", other.ID, puts)
 	}
 }

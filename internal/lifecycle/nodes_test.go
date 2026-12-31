@@ -48,17 +48,6 @@ func startedOnNodes(t *testing.T, e *lt.Env) store.Workspace {
 	return row(t, e, w.ID)
 }
 
-func mount(t *testing.T, ms []nodescontrol.Mount, path string) nodescontrol.Mount {
-	t.Helper()
-	for _, m := range ms {
-		if m.Path == path {
-			return m
-		}
-	}
-	t.Fatalf("no mount at %s in %+v", path, ms)
-	return nodescontrol.Mount{}
-}
-
 // With no placement nodes, a start takes a lease as it always did, even with nodes-control there.
 func TestNoPlacementNodesKeepTheLease(t *testing.T) {
 	e := onNodes(t)
@@ -142,12 +131,6 @@ func TestAStartOnAListedNode(t *testing.T) {
 			t.Fatalf("%s is no secret: %v", k, slices.Collect(mapKeys(r.Secrets)))
 		}
 	}
-	if len(r.Volumes) != 0 {
-		t.Fatalf("volumes must be empty: %+v", r.Volumes)
-	}
-	if len(r.SharedVolumes) != 0 {
-		t.Fatalf("shared volumes must be empty: %+v", r.SharedVolumes)
-	}
 	if d := dirMount(t, r.Directories, "/workspace"); d != (nodescontrol.Directory{Name: "work-ws-" + lt.Itoa(w.ID), Path: "/workspace"}) {
 		t.Fatalf("workspace dir: %+v", d)
 	}
@@ -180,7 +163,7 @@ func TestAStartOnAListedNode(t *testing.T) {
 	}
 	prep := e.Nodes.PreparePuts()
 	if len(prep) != 1 || prep[0].Request.Node != lt.NodeLab || prep[0].Request.User != "1000" || prep[0].Request.Image != r.Image ||
-		prep[0].Request.Project != "qits" || prep[0].Request.Component != "qits-workspaces" || len(prep[0].Request.SharedVolumes) != 0 {
+		prep[0].Request.Project != "qits" || prep[0].Request.Component != "qits-workspaces" {
 		t.Fatalf("preparation: %+v", prep)
 	}
 	if d := dirMount(t, prep[0].Request.Directories, "/claude-home"); d != (nodescontrol.Directory{Name: "dot-claude", Path: "/claude-home"}) {

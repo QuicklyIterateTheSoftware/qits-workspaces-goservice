@@ -112,14 +112,6 @@ func Is(err error, code string) bool {
 	return ok && p.Code == code
 }
 
-// Mount is a volume in a request (ContainerMount).
-type Mount struct {
-	Name     string `json:"name"`
-	Path     string `json:"path"`
-	ReadOnly bool   `json:"readOnly,omitempty"`
-	Subpath  string `json:"subpath,omitempty"`
-}
-
 // Directory is a directory of the node in a request (ContainerDirectory): either a managed directory
 // named below /srv/<project>/<component>/<name> (Name, requiring Component on the request), or a
 // source path below /srv/<project> (Source). Mutually exclusive. nodes-control never deletes one.
@@ -170,8 +162,6 @@ type Request struct {
 	Restart        *Restart          `json:"restart,omitempty"`
 	Init           bool              `json:"init,omitempty"`
 	SharedMemoryMb int               `json:"sharedMemoryMb,omitempty"`
-	Volumes        []Mount           `json:"volumes,omitempty"`
-	SharedVolumes  []Mount           `json:"sharedVolumes,omitempty"`
 	Directories    []Directory       `json:"directories,omitempty"`
 	// Job: a short container, which may go past the allotment of the service while memory is free. Without it a
 	// container is permanent and never does (contract section 14.11). A nodes-control from before the allotments

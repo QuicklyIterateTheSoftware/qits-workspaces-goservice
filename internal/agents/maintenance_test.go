@@ -155,7 +155,7 @@ func TestAWorkspaceWhoseImageIsNotThereAfterAMaintenanceIsStartedAgainUntilItIs(
 			e.pass()
 			w := e.workspace(slot)
 			_, now, _ := l.Nodes.Container(w.ContainerID.String())
-			if *w.ContainerID != *was.ContainerID || deref(w.Node) != deref(was.Node) || !reflect.DeepEqual(now.Volumes, then.Volumes) || !reflect.DeepEqual(now.Directories, then.Directories) || w.RuntimeError != nil {
+			if *w.ContainerID != *was.ContainerID || deref(w.Node) != deref(was.Node) || !reflect.DeepEqual(now.Directories, then.Directories) || w.RuntimeError != nil {
 				t.Fatalf("not with its /workspace: %+v, was %+v", w, was)
 			}
 			if req := e.startRequest(id); len(e.daemon.starts()) != starts+1 || deref(req.SessionID) != "session-1" || !e.svc.IsStarted(uuid.MustParse(id)) {
@@ -267,7 +267,7 @@ func TestAWorkspaceIsStartedAgainThroughEveryKindOfFailure(t *testing.T) {
 			e.pass()
 			w := e.workspace(slot)
 			_, now, _ := l.Nodes.Container(w.ContainerID.String())
-			if *w.ContainerID != *was.ContainerID || deref(w.Node) != deref(was.Node) || !reflect.DeepEqual(now.Volumes, then.Volumes) ||
+			if *w.ContainerID != *was.ContainerID || deref(w.Node) != deref(was.Node) ||
 				!reflect.DeepEqual(now.Directories, then.Directories) || w.RuntimeError != nil {
 				t.Fatalf("not with its /workspace: %+v, was %+v", w, was)
 			}

@@ -79,7 +79,6 @@ func prepareRequest(node string) nodescontrol.Request {
 // inDirectory is a workspace container's request whose /workspace, mirror routes and session
 // subdirectories are /srv directories of its node (qits-5400, qits-5999).
 func inDirectory(r nodescontrol.Request, source string) nodescontrol.Request {
-	r.Volumes = nil
 	var dirs []nodescontrol.Directory
 	for _, d := range r.Directories {
 		if d.Path != "/workspace" {

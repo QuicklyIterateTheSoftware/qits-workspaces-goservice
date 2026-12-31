@@ -98,7 +98,6 @@ func hasWrapper(projects []workspacefill.Project, repo RepositoryWithProject) bo
 
 // mountDirectory replaces the request's /workspace mount by the filled directory.
 func mountDirectory(req *nodescontrol.Request, path string) {
-	req.Volumes = nil
 	dirs := slices.DeleteFunc(slices.Clone(req.Directories), func(d nodescontrol.Directory) bool { return d.Path == "/workspace" })
 	req.Directories = append([]nodescontrol.Directory{{Source: path, Path: "/workspace"}}, dirs...)
 }
