@@ -33,7 +33,7 @@ ARG WORKSPACE_IMAGE=registry.qits.${QITS_DOMAIN}/qits/workspace:2026.1231.92044
 # THE QITS CLI PIN (qits-6045): the image of its MCP service, which holds the static `qits`
 # binary at /work/qits, used by WS /workspaces/agent/{agentId}/tui (`qits agents open --web`).
 # qits-maintenance moves this pin automatically on every qits-platform-access-monorepo release.
-ARG QITS_CLI_IMAGE=registry.qits.${QITS_DOMAIN}/qits/qits-platform-access-mcp-service:2026.1231.83331
+ARG QITS_CLI_IMAGE=registry.qits.${QITS_DOMAIN}/qits/qits-platform-access-mcp-service:2026.1231.90538
 
 FROM ${QITS_CLI_IMAGE} AS qits-cli
 
