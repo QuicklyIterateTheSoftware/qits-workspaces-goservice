@@ -1239,6 +1239,31 @@ type AgentImage struct {
 	Path string `json:"path"`
 }
 
+// AgentImageEntry is the document's schema.
+type AgentImageEntry struct {
+	// The image's filename identifier (`<uuidv7>.(png|jpg)`).
+	ID string `json:"id"`
+	// The image's filename in the agent's container.
+	Filename string `json:"filename"`
+	// The image's MIME type (`image/png` or `image/jpeg`).
+	ContentType string `json:"contentType"`
+	// The image's size in bytes.
+	Size int64 `json:"size"`
+	// When the image was stored, in UTC.
+	CreatedAt time.Time `json:"createdAt"`
+	// The image's width in pixels, left out when unknown.
+	Width *int32 `json:"width,omitempty"`
+	// The image's height in pixels, left out when unknown.
+	Height *int32 `json:"height,omitempty"`
+	// The image's absolute path in the agent's container.
+	Path string `json:"path"`
+}
+
+// AgentImageList is the document's schema.
+type AgentImageList struct {
+	Images []AgentImageEntry `json:"images"`
+}
+
 // AgentKind is the document's schema.
 type AgentKind struct{ isAgentKind string }
 

@@ -30,7 +30,8 @@ const (
 	kindLog                  // log: any command's log, on a live workspace
 	kindWorktree             // files[/…], detection, component-map: the agent's worktree
 	kindRefine               // prompt-refinements: the container's harness rewrites a draft
-	kindImage                // POST images: a person pastes an image into the agent's terminal
+	kindImage                // GET, POST images: list or paste an image for the agent
+	kindImageItem            // GET images/<id>: read one stored image of the agent
 )
 
 func (k kind) webSocket() bool    { return k == kindTerminal || k == kindTUI || k == kindChat || k == kindAudio }
@@ -60,6 +61,12 @@ func targetOf(rest string, upgrade bool) (kind, bool) {
 	if !upgrade && strings.HasPrefix(rest, "files/") && cleanSegments(rest) {
 		return kindWorktree, true
 	}
+	if !upgrade && strings.HasPrefix(rest, "images/") {
+		id := strings.TrimPrefix(rest, "images/")
+		if !strings.Contains(id, "/") && cleanSegments(rest) {
+			return kindImageItem, true
+		}
+	}
 	return 0, false
 }
 
@@ -84,7 +91,8 @@ func cleanSegments(escaped string) bool {
 //   - log: commands/<command>/log, any command of the agent
 //   - files[/…], detection, component-map: agent-worktrees/<agent>/…
 //   - prompt-refinements: prompt-refinements
-//   - POST images: agent-worktrees/<agent>/images, for those who may open the terminal
+//   - GET, POST images; GET images/<id>: agent-worktrees/<agent>/images[/<id>]
+//     (POST for those who may open the terminal; GET also for the desk on platform agents)
 //
 // qits:system, qits:admin and qits:admin-agent reach every agent. A qits:agent caller reaches its
 // own agent (its subject is the agent's token subject). qits:desk and qits:desk-admin read the
@@ -105,8 +113,13 @@ func (p *Proxies) Agent() http.Handler {
 			respond(w, http.StatusNotFound, msgNoRoute)
 			return
 		}
-		if k == kindImage && r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
+		if k == kindImage && r.Method != http.MethodGet && r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodGet+", "+http.MethodPost)
+			respond(w, http.StatusMethodNotAllowed, msgMethod)
+			return
+		}
+		if k == kindImageItem && r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
 			respond(w, http.StatusMethodNotAllowed, msgMethod)
 			return
 		}
@@ -178,7 +191,7 @@ func (p *Proxies) place(w http.ResponseWriter, r *http.Request, agent store.Agen
 		return
 	}
 	if (k.needsRunning() && !running) ||
-		(k != kindWorktree && k != kindImage && k != kindRefine && agent.CommandID == nil) {
+		(k != kindWorktree && k != kindImage && k != kindImageItem && k != kindRefine && agent.CommandID == nil) {
 		notRunning(w, agent)
 		return
 	}
@@ -201,7 +214,7 @@ func (p *Proxies) place(w http.ResponseWriter, r *http.Request, agent store.Agen
 		path = base + "audio/agent-worktrees/" + agent.ID.String()
 	case kindLog:
 		path = base + "commands/" + command + "/log"
-	case kindWorktree, kindImage:
+	case kindWorktree, kindImage, kindImageItem:
 		path = base + "agent-worktrees/" + agent.ID.String() + "/" + sub
 	case kindRefine:
 		path = base + "prompt-refinements"

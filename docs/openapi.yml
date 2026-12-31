@@ -1054,6 +1054,47 @@ components:
           type: string
           pattern: "^/[A-Za-z0-9/._-]+$"
           description: The image's absolute path in the agent's container.
+    AgentImageEntry:
+      type: object
+      required: [id, filename, contentType, size, createdAt, path]
+      properties:
+        id:
+          type: string
+          description: The image's filename identifier (`<uuidv7>.(png|jpg)`).
+        filename:
+          type: string
+          description: The image's filename in the agent's container.
+        contentType:
+          type: string
+          description: The image's MIME type (`image/png` or `image/jpeg`).
+        size:
+          type: integer
+          format: int64
+          description: The image's size in bytes.
+        createdAt:
+          type: string
+          format: date-time
+          description: When the image was stored, in UTC.
+        width:
+          type: integer
+          format: int32
+          description: The image's width in pixels, left out when unknown.
+        height:
+          type: integer
+          format: int32
+          description: The image's height in pixels, left out when unknown.
+        path:
+          type: string
+          pattern: "^/[A-Za-z0-9/._-]+$"
+          description: The image's absolute path in the agent's container.
+    AgentImageList:
+      type: object
+      required: [images]
+      properties:
+        images:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentImageEntry"
     AgentKind:
       type: string
       enum:
@@ -8821,6 +8862,81 @@ paths:
         - qits:desk
         - qits:agent
   /workspaces/agent/{agentId}/images:
+    get:
+      summary: List images stored for the agent
+      description: |
+        The daemon of the agent's slot lists the images stored for the agent, newest first. Returns
+        an empty list when no images have been stored.
+
+        A daemon from before this operation answers `404` with the message `No such endpoint` and no
+        `code`, or `405` when it only accepts `POST`.
+      operationId: listAgentImages
+      x-qits-in-subtree: "the agent proxy hands it on to the workspace's daemon"
+      parameters:
+      - name: agentId
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: The stored images, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentImageList"
+        "403":
+          description: A `qits:agent` caller that is not this agent, or for an ad-hoc agent anyone but its
+            leader, the platform and the agent itself.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such agent, the daemon has not started it, or the daemon is older than this operation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "405":
+          description: Method not allowed, or the daemon is older than this operation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: The agent waits for a slot; it has no daemon to ask.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: The container cannot be reached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: The daemon is not connected, or its coding agents are not ready yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Proxy
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+        - qits:agent
     post:
       summary: Store an image that a person pastes into the agent's terminal
       description: |
@@ -8906,6 +9022,86 @@ paths:
         - qits:admin
         - qits:admin-agent
         - qits:system
+        - qits:agent
+  /workspaces/agent/{agentId}/images/{imageId}:
+    get:
+      summary: Read one image stored for the agent
+      description: |
+        The daemon of the agent's slot streams the stored PNG or JPEG bytes with
+        `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`.
+      operationId: getAgentImage
+      x-qits-in-subtree: "the agent proxy hands it on to the workspace's daemon"
+      x-qits-raw: "an image"
+      parameters:
+      - name: agentId
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: imageId
+        description: "The image's filename identifier (`<uuidv7>.(png|jpg)`)."
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: The stored PNG or JPEG bytes.
+          content:
+            image/png: {}
+            image/jpeg: {}
+        "403":
+          description: A `qits:agent` caller that is not this agent, or for an ad-hoc agent anyone but its
+            leader, the platform and the agent itself.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such agent, no such image, the daemon has not started the agent, or the daemon is
+            older than this operation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "405":
+          description: Method not allowed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: The agent waits for a slot; it has no daemon to ask.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: The container cannot be reached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: The daemon is not connected, or its coding agents are not ready yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Proxy
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
         - qits:agent
   /workspaces/agent/{agentId}/files:
     get:

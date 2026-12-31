@@ -171,6 +171,7 @@ func (f *fixture) api(workspaceID int64) http.Handler {
 
 type answer struct {
 	status int
+	header http.Header
 	body   string
 	echo   map[string]string
 }
@@ -187,7 +188,7 @@ func (f *fixture) do(method, path, bearer string, body string) answer {
 	}
 	defer res.Body.Close()
 	b, _ := io.ReadAll(res.Body)
-	a := answer{status: res.StatusCode, body: string(b)}
+	a := answer{status: res.StatusCode, header: res.Header, body: string(b)}
 	_ = json.Unmarshal(b, &a.echo)
 	return a
 }

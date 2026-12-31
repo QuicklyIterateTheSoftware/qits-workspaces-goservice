@@ -2103,6 +2103,20 @@
             "numbers": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "listAgentImages",
+          "method": "GET",
+          "path": "/workspaces/agent/{agentId}/images",
+          "status": 409,
+          "file": "an-agent-waiting-for-a-workspace-slot/listAgentImages.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -2976,6 +2990,20 @@
             "numbers": [],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "listAgentImages",
+          "method": "GET",
+          "path": "/workspaces/agent/{agentId}/images",
+          "status": 404,
+          "file": "no-agent-with-that-id/listAgentImages.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -3321,6 +3349,20 @@
             "strings": [
               "$.path"
             ],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listAgentImages",
+          "method": "GET",
+          "path": "/workspaces/agent/{agentId}/images",
+          "status": 200,
+          "file": "a-workspace-slot-with-its-daemon-connected/listAgentImages.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
             "numbers": [],
             "listFilteredTo": null
           }

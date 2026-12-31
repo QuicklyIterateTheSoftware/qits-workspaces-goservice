@@ -94,9 +94,18 @@ func recordedDaemon(t testing.TB, row int64) http.Handler {
 			t.Fatalf("the daemon's golden masters have no state %q", name)
 		}
 	}
+	// The daemon's golden masters in go.mod may be from before its GET images route (qits-6094).
+	// Prefer any recording from daemongoldenmasters once bumped, else answer the empty list.
+	listImages := fmt.Sprintf("GET /workspaces/container/%d/agent-worktrees/%s/images", row, agentActive)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec, ok := recorded[r.Method+" "+r.URL.RequestURI()]
 		body, _ := io.ReadAll(r.Body)
+		if !ok && r.Method+" "+r.URL.RequestURI() == listImages && len(body) == 0 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, `{"images":[]}`)
+			return
+		}
 		if !ok || !sameJSON(rec.body, body) {
 			http.Error(w, fmt.Sprintf(`{"message":"the daemon records no %s %s with this body"}`, r.Method, r.URL.Path), http.StatusNotFound)
 			return
