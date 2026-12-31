@@ -154,7 +154,7 @@ func slotOf(a store.AgentWorktree, w *store.Workspace) string {
 		return apigen.AgentSlotNone.String()
 	case w.RuntimeStatus == apigen.WorkspaceRuntimeStatusQueued.String():
 		return apigen.AgentSlotQueued.String()
-	case w.LeaseID != nil && (w.TargetID != nil || w.Adhoc), placedOnNodes(w):
+	case w.LeaseID != nil && w.Adhoc, placedOnNodes(w):
 		return apigen.AgentSlotHeld.String()
 	}
 	return apigen.AgentSlotNone.String()

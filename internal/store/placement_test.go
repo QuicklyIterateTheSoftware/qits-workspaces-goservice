@@ -78,7 +78,7 @@ func TestWorkspaceContainerQueries(t *testing.T) {
 	if n, err := q.RecordLease(ctx, store.RecordLeaseParams{ID: w.ID, LeaseID: uuid.New(), TokenID: token}); err != nil || n != 0 {
 		t.Fatalf("a row with a container took a lease: %d %v", n, err)
 	}
-	// The container goes: the row may take a lease, and is placed on leases then.
+	// Even once the container is gone, a non-adhoc row never takes a lease; only an ad-hoc row does.
 	got.ContainerID, got.Node, got.ContainerGeneration = nil, nil, nil
 	got.RuntimeStatus = apigen.WorkspaceRuntimeStatusStopped.String()
 	_, err = q.UpdateWorkspace(ctx, fullUpdate(got))
@@ -86,13 +86,21 @@ func TestWorkspaceContainerQueries(t *testing.T) {
 	if n, err := q.RecordDaemonConnected(ctx, w.ID); err != nil || n != 0 {
 		t.Fatalf("a row that is not PROVISIONING took a connection: %d %v", n, err)
 	}
-	if n, err := q.RecordLease(ctx, store.RecordLeaseParams{ID: w.ID, LeaseID: uuid.New(), TokenID: token}); err != nil || n != 1 {
-		t.Fatalf("lease: %d %v", n, err)
+	if n, err := q.RecordLease(ctx, store.RecordLeaseParams{ID: w.ID, LeaseID: uuid.New(), TokenID: token}); err != nil || n != 0 {
+		t.Fatalf("a non-adhoc row took a lease: %d %v", n, err)
 	}
-	got, err = q.GetWorkspace(ctx, w.ID)
-	must(t, "get", err)
+	adhoc, err := q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: "r1", Leader: "leader-1"})
+	must(t, "insert adhoc", err)
+	adhoc.CommissionedTokenID = &token
+	_, err = q.UpdateWorkspace(ctx, fullUpdate(adhoc))
+	must(t, "adhoc token", err)
+	if n, err := q.RecordLease(ctx, store.RecordLeaseParams{ID: adhoc.ID, LeaseID: uuid.New(), TokenID: token}); err != nil || n != 1 {
+		t.Fatalf("adhoc lease: %d %v", n, err)
+	}
+	got, err = q.GetWorkspace(ctx, adhoc.ID)
+	must(t, "get adhoc", err)
 	if deref(got.Home) != "lease" {
-		t.Fatalf("a row with a lease is placed on %v", got.Home)
+		t.Fatalf("an ad-hoc row with a lease is placed on %v", got.Home)
 	}
 	if _, err := pool.Exec(ctx, "update workspace set placement = 'moon' where id = $1", w.ID); err == nil {
 		t.Fatal("a placement that is none was taken")

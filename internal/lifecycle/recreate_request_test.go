@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -34,8 +34,8 @@ func notAsked(t *testing.T, e *lt.Env, id int64) {
 func TestAnAgentsRecreateOfItsOwnWorkspaceIsRecorded(t *testing.T) {
 	for name, busy := range map[string]bool{"in its turn": true, "reads as idle": false} {
 		t.Run(name, func(t *testing.T) {
-			e := lt.New(t, "")
-			w, l := started(t, e)
+			e := onNodes(t, lt.NodeNas)
+			w := startedOnNodes(t, e)
 			desk, subject := e.ProjectAgent(t, w.ID, "desk")
 			builder, _ := e.ProjectAgent(t, w.ID, "ui-builder")
 			check := lifecycle.CleanupCheck{Clean: true, Busy: busy}
@@ -54,15 +54,16 @@ func TestAnAgentsRecreateOfItsOwnWorkspaceIsRecorded(t *testing.T) {
 			}
 			got := row(t, e, w.ID)
 			if got.RecreateRequestedAt == nil || !got.RecreateRequestedAt.Equal(*first.RequestedAt) || str(got.RecreateRequestedBy) != "the desk" ||
-				got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || got.LeaseID == nil || got.LeaseID.String() != l.ID {
+				got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || got.ContainerID == nil || *got.ContainerID != *w.ContainerID {
 				t.Fatalf("row: %+v", got)
 			}
 			if shown, err := e.Service.Get(ctx, w.ID); err != nil || shown.RecreateRequestedAt == nil || !shown.RecreateRequestedAt.Equal(*first.RequestedAt) {
 				t.Fatalf("shown: %+v %v", shown, err)
 			}
-			e.System.Snapshot(func(s *lt.System) {
-				if len(s.Ends) != 0 || len(s.Purged) != 0 || len(s.Created) != 1 {
-					t.Fatalf("ended %v, purged %v, created %d", s.Ends, s.Purged, len(s.Created))
+			puts := len(e.Nodes.WorkspacePuts())
+			e.Nodes.Snapshot(func(n *lt.NodesControl) {
+				if len(n.Stops) != 0 || slices.Contains(n.GiveUps, w.ContainerID.String()) || puts != 1 {
+					t.Fatalf("stops %v, give-ups %v, puts %d", n.Stops, n.GiveUps, puts)
 				}
 			})
 		})
@@ -70,8 +71,8 @@ func TestAnAgentsRecreateOfItsOwnWorkspaceIsRecorded(t *testing.T) {
 }
 
 func TestAnAgentsRecreateOfItsOwnWorkspaceStillGuardsTheWork(t *testing.T) {
-	e := lt.New(t, "")
-	w, _ := started(t, e)
+	e := onNodes(t, lt.NodeNas)
+	w := startedOnNodes(t, e)
 	desk, subject := e.ProjectAgent(t, w.ID, "desk")
 	builder, _ := e.ProjectAgent(t, w.ID, "ui-builder")
 	// Busy as well: the work is what counts.
@@ -89,8 +90,8 @@ func TestAnAgentsRecreateOfItsOwnWorkspaceStillGuardsTheWork(t *testing.T) {
 
 // Everybody else is refused at once while an agent there is busy.
 func TestARecreateFromOutsideIsRefusedWhileAnAgentIsBusy(t *testing.T) {
-	e := lt.New(t, "")
-	w, l := started(t, e)
+	e := onNodes(t, lt.NodeNas)
+	w := startedOnNodes(t, e)
 	desk, _ := e.ProjectAgent(t, w.ID, "desk")
 	_, elsewhere := e.ProjectAgent(t, slot(t, e).ID, "desk-of-another")
 	// Placed there, but the scheduler carries out only what a project's agent asks for.
@@ -106,9 +107,11 @@ func TestARecreateFromOutsideIsRefusedWhileAnAgentIsBusy(t *testing.T) {
 		}
 	}
 	notAsked(t, e, w.ID)
-	if ends := e.System.EndsOf(l.ID); len(ends) != 0 {
-		t.Fatalf("ends %v", ends)
-	}
+	e.Nodes.Snapshot(func(n *lt.NodesControl) {
+		if len(n.Stops) != 0 || slices.Contains(n.GiveUps, w.ContainerID.String()) {
+			t.Fatalf("stops %v, give-ups %v", n.Stops, n.GiveUps)
+		}
+	})
 	// At rest, the old path serves the work item's agent at once.
 	answers(e, nil)
 	if done, err := e.Service.Recreate(ctx, w.ID, "tok-worker", "worker"); err != nil || done.ProcessID == "" || done.RequestedAt != nil {
@@ -117,8 +120,8 @@ func TestARecreateFromOutsideIsRefusedWhileAnAgentIsBusy(t *testing.T) {
 }
 
 func TestTheRefusalSaysWhatRuns(t *testing.T) {
-	e := lt.New(t, "")
-	w, _ := started(t, e)
+	e := onNodes(t, lt.NodeNas)
+	w := startedOnNodes(t, e)
 	checks, works := map[uuid.UUID]lifecycle.CleanupCheck{}, map[uuid.UUID]lifecycle.Work{}
 	for name, work := range map[string]lifecycle.Work{"desk": lifecycle.WorkTurn, "ui-builder": lifecycle.WorkBackground, "mole": lifecycle.WorkUnknown} {
 		id, _ := e.ProjectAgent(t, w.ID, name)
@@ -143,40 +146,44 @@ func TestTheRefusalSaysWhatRuns(t *testing.T) {
 
 // Whatever ends the container clears the request, with the row it writes: it is carried out once.
 func TestARequestedRecreateGoesWithTheContainer(t *testing.T) {
-	leaseIs := func(state leases.LeaseState) func(*lt.Env, int64) error {
-		return func(e *lt.Env, _ int64) error {
-			e.System.Set(e.System.Last().ID, state)
-			e.Service.ReconcileLeases(ctx)
+	containerIs := func(state string) func(*lt.Env, store.Workspace) error {
+		return func(e *lt.Env, w store.Workspace) error {
+			e.Nodes.Set(w.ContainerID.String(), func(c *nodescontrol.Container) { c.State = state })
+			e.Service.ReconcileContainers(ctx)
 			return nil
 		}
 	}
-	for name, end := range map[string]func(e *lt.Env, id int64) error{
-		"stop":     func(e *lt.Env, id int64) error { return e.Service.Stop(ctx, id, "alice") },
-		"delete":   func(e *lt.Env, id int64) error { return e.Service.Delete(ctx, id, "alice") },
-		"recreate": func(e *lt.Env, id int64) error { _, err := e.Service.Recreate(ctx, id, "", "alice"); return err },
-		"discard":  func(e *lt.Env, id int64) error { return e.Service.Discard(ctx, id, "") },
-		"exited":   leaseIs(leases.StateExited),
-		"failed":   leaseIs(leases.StateFailed),
-		"ended":    leaseIs(leases.StateEnded),
+	for name, end := range map[string]func(e *lt.Env, w store.Workspace) error{
+		"stop":   func(e *lt.Env, w store.Workspace) error { return e.Service.Stop(ctx, w.ID, "alice") },
+		"delete": func(e *lt.Env, w store.Workspace) error { return e.Service.Delete(ctx, w.ID, "alice") },
+		"recreate": func(e *lt.Env, w store.Workspace) error {
+			_, err := e.Service.Recreate(ctx, w.ID, "", "alice")
+			return err
+		},
+		"discard": func(e *lt.Env, w store.Workspace) error { return e.Service.Discard(ctx, w.ID, "") },
+		"exited":  containerIs(nodescontrol.StateExited),
+		"failed":  containerIs(nodescontrol.StateFailed),
+		"forgotten": func(e *lt.Env, w store.Workspace) error {
+			e.Nodes.Forget(w.ContainerID.String())
+			e.Service.ReconcileContainers(ctx)
+			return nil
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := lt.New(t, "")
-			w, _ := started(t, e)
+			e := onNodes(t, lt.NodeNas)
+			w := startedOnNodes(t, e)
 			_, subject := e.ProjectAgent(t, w.ID, "desk")
-			if name == "stop" {
-				e.System.Ending = -1 // only the stop's own write counts
-			}
 			if _, err := e.Service.Recreate(ctx, w.ID, subject, "desk"); err != nil {
 				t.Fatal(err)
 			}
-			if err := end(e, w.ID); err != nil {
+			if err := end(e, w); err != nil {
 				t.Fatal(err)
 			}
 			notAsked(t, e, w.ID)
 		})
 	}
-	t.Run("a stop of a row with no lease", func(t *testing.T) {
-		e := lt.New(t, "")
+	t.Run("a stop of a row with no container", func(t *testing.T) {
+		e := onNodes(t, lt.NodeNas)
 		w := slot(t, e)
 		w.RuntimeStatus, w.RecreateRequestedAt = apigen.WorkspaceRuntimeStatusRunning.String(), new(time.Time)
 		e.Row(t, w)
@@ -189,41 +196,43 @@ func TestARequestedRecreateGoesWithTheContainer(t *testing.T) {
 
 // A stop that fails and every other write of the row keep the request.
 func TestARequestedRecreateOutlivesOtherWrites(t *testing.T) {
-	e := lt.New(t, "")
-	w, l := started(t, e)
+	e := onNodes(t, lt.NodeNas)
+	w := startedOnNodes(t, e)
 	_, subject := e.ProjectAgent(t, w.ID, "desk")
 	done, err := e.Service.Recreate(ctx, w.ID, subject, "desk")
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.System.Misroute(true)
+	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Away = true })
 	if err := e.Service.Stop(ctx, w.ID, "alice"); err == nil {
 		t.Fatal("the stop did not fail")
 	}
-	e.System.Misroute(false)
-	kills := int64(2)
-	e.System.Set(l.ID, leases.StateRunning, func(l *leases.Lease) { l.OOMKills = &kills })
-	e.Service.ReconcileLeases(ctx)
-	if _, err := q(e).UpdateWorkspaceNarrative(ctx, store.UpdateWorkspaceNarrativeParams{ID: w.ID, Preamble: &l.ID}); err != nil {
+	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Away = false })
+	e.Nodes.Set(w.ContainerID.String(), func(c *nodescontrol.Container) { c.OutOfMemory = true })
+	e.Service.ReconcileContainers(ctx)
+	cid := w.ContainerID.String()
+	if _, err := q(e).UpdateWorkspaceNarrative(ctx, store.UpdateWorkspaceNarrativeParams{ID: w.ID, Preamble: &cid}); err != nil {
 		t.Fatal(err)
 	}
 	got := row(t, e, w.ID)
-	if got.OomKills == nil || *got.OomKills != kills {
-		t.Fatalf("the lease was not observed: %+v", got)
+	if got.OomKills == nil || *got.OomKills != 1 {
+		t.Fatalf("the OOM was not observed: %+v", got)
 	}
 	if got.RecreateRequestedAt == nil || !got.RecreateRequestedAt.Equal(*done.RequestedAt) || str(got.RecreateRequestedBy) != "desk" {
 		t.Fatalf("row: %+v", got)
 	}
-	if ends := e.System.EndsOf(l.ID); !slices.Equal(ends, nil) {
-		t.Fatalf("ends %v", ends)
-	}
+	e.Nodes.Snapshot(func(n *lt.NodesControl) {
+		if len(n.Stops) != 0 {
+			t.Fatalf("stops %v", n.Stops)
+		}
+	})
 }
 
 // A recreate from outside deletes all of the workspace, so work in its base clones and in the directories of agents that
 // this service forgot refuses it too, once, however many agents are there (qits-5499).
 func TestARecreateLooksForWorkInTheWholeWorkspace(t *testing.T) {
-	e := lt.New(t, "")
-	w, _ := started(t, e)
+	e := onNodes(t, lt.NodeNas)
+	w := startedOnNodes(t, e)
 	desk, subject := e.ProjectAgent(t, w.ID, "desk")
 	builder, _ := e.ProjectAgent(t, w.ID, "ui-builder")
 	whole := func(c lifecycle.CleanupCheck) { // either of them can be asked first
@@ -258,8 +267,8 @@ func TestARecreateLooksForWorkInTheWholeWorkspace(t *testing.T) {
 
 // A daemon from before the parameter answers as ever; the log says what nobody looked at.
 func TestARecreateWithAnOlderDaemonIsServedAndSaidInTheLog(t *testing.T) {
-	e := lt.New(t, "")
-	w, _ := started(t, e)
+	e := onNodes(t, lt.NodeNas)
+	w := startedOnNodes(t, e)
 	e.ProjectAgent(t, w.ID, "desk")
 	e.ProjectAgent(t, w.ID, "ui-builder")
 	log := logging(e)

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api/apitest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
@@ -78,7 +77,7 @@ func (s *server) do(t *testing.T, method, path, bearer string, body []byte) (int
 
 // slot is the Java fixture's slot: row 1, ws-contract, of the fixture's
 // repository.
-func (s *server) slot(t *testing.T, runtime string, lease, target *uuid.UUID) store.Workspace {
+func (s *server) slot(t *testing.T, runtime string, lease, _ *uuid.UUID) store.Workspace {
 	t.Helper()
 	w, err := store.New(s.env.Service.DB).InsertSlot(t.Context(), store.InsertSlotParams{RepositoryID: lt.RepoID})
 	if err != nil {
@@ -87,7 +86,7 @@ func (s *server) slot(t *testing.T, runtime string, lease, target *uuid.UUID) st
 	if w.ID != 1 {
 		t.Fatalf("the slot is row %d", w.ID)
 	}
-	w.WorkspaceID, w.RuntimeStatus, w.LeaseID, w.TargetID = "ws-contract", runtime, lease, target
+	w.WorkspaceID, w.RuntimeStatus, w.LeaseID = "ws-contract", runtime, lease
 	s.env.Row(t, w)
 	return w
 }
@@ -296,21 +295,16 @@ func TestTheSameMachine(t *testing.T) {
 	}
 }
 
-// The desk's capacity (qits-5341): qits-system's service token and every reader may read it; a
-// placement node is a row of its own, with its free memory; qits-system away without placement nodes
-// is 503 CAPACITY_UNKNOWN.
+// The desk's capacity (qits-5341, qits-5398): every reader may read it; a placement node is a row
+// of its own with its free memory; nodes-control away is 503 CAPACITY_UNKNOWN.
 func TestTheWorkspaceCapacity(t *testing.T) {
 	s := start(t, "")
-	s.env.WithNodes(t)
 	s.env.PlaceOn(t, lt.NodeNas)
-	s.env.System.Capacity = leases.Capacity{Held: 2, Queued: 1, Grantable: 3, Targets: []leases.TargetCapacity{
-		{Name: lt.NodeLab, Held: 1, Grantable: 2}, {Name: lt.NodeNas, Held: 1, Grantable: 1, Detail: ""}}}
 	const path = "/workspaces/api/capacity"
 	for _, role := range []string{api.System, api.Agent, api.Desk, api.Admin} {
 		code, body := s.do(t, http.MethodGet, path, s.idp.Mint(t, role), nil)
-		want := `{"slotType":"WORKSPACE","memoryMb":6144,"grantable":2,"held":2,"queued":1,"targets":[` +
-			`{"name":"lab","home":"lease","held":1,"grantable":2,"freeMb":null,"releaseReserveMb":null,"partitionMb":null,"detail":"not used for new workspaces while placement nodes are listed"},` +
-			`{"name":"nas","home":"node","held":1,"grantable":2,"freeMb":16384,"releaseReserveMb":null,"partitionMb":null,"detail":""}]}`
+		want := `{"slotType":"WORKSPACE","memoryMb":6144,"grantable":2,"held":0,"queued":0,"targets":[` +
+			`{"name":"nas","home":"node","held":0,"grantable":2,"freeMb":16384,"releaseReserveMb":null,"partitionMb":null,"detail":""}]}`
 		if code != http.StatusOK || strings.TrimSpace(string(body)) != want {
 			t.Fatalf("%s: %d %s", role, code, body)
 		}
@@ -318,10 +312,9 @@ func TestTheWorkspaceCapacity(t *testing.T) {
 	if code, _ := s.do(t, http.MethodGet, path, "", nil); code != http.StatusUnauthorized {
 		t.Fatalf("no bearer: %d", code)
 	}
-	s.env.PlaceOn(t)
-	s.env.System.RefuseCapacity = true
+	s.env.Nodes.Snapshot(func(n *lt.NodesControl) { n.Away = true })
 	if code, body := s.do(t, http.MethodGet, path, s.bearer, nil); code != http.StatusServiceUnavailable || !strings.Contains(string(body), "CAPACITY_UNKNOWN") {
-		t.Fatalf("qits-system away: %d %s", code, body)
+		t.Fatalf("nodes-control away: %d %s", code, body)
 	}
 }
 

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -48,30 +47,26 @@ func startedOnNodes(t *testing.T, e *lt.Env) store.Workspace {
 	return row(t, e, w.ID)
 }
 
-// With no placement nodes, a start takes a lease as it always did, even with nodes-control there.
-func TestNoPlacementNodesKeepTheLease(t *testing.T) {
+// With no placement nodes, a start is refused with CodeNoSpace: non-adhoc workspaces never take a lease.
+func TestNoPlacementNodesRefusesStart(t *testing.T) {
 	e := onNodes(t)
 	w := slot(t, e)
-	if _, err := e.Service.Start(ctx, w.ID); err != nil {
-		t.Fatal(err)
-	}
-	if e.System.Last().ID == "" {
-		t.Fatal("no lease was asked for")
+	_, err := e.Service.Start(ctx, w.ID)
+	r := refusal(t, err, http.StatusConflict, lifecycle.CodeNoSpace)
+	if !strings.Contains(r.Message, "no node is listed for workspaces") {
+		t.Fatalf("refusal: %v", r)
 	}
 	if len(e.Nodes.WorkspacePuts()) != 0 || len(e.Nodes.PreparePuts()) != 0 {
 		t.Fatal("nodes-control was asked for a container")
 	}
 	got := row(t, e, w.ID)
-	if got.LeaseID == nil || str(got.Home) != "lease" || got.ContainerID != nil {
-		t.Fatalf("row: home %s lease %v container %v", str(got.Home), got.LeaseID, got.ContainerID)
-	}
-	if e.Service.PlacesOnNodes(ctx) {
-		t.Fatal("places on nodes without placement nodes")
+	if got.LeaseID != nil || got.Node != nil || got.Home != nil || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() {
+		t.Fatalf("row: home %s lease %v node %s status %s", str(got.Home), got.LeaseID, str(got.Node), got.RuntimeStatus)
 	}
 }
 
 // With placement nodes listed, an ad-hoc workspace still gets the lease kept here: it asks
-// nodes-control and qits-system for nothing, and takes no part in the capacity.
+// nodes-control for nothing, and takes no part in the capacity.
 func TestAnAdhocWorkspaceIsNeverPlacedOnANode(t *testing.T) {
 	e := onNodes(t, lt.NodeLab)
 	before, err := e.Service.Capacity(ctx)
@@ -95,8 +90,8 @@ func TestAnAdhocWorkspaceIsNeverPlacedOnANode(t *testing.T) {
 	if err := e.Service.StopAdhoc(ctx, w.ID, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.Nodes.WorkspacePuts()) != 0 || len(e.Nodes.PreparePuts()) != 0 || e.System.Last().ID != "" {
-		t.Fatal("nodes-control or qits-system was asked for an ad-hoc workspace")
+	if len(e.Nodes.WorkspacePuts()) != 0 || len(e.Nodes.PreparePuts()) != 0 {
+		t.Fatal("nodes-control was asked for an ad-hoc workspace")
 	}
 }
 
@@ -105,9 +100,6 @@ func TestAnAdhocWorkspaceIsNeverPlacedOnANode(t *testing.T) {
 func TestAStartOnAListedNode(t *testing.T) {
 	e := onNodes(t, lt.NodeLab)
 	w := startedOnNodes(t, e)
-	if e.System.Last().ID != "" {
-		t.Fatal("a lease was asked for")
-	}
 	if str(w.Home) != "nodes" || str(w.Node) != lt.NodeLab || w.ContainerID == nil || w.ContainerGeneration == nil {
 		t.Fatalf("row: home %s node %s container %v", str(w.Home), str(w.Node), w.ContainerID)
 	}
@@ -185,11 +177,8 @@ func TestAStartOnAListedNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dto.Node != lt.NodeLab || dto.Home != apigen.WorkspaceHomeNodes {
-		t.Fatalf("dto: node %q home %v", dto.Node, dto.Home)
-	}
-	if !e.Service.PlacesOnNodes(ctx) {
-		t.Fatal("does not place on nodes")
+	if dto.Node != lt.NodeLab || dto.TargetName != lt.NodeLab || dto.Home != apigen.WorkspaceHomeNodes {
+		t.Fatalf("dto: node %q targetName %q home %v", dto.Node, dto.TargetName, dto.Home)
 	}
 }
 
@@ -256,9 +245,6 @@ func TestNoSpaceOnAnyNode(t *testing.T) {
 	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || str(got.RuntimeError) != r.Message ||
 		got.QueuedAt != nil || got.LeaseID != nil || got.Node != nil || got.CommissionedTokenID != nil {
 		t.Fatalf("row: %s %s queued %v node %s", got.RuntimeStatus, str(got.RuntimeError), got.QueuedAt, str(got.Node))
-	}
-	if e.System.Last().ID != "" {
-		t.Fatal("a lease was asked for")
 	}
 	// The next try, once a node has the memory, starts it.
 	delete(e.Nodes.NoSpace, lt.NodeNas)
@@ -359,27 +345,18 @@ func TestDeleteAndDiscardGiveThePlacementUp(t *testing.T) {
 		e.Nodes.Snapshot(func(n *lt.NodesControl) { ok = slices.Contains(n.GiveUps, v.ContainerID.String()) })
 		return ok
 	})
-	e.System.Snapshot(func(s *lt.System) {
-		if len(s.Purged) != 0 {
-			t.Fatalf("purged %v", s.Purged)
-		}
-	})
 }
 
-// Emptying the list sends new workspaces back to leases; a row placed on a node stays there.
-func TestEmptyingTheListSendsNewWorkspacesToLeases(t *testing.T) {
+// Emptying the list refuses new workspaces; a row placed on a node stays there.
+func TestEmptyingTheListRefusesNewWorkspacesWhilePlacedOneStays(t *testing.T) {
 	e := onNodes(t, lt.NodeLab)
 	placed := startedOnNodes(t, e)
 	e.PlaceOn(t)
-	if e.Service.PlacesOnNodes(ctx) {
-		t.Fatal("still places on nodes")
-	}
 	w := slot(t, e)
-	if _, err := e.Service.Start(ctx, w.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got := row(t, e, w.ID); got.LeaseID == nil || got.ContainerID != nil {
-		t.Fatalf("a new workspace: lease %v container %v", got.LeaseID, got.ContainerID)
+	_, err := e.Service.Start(ctx, w.ID)
+	refusal(t, err, http.StatusConflict, lifecycle.CodeNoSpace)
+	if got := row(t, e, w.ID); got.LeaseID != nil || got.Node != nil || got.Home != nil {
+		t.Fatalf("a new workspace: lease %v node %s home %s", got.LeaseID, str(got.Node), str(got.Home))
 	}
 	if err := e.Service.Stop(ctx, placed.ID, "alice"); err != nil {
 		t.Fatal(err)
@@ -549,12 +526,8 @@ func TestAnOutOfMemoryIsToldOnceAcrossRestarts(t *testing.T) {
 	}
 
 	// A restart: a new Service over the same database and the same fakes.
-	client, err := leases.New(leases.Options{URL: e.System.URL, Client: &http.Client{Timeout: 10 * time.Second}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	restarted := lifecycle.New(&lifecycle.Service{
-		Settings: lt.Settings(), DB: e.Service.DB, Leases: client, Tokens: e.Tokens, Repositories: e.Repos,
+		Settings: lt.Settings(), DB: e.Service.DB, Tokens: e.Tokens, Repositories: e.Repos,
 		Registry: e.Daemons, AgentDaemons: e.Daemons, Agents: e.Agents, Bus: e.Bus, Containers: e.Service.Containers,
 	})
 	bg, cancel := context.WithCancel(context.Background())
@@ -576,15 +549,13 @@ func TestAnOutOfMemoryIsToldOnceAcrossRestarts(t *testing.T) {
 	}
 }
 
-// Two starts at once on a node with room for one workspace beside its partition (qits-5341): both
+// Two starts at once on a node with room for one workspace (qits-5341): both
 // measured the room before preparing, so only the check under the node's lock keeps the second off.
 func TestTwoStartsAtOnceTakeTheLastPlaceOnce(t *testing.T) {
 	for name, nodes := range map[string][]string{"next node": {lt.NodeNas, lt.NodeLab}, "no other node": {lt.NodeNas}} {
 		t.Run(name, func(t *testing.T) {
 			e := onNodes(t, nodes...)
-			// memoryMax less the 20000 MiB budget and the 2 GiB reserve leaves 7144 MiB: one of 6144.
-			e.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 20000, NodeReserveBytes: 2 * gib,
-				MemoryMaxBytes: (20000 + 2048 + 7144) << 20}}
+			split(e, 7144) // room for one workspace of 6144 MiB
 			// Both starts have measured, and both prepare, before either asks for its container.
 			var arrived sync.WaitGroup
 			arrived.Add(2)
@@ -642,13 +613,12 @@ func TestTwoStartsAtOnceTakeTheLastPlaceOnce(t *testing.T) {
 }
 
 // A start's own preparation container is given up and still listed, ending, while the workspace's
-// container is requested: it has ended, so a partition of one workspace takes the start (qits-5406).
+// container is requested: it has ended, so a node with room for one workspace takes the start (qits-5406).
 func TestAStartIsNotRefusedForItsEndedPreparation(t *testing.T) {
 	for _, extra := range []int64{0, 511, 512} {
 		t.Run(fmt.Sprintf("%d MiB to spare", extra), func(t *testing.T) {
 			e := onNodes(t, lt.NodeNas)
-			e.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 16000, NodeReserveBytes: 2 * gib,
-				MemoryMaxBytes: (16000 + 2048 + 6144 + extra) << 20}}
+			split(e, 6144+extra)
 			c, err := e.Service.Capacity(ctx)
 			if err != nil || c.Grantable != 1 {
 				t.Fatal(targets(c), err)
@@ -668,8 +638,8 @@ func TestAStartIsNotRefusedForItsEndedPreparation(t *testing.T) {
 // for that alone takes it; the standing developer's and a work item's keep the full size (qits-5402).
 func TestAProjectWorkspaceHasItsOwnMemory(t *testing.T) {
 	e := onNodes(t, lt.NodeNas)
-	// 16 GiB available less 12000 MiB for releases: 4384 MiB, room for 3072 and not for 6144.
-	e.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 12000}}
+	// 4384 MiB available: room for 3072 and not for 6144.
+	split(e, 4384)
 	work := slot(t, e)
 	_, err := e.Service.Start(ctx, work.ID)
 	if r := refusal(t, err, http.StatusConflict, lifecycle.CodeNoSpace); !strings.Contains(r.Message, "6144 MiB") {
@@ -703,7 +673,7 @@ func TestAProjectWorkspaceHasItsOwnMemory(t *testing.T) {
 		t.Fatalf("the desk asked for %v MiB", got)
 	}
 
-	e.Reserves.List = nil
+	split(e, 16384)
 	standing, err := e.Service.CreateStandingSlot(ctx, *work.RepositoryID)
 	if err != nil {
 		t.Fatal(err)
@@ -713,27 +683,19 @@ func TestAProjectWorkspaceHasItsOwnMemory(t *testing.T) {
 
 // A stop of a row that is STOPPED already tells the agents who asked for it, and announces no stop: nothing stopped.
 func TestAStopOfAStoppedWorkspaceIsAsked(t *testing.T) {
-	leased := lt.New(t, "")
-	onLease, _ := started(t, leased)
-	placed := onNodes(t, lt.NodeLab)
-	for name, c := range map[string]struct {
-		e *lt.Env
-		w store.Workspace
-	}{"on a lease": {leased, onLease}, "on a node": {placed, startedOnNodes(t, placed)}} {
-		t.Run(name, func(t *testing.T) {
-			for range 2 {
-				if err := c.e.Service.Stop(ctx, c.w.ID, "alice"); err != nil {
-					t.Fatal(err)
-				}
-			}
-			c.e.Agents.Read(func(a *lt.Agents) {
-				if len(a.Stopped) != 1 || len(a.StopAsks) == 0 || a.StopAsks[0] != fmt.Sprintf("%d alice", c.w.ID) {
-					t.Fatalf("stopped %v, asked %v", a.Stopped, a.StopAsks)
-				}
-			})
-			if s := c.e.Stops(); len(s) != 1 {
-				t.Fatalf("the stops: %v", s)
-			}
-		})
+	e := onNodes(t, lt.NodeLab)
+	w := startedOnNodes(t, e)
+	for range 2 {
+		if err := e.Service.Stop(ctx, w.ID, "alice"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.Agents.Read(func(a *lt.Agents) {
+		if len(a.Stopped) != 1 || len(a.StopAsks) == 0 || a.StopAsks[0] != fmt.Sprintf("%d alice", w.ID) {
+			t.Fatalf("stopped %v, asked %v", a.Stopped, a.StopAsks)
+		}
+	})
+	if s := e.Stops(); len(s) != 1 {
+		t.Fatalf("the stops: %v", s)
 	}
 }

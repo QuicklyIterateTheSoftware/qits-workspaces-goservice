@@ -1,10 +1,10 @@
 # qits-workspaces-goservice
 
-qits-workspaces, rewritten in Go (epic qits-3328): the Java service's (`qits-workspaces-service`)
-API, with every workspace container started by a runner through a qits-system lease, or placed on a
-node through nodes-control (qits-5341, "Placement through nodes-control"). It has no
-Docker socket, no qits-containers client and no admin workspaces (owner rulings 2026-12-07); a
-person's admin agent (qits-5065) has a role and no Docker, see "Ad-hoc agents".
+qits-workspaces, rewritten in Go (epic qits-3328): the workspaces API, with non-adhoc workspace
+containers placed on nodes through nodes-control (qits-5341, qits-5398) and ad-hoc leases kept
+locally (qits-5350). It has no Docker socket, no qits-containers client, no qits-system dependency,
+and no admin workspaces (owner rulings 2026-12-07); a person's admin agent (qits-5065) has a role
+and no Docker, see "Ad-hoc agents".
 
 It serves `workspaces.qits.<domain>` and answers every route itself (qits-3352).
 
@@ -107,7 +107,7 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_WORKSPACE_DAEMON_API_TOKEN` | The bearer the service sends to a workspace daemon's API. Default `qits-workspace-daemon`, the daemon's own default. |
 | `QITS_WORKSPACES_DB_RETRY_DEADLINE` | How long a database call waits out a database that is not there yet. Default `15s`; `15S` and `PT15S` work too. |
 | `QITS_DOMAIN` | The public domain. A workspace container dials home to `wss://<daemon host>.qits.<domain>`; with no public domain every start fails `EDGE_PLANE_UNCONFIGURED`. |
-| `QITS_SYSTEM_URL`, `QITS_PROJECTS_URL` | qits-system's and qits-projects' origins. Default `https://system.qits.<domain>`, `https://projects.qits.<domain>`; with neither the setting nor `QITS_DOMAIN` the start stops. |
+| `QITS_PROJECTS_URL` | qits-projects' origin. Default `https://projects.qits.<domain>`; with neither the setting nor `QITS_DOMAIN` the start stops. |
 | `QITS_WORKSPACES_DAEMON_HOST` | The host a workspace daemon dials home to, under `qits.<domain>`. Default `workspaces`. |
 | `QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE`, `_TIMEZONE`, `_AUTO_PUSH_ENABLED` | The workspace container: image tag (default the `WORKSPACE_IMAGE` pin in `docker/Dockerfile`, bumped by qits-maintenance; the override is for emergencies only and is logged), `TZ` (`UTC`), auto push (`true`). It gets `QITS_WORKSPACE_DAEMON_API_TOKEN` too. |
 | `QITS_WORKSPACES_TELEMETRY_ENABLED` | `true` gives a new container `QITS_WORKSPACE_DAEMON_TELEMETRY=true`: its daemon sends its own logs and spans to qits-observability. Default `true`; `false` turns it off. A workspace on a person's own machine never gets it. See "Workspace lifecycle". |
@@ -116,13 +116,12 @@ and takes each caller's credential form through the gate on both ports.
 | `QITS_GITHOST_URL` | The git host's origin, for branch merge, cleanup and the sweep. Default `https://githost.qits.<domain>`; with neither the setting nor `QITS_DOMAIN` the start stops. |
 | `QITS_GIT_AUTHOR_NAME`, `QITS_GIT_AUTHOR_EMAIL` | Who merge commits are by. Default `qits`, `qits@local`. |
 | `QITS_WORKSPACES_GIT_NETWORK_TIMEOUT`, `_GIT_MIRROR_FRESHNESS` | One call to the git host, and how long a fetched mirror counts as fresh. Default `120s`, `5s`. |
-| `QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL`, `_LEASELESS_GRACE`, `_RESOLVER_REFRESH_INTERVAL`, `_REFRESH_SETTLE`, `_REFRESH_COOLDOWN`, `_LOGIN_RECONCILE_INTERVAL`, `_COMMISSION_RECONCILE_INTERVAL`, `_COMMISSION_PATIENCE`, `_AGENT_CONFIGURATION_PATIENCE`, `_PROVISION_CONNECT_TIMEOUT`, `_ADHOC_CONNECT_TIMEOUT`, `_PROVISION_TIMEOUT` | The sweeps and waits, with the Java defaults: `30s`, `5m`, `5m`, `60s`, `30m`, `5m`, `1h`, `30s`, `15s` (new, see "Workspace lifecycle"), `30s`, `5m` (new, ad-hoc workspaces only), `15m`. |
+| `QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL`, `_LEASELESS_GRACE`, `_LOGIN_RECONCILE_INTERVAL`, `_COMMISSION_RECONCILE_INTERVAL`, `_COMMISSION_PATIENCE`, `_AGENT_CONFIGURATION_PATIENCE`, `_PROVISION_CONNECT_TIMEOUT`, `_ADHOC_CONNECT_TIMEOUT`, `_PROVISION_TIMEOUT` | The sweeps and waits: `30s`, `5m`, `5m`, `1h`, `30s`, `15s` (see "Workspace lifecycle"), `30s`, `5m` (ad-hoc workspaces only), `15m`. |
 
-| `QITS_WORKSPACES_NODES_URL` | nodes-control's origin (qits-5341). Default `https://nodes.<domain>`, the landing host of the project nodes; with neither, there is no nodes-control and every workspace gets a lease. Which nodes a workspace goes to is no setting: see "Placement through nodes-control". |
+| `QITS_WORKSPACES_NODES_URL` | Required (or `QITS_DOMAIN`). nodes-control's origin (qits-5341, qits-5398). Default `https://nodes.<domain>`, the landing host of the project nodes; with neither the start stops. Which nodes a workspace goes to is no setting: see "Placement through nodes-control". |
 | `QITS_WORKSPACES_CONTAINER_MEMORY_MB` | The memory of a workspace container on a node, swap included, in MiB. Default `6144`. |
 | `QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB` | The same for a project workspace, the one with the desk, the UI builder and the refinement rooms (qits-5402). Default `3072`. |
 | `QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB` | The same for a worker's workspace (qits-5421). Default `10240`. |
-| `QITS_WORKSPACES_NODE_VOLUMES` | The shared volumes of an operator who renamed the runner's (`QITS_SYSTEM_RUNNER_*_VOLUME`), by node id or name (only the id outlives a rename), as JSON: `{"ws-proof":{"credential":"…","m2":"…","pnpm":"…"}}`, each left out keeping its default. The last word over the credential volume qits-system reports. Default: none. |
 | `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`, `_PREPARE_TIMEOUT` | The container watch, and how long the preparation container before a start may take. Default `10s`, `2m`. |
 | `QITS_WORKSPACES_FILL_MEMORY_MB`, `_FILL_TIMEOUT`, `_DIRECTORY_SWEEP_INTERVAL` | The filling container's memory and time, and how often ended directories are cleaned up. Default `1024`, `8m`, `10m`. The filling waits up to 4 minutes for others on its node, so the time has to be well above that. It begins once the node has the image. 10 minutes or more are refused at the start: the container watch gives a container up that no row names 20 minutes after its request, and the pull may take 9 of them. |
 | `QITS_WORKSPACES_LATE_DAEMON_GRACE` | How long after a missed `_PROVISION_CONNECT_TIMEOUT` nothing automatic starts the workspace again or moves its agents, since its daemon may still connect (qits-5438). Default `5m`; `0` turns the holding back off. |

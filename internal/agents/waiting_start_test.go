@@ -17,7 +17,7 @@ func TestTheAgentOfAWaitingWorkspaceComesBack(t *testing.T) {
 	id := uuid.MustParse(agentID)
 	e.daemon.setLive(slot, false)
 	e.setWorkspace(slot, func(w *store.Workspace) {
-		w.RuntimeStatus, w.LeaseID, w.TargetID = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil
+		w.RuntimeStatus, w.LeaseID = apigen.WorkspaceRuntimeStatusStopped.String(), nil
 		w.QueuedAt, w.RuntimeError = ptr(e.row(agentID).CreatedAt), ptr("waiting to start")
 	})
 	e.svc.Port().ContainerStopped(context.Background(), slot, repoID, "alice", "recreate by alice")

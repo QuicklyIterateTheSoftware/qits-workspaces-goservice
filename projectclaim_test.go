@@ -8,10 +8,10 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 )
 
-// Antigravity's terms toggle is wired for both lifecycle and agents, also without nodes-control.
+// Antigravity's terms toggle is wired for both lifecycle and agents.
 func TestAgyTermsToggleIsWired(t *testing.T) {
 	cfg := config.Config{}
-	cfg.Lifecycle.SystemURL = "http://qits-system.dev.internal:8080"
+	cfg.Lifecycle.NodesURL = "http://nodes-control.dev.internal:8080"
 	tokens := &auth.ClientCredentials{}
 	life, _, err := lifecycleService(cfg, nil, tokens, nil, slog.New(slog.DiscardHandler))
 	if err != nil {

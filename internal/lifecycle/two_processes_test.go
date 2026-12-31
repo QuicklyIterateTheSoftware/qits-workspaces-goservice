@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -20,13 +19,13 @@ import (
 
 const didNotComeUp = "did not come up"
 
-var homes = map[string][]string{"lease": nil, "node": {lt.NodeLab}}
+var homes = map[string][]string{"node": {lt.NodeLab}}
 
 // otherProcess is a second service on e's database, with daemon connections of its own.
 func otherProcess(t *testing.T, e *lt.Env) *lifecycle.Service {
 	t.Helper()
 	was, daemons := e.Service, &lt.Daemons{}
-	other := lifecycle.New(&lifecycle.Service{Settings: was.Settings, DB: was.DB, Leases: was.Leases, Tokens: was.Tokens,
+	other := lifecycle.New(&lifecycle.Service{Settings: was.Settings, DB: was.DB, Tokens: was.Tokens,
 		Repositories: was.Repositories, Registry: daemons, AgentDaemons: daemons, Agents: was.Agents, Bus: was.Bus, Log: was.Log,
 		Containers: was.Containers})
 	back, cancel := context.WithCancel(ctx)
@@ -54,16 +53,6 @@ func waitsFor(t *testing.T, e *lt.Env) (store.Workspace, *lifecycle.Process) {
 func reconciles(s *lifecycle.Service) {
 	s.ReconcileLeases(ctx)
 	s.ReconcileContainers(ctx)
-}
-
-// wroteRunning is what the reconcile of a process of a release before qits-5566 does to the row of a lease
-// that is RUNNING: it waits for no daemon.
-func wroteRunning(t *testing.T, e *lt.Env, id int64) {
-	t.Helper()
-	if _, err := e.Service.DB.Exec(ctx, "update workspace set runtime_status = 'RUNNING', runtime_error = null where id = $1", id); err != nil {
-		t.Fatal(err)
-	}
-	e.Service.Bus.Publish(ctx, eventstream.Event{Name: "WorkspaceStarted", OccurredAt: time.Now(), Payload: map[string]any{}})
 }
 
 func kicks(e *lt.Env) (n int) {
@@ -158,36 +147,6 @@ func TestAResultSaidToTheOtherProcessFirst(t *testing.T) {
 	}
 }
 
-// An older release's reconcile writes the row of a lease RUNNING while its start still waits here.
-func TestAStartWhoseRowTheOtherProcessWroteRunning(t *testing.T) {
-	for name, end := range map[string]func(*lt.Env, int64){
-		"the result is repeated": func(e *lt.Env, id int64) {
-			connect(e, e.Service, id)
-			e.Service.Provisioned(id, true, "")
-		},
-		"no daemon connects": func(*lt.Env, int64) {},
-		"no result comes":    func(e *lt.Env, id int64) { connect(e, e.Service, id) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			e := lateEnv(t)
-			e.Service.Settings.ProvisionConnectTimeout = time.Second
-			e.Service.Settings.ProvisionTimeout = 300 * time.Millisecond
-			log := logging(e)
-			w, p := waitsFor(t, e)
-			wroteRunning(t, e, w.ID)
-			if done, _ := p.Done(); done {
-				t.Fatal("the start did not wait any more")
-			}
-			before := kicks(e)
-			end(e, w.ID)
-			cameUpOnce(t, e, w.ID, p, log)
-			if kicks(e) == before {
-				t.Error("the agents were not asked for a pass")
-			}
-		})
-	}
-}
-
 // The other process waits as well: a workspace is RUNNING after its checkout, whichever process sees its
 // container (qits-5492, qits-5566).
 func TestTheOtherProcessWaitsForTheCheckoutToo(t *testing.T) {
@@ -211,26 +170,8 @@ func TestTheOtherProcessWaitsForTheCheckoutToo(t *testing.T) {
 	}
 }
 
-// A checkout that failed is no success. The other process waits too, and the row is FAILED (qits-5492,
-// qits-5566); one of an older release wrote the row of a lease RUNNING before.
+// A checkout that failed is no success. The other process waits too, and the row is FAILED (qits-5492, qits-5566).
 func TestAFailedCheckoutOfARowTheOtherProcessSees(t *testing.T) {
-	t.Run("lease, older release", func(t *testing.T) {
-		e := lateEnv(t)
-		e.Service.Settings.ProvisionConnectTimeout = 10 * time.Second
-		log := logging(e)
-		w, p := waitsFor(t, e)
-		wroteRunning(t, e, w.ID)
-		connect(e, e.Service, w.ID)
-		e.Service.Provisioned(w.ID, false, "clone failed")
-		nothingWaits(t, e)
-		isStatus(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
-		if done, ok := p.Done(); !done || ok {
-			t.Errorf("the start's process: done %v, ok %v", done, ok)
-		}
-		if out := log.String(); strings.Contains(out, didNotComeUp) || !strings.Contains(out, "clone failed") {
-			t.Errorf("logged: %s", out)
-		}
-	})
 	for name, nodes := range homes {
 		t.Run(name, func(t *testing.T) {
 			e := lateEnv(t, nodes...)
@@ -636,7 +577,7 @@ func TestAStartThatFailsIsLogged(t *testing.T) {
 
 func TestARepeatedResultOfARunningWorkspaceChangesNothing(t *testing.T) {
 	e := lateEnv(t)
-	w, _ := started(t, e)
+	w := startedOnNodes(t, e)
 	nothingWaits(t, e)
 	before, events := row(t, e, w.ID), e.Names()
 	for range 3 {

@@ -161,17 +161,6 @@ func (s *Service) placeQueued(ctx context.Context) {
 		s.warn("place", err)
 		return
 	}
-	s.mu.Lock()
-	still := map[uuid.UUID]bool{}
-	for _, a := range queued {
-		still[a.ID] = true
-	}
-	for id := range s.waitingForCapacity {
-		if !still[id] {
-			delete(s.waitingForCapacity, id)
-		}
-	}
-	s.mu.Unlock()
 	now := s.now()
 	for _, agent := range queued {
 		if isAdhoc(agent) {
@@ -184,7 +173,6 @@ func (s *Service) placeQueued(ctx context.Context) {
 			continue
 		}
 		var slot *int64
-		var waiting int64 = -1
 		if isProject(agent) {
 			slot = s.projectSlotFor(ctx, agent)
 		} else if isWorker(agent) {
@@ -227,34 +215,17 @@ func (s *Service) placeQueued(ctx context.Context) {
 				slot = s.stoppedSlotFor(ctx, agent)
 			}
 			if slot == nil {
-				// A workspace placed through nodes-control never waits QUEUED for a slot: it starts, or stays
-				// STOPPED with "no space available" and is tried again on a later pass (qits-5341).
-				if s.placesOnNodes(ctx) {
-					waiting, err = 0, nil
+				// Workspaces are placed through nodes-control: they start, or stay STOPPED with
+				// "no space available" and are tried again on a later pass (qits-5341, qits-5398).
+				w, err := s.Lifecycle.CreateSlot(ctx, agent.Repository().Key())
+				if err != nil {
+					s.log().Warn("could not create a workspace for an agent; it stays queued", "agent", agent.ID, "error", err)
 				} else {
-					waiting, err = s.q.CountWaitingForTarget(ctx)
-				}
-				if err == nil && waiting == 0 {
-					w, err := s.Lifecycle.CreateSlot(ctx, agent.Repository().Key())
-					if err != nil {
-						s.log().Warn("could not create a workspace for an agent; it stays queued", "agent", agent.ID, "error", err)
-					} else {
-						slot = &w.ID
-					}
+					slot = &w.ID
 				}
 			}
 		}
 		if slot == nil {
-			if waiting > 0 {
-				s.mu.Lock()
-				first := !s.waitingForCapacity[agent.ID]
-				s.waitingForCapacity[agent.ID] = true
-				s.mu.Unlock()
-				if first {
-					s.log().Info("an agent stays queued for a workspace slot: workspaces of this service wait for one already",
-						"agent", agent.ID, "waiting", waiting)
-				}
-			}
 			continue
 		}
 		chosen := *slot
@@ -305,7 +276,6 @@ func (s *Service) placeQueued(ctx context.Context) {
 			continue
 		}
 		s.mu.Lock()
-		delete(s.waitingForCapacity, agent.ID)
 		delete(s.gaveUp, agent.ID)
 		delete(s.firstStarts, agent.ID)
 		s.mu.Unlock()
@@ -399,9 +369,6 @@ func (s *Service) noteGivenUp(a store.AgentWorktree, w store.Workspace, why stri
 		return false
 	}
 	node := deref(w.Node)
-	if node == "" && w.TargetID != nil {
-		node = w.TargetID.String()
-	}
 	s.log().Info("an agent gives its failed workspace up and gets another one", "agent", a.ID, "work", a.Item(), "workspace", w.ID,
 		"node", node, "reason", why)
 	return true
@@ -807,10 +774,4 @@ func (s *Service) activitySweep(ctx context.Context) {
 			}
 		}
 	}
-}
-
-// placesOnNodes tells whether a new workspace is placed through nodes-control now (qits-5341).
-func (s *Service) placesOnNodes(ctx context.Context) bool {
-	n, ok := s.Lifecycle.(interface{ PlacesOnNodes(context.Context) bool })
-	return ok && n.PlacesOnNodes(ctx)
 }

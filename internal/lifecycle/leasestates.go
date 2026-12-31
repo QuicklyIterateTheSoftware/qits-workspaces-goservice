@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -48,7 +47,7 @@ const (
 	followFailed
 )
 
-// applied is the Java TargetLeaseStates.Applied: what a lease did to its row,
+// applied is what observing an ad-hoc lease did to its row,
 // and what has to happen once that is written.
 type applied struct {
 	row      store.Workspace
@@ -56,20 +55,17 @@ type applied struct {
 	changed  bool
 	token    string
 	endLease bool
-	purge    bool
 	follow   follow
-	oomRise  int64
 	// left is what this process still keeps of a start that is over, nil when nothing.
 	left *leftOver
 }
 
 // ended is a lease that is gone.
-func ended(id string) leases.Lease { return leases.Lease{ID: id, State: leases.StateEnded} }
+func ended(id string) Lease { return Lease{ID: id, State: StateEnded} }
 
-// observe applies a lease's state to the row that names it (Java
-// TargetLeaseStates.observe). stopFollows is false when the caller writes
-// the stop itself (a retired lease).
-func (s *Service) observe(ctx context.Context, l leases.Lease, stopFollows bool) outcome {
+// observe applies an ad-hoc lease's state to the row that names it.
+// stopFollows is false when the caller writes the stop itself (a retired lease).
+func (s *Service) observe(ctx context.Context, l Lease, stopFollows bool) outcome {
 	if l.ID == "" || l.State == "" {
 		return noRow
 	}
@@ -91,7 +87,7 @@ func (s *Service) observe(ctx context.Context, l leases.Lease, stopFollows bool)
 		} else {
 			a = applyToResolved(row, l)
 		}
-		if row.Adhoc && l.State != leases.StateEnded {
+		if row.Adhoc && l.State != StateEnded {
 			kept, err := q.GetAdhocLease(ctx, leaseID)
 			if err != nil {
 				return err
@@ -144,32 +140,16 @@ func exitedText(code *int) string {
 	return fmt.Sprintf("the container exited with code %d", *code)
 }
 
-func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
-	was, errBefore, targetBefore, oomBefore := row.RuntimeStatus, deref(row.RuntimeError), row.TargetID, row.OomKills
+func (s *Service) applyToActive(row store.Workspace, l Lease) *applied {
+	was, errBefore := row.RuntimeStatus, deref(row.RuntimeError)
 	isLive := live(was)
 	a := &applied{was: was}
-	if l.OOMKills != nil && (row.OomKills == nil || *l.OOMKills > *row.OomKills) {
-		if isLive {
-			before := int64(0)
-			if row.OomKills != nil {
-				before = *row.OomKills
-			}
-			a.oomRise = *l.OOMKills - before
-		}
-		kills := *l.OOMKills
-		row.OomKills = &kills
-		row.OomScope = nullable(l.OOMScope)
-	}
-	target := parseUUID(l.TargetID)
 	switch l.State {
-	case leases.StateQueued:
+	case StateQueued:
 		if was == apigen.WorkspaceRuntimeStatusQueued.String() {
 			row.RuntimeError = truncated(l.Detail)
 		}
-	case leases.StateGranted:
-		if target != nil {
-			row.TargetID = target
-		}
+	case StateGranted:
 		if was == apigen.WorkspaceRuntimeStatusQueued.String() {
 			row.RuntimeStatus = apigen.WorkspaceRuntimeStatusProvisioning.String()
 			row.RuntimeError = truncated(strings.TrimSpace(l.Detail))
@@ -178,16 +158,13 @@ func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 		} else if was == apigen.WorkspaceRuntimeStatusProvisioning.String() && !s.awaits(row) {
 			row.RuntimeError = truncated(strings.TrimSpace(l.Detail))
 		}
-	case leases.StateRunning:
-		if target != nil {
-			row.TargetID = target
-		}
+	case StateRunning:
 		// The container runs, which says nothing of the checkout: whichever process sees it waits for the daemon.
 		if starting(was) && s.beginWait(row) {
 			row.RuntimeStatus, row.RuntimeError, row.QueuedAt = apigen.WorkspaceRuntimeStatusProvisioning.String(), nil, nil
 			a.follow = followAwaitDaemon
 		}
-	case leases.StateExited:
+	case StateExited:
 		a.token = clearToken(&row)
 		clearRecreate(&row)
 		a.endLease = true
@@ -195,12 +172,8 @@ func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 			row.RuntimeStatus = apigen.WorkspaceRuntimeStatusStopped.String()
 			row.QueuedAt = nil
 			a.follow = followStopped
-			if !row.Adhoc && starting(was) {
-				row.RuntimeStatus, row.RuntimeError = apigen.WorkspaceRuntimeStatusFailed.String(), truncated(exitedText(l.ExitCode)+beforeItRan)
-				a.follow = followFailed
-			}
 		}
-	case leases.StateFailed:
+	case StateFailed:
 		a.token = clearToken(&row)
 		clearRecreate(&row)
 		a.endLease = true
@@ -214,22 +187,17 @@ func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 			row.QueuedAt = nil
 			a.follow = followFailed
 		}
-	case leases.StateEnded:
+	case StateEnded:
 		a.token = clearToken(&row)
 		clearRecreate(&row)
 		row.LeaseID = nil
-		row.TargetID = nil
 		if isLive {
 			row.RuntimeStatus = apigen.WorkspaceRuntimeStatusStopped.String()
 			row.QueuedAt = nil
 			a.follow = followStopped
 		}
 	}
-	if !isLive && !row.Adhoc && row.CommissionedTokenID == nil && l.State.Live() && l.State != leases.StateEnding {
-		a.endLease = true
-	}
 	a.changed = row.RuntimeStatus != was || deref(row.RuntimeError) != errBefore ||
-		!sameUUID(row.TargetID, targetBefore) || !sameInt(row.OomKills, oomBefore) ||
 		row.LeaseID == nil || a.token != ""
 	a.row = row
 	if row.RuntimeStatus == was {
@@ -238,20 +206,19 @@ func (s *Service) applyToActive(row store.Workspace, l leases.Lease) *applied {
 	return a
 }
 
-func applyToResolved(row store.Workspace, l leases.Lease) *applied {
+func applyToResolved(row store.Workspace, l Lease) *applied {
 	token := clearToken(&row)
-	if l.State == leases.StateEnded {
+	if l.State == StateEnded {
 		row.LeaseID = nil
-		row.TargetID = nil
-		return &applied{row: row, was: row.RuntimeStatus, changed: true, token: token, purge: !row.Adhoc}
+		return &applied{row: row, was: row.RuntimeStatus, changed: true, token: token}
 	}
 	return &applied{row: row, was: row.RuntimeStatus, changed: token != "", token: token,
-		endLease: l.State != leases.StateEnding}
+		endLease: l.State != StateEnding}
 }
 
-// after does what a written lease state asks for: the token goes, the lease
-// ends, the volume is purged, the start is narrated, the events go out.
-func (s *Service) after(ctx context.Context, a *applied, l leases.Lease, stopFollows bool) {
+// after does what a written ad-hoc lease state asks for: the token goes, the lease
+// ends, the start is narrated, the events go out.
+func (s *Service) after(ctx context.Context, a *applied, l Lease, stopFollows bool) {
 	row := a.row
 	if a.changed {
 		s.changedHint(row.Repository().Key(), row.ID)
@@ -268,12 +235,6 @@ func (s *Service) after(ctx context.Context, a *applied, l leases.Lease, stopFol
 			s.log().Warn("could not end a lease; the reconcile asks again", "lease", l.ID, "workspace", row.ID, "error", err)
 		}
 	}
-	if a.purge {
-		s.purgeQuietly(ctx, row)
-	}
-	if a.oomRise > 0 {
-		s.tellOOMRise(ctx, row, l, a.oomRise)
-	}
 	s.mu.Lock()
 	process := s.starts[row.ID]
 	s.mu.Unlock()
@@ -282,10 +243,10 @@ func (s *Service) after(ctx context.Context, a *applied, l leases.Lease, stopFol
 		if process != nil {
 			process.SettleSegment(segQueued, true)
 			process.OpenSegment(segContainer)
-			process.AppendLine(segContainer, "Granted a workspace slot on target "+l.TargetID+".")
+			process.AppendLine(segContainer, "Granted a workspace slot.")
 		}
 	case followAwaitDaemon:
-		containerRuns(process, "The target reports the container running.")
+		containerRuns(process, "The container is running.")
 		h := homeOf(row)
 		s.wg.Add(1)
 		go func() {
@@ -294,7 +255,7 @@ func (s *Service) after(ctx context.Context, a *applied, l leases.Lease, stopFol
 		}()
 	case followStopped:
 		msg := "The lease ended."
-		if l.State == leases.StateExited {
+		if l.State == StateExited {
 			msg = "The container exited."
 			if l.ExitCode != nil {
 				msg = fmt.Sprintf("The container exited with code %d.", *l.ExitCode)
@@ -311,17 +272,6 @@ func (s *Service) after(ctx context.Context, a *applied, l leases.Lease, stopFol
 	if a.left != nil {
 		s.endLeftOver(row, *a.left)
 	}
-}
-
-func (s *Service) tellOOMRise(ctx context.Context, row store.Workspace, l leases.Lease, rise int64) {
-	target := l.TargetID
-	if row.TargetID != nil {
-		target = row.TargetID.String()
-	}
-	if target == "" {
-		target = "an unknown target"
-	}
-	s.tellOOM(ctx, row, target, rise)
 }
 
 // tellOOM tells the agents of the row that the OOM killer took rise processes in it, on where.
@@ -624,10 +574,9 @@ func (s *Service) startIsUp(rowID int64, process *Process) {
 	s.Agents.Kick() // its agents wait for this (qits-5438)
 }
 
-// reconcile compares every row that names a lease with that lease, applies
-// what moved, and ends the leases no row names once they are older than
-// orphanAfter (Java TargetLeaseStates.reconcile). The ad-hoc leases, which are
-// kept here, come first: they do not wait for qits-system.
+// reconcile compares every ad-hoc workspace row that names a lease with the
+// ad-hoc leases kept here, applies what moved, and ends orphaned ad-hoc leases
+// once they are older than orphanAfter.
 func (s *Service) reconcile(ctx context.Context, now time.Time) []int64 {
 	rows, err := s.q.ListWorkspacesWithLease(ctx)
 	if err != nil {
@@ -639,15 +588,13 @@ func (s *Service) reconcile(ctx context.Context, now time.Time) []int64 {
 		s.log().Warn("could not read the ad-hoc leases kept here", "error", err)
 		return nil
 	}
-	kept := map[string]leases.Lease{}
+	kept := map[string]Lease{}
 	for _, l := range keptRows {
 		kept[l.ID.String()] = asLease(l)
 	}
 	var moved []int64
-	var others []store.Workspace
 	for _, row := range rows {
 		if !row.Adhoc {
-			others = append(others, row)
 			continue
 		}
 		l, ok := kept[row.LeaseID.String()]
@@ -658,42 +605,12 @@ func (s *Service) reconcile(ctx context.Context, now time.Time) []int64 {
 			moved = append(moved, row.ID)
 		}
 	}
-	s.endOrphans(ctx, keptLeases{s}, kept, now)
-	listed, err := s.Leases.ListLeases(ctx, leases.ListFilter{})
-	if err != nil {
-		s.log().Debug("could not list this service's leases; the next pass asks again", "error", err)
-		return moved
-	}
-	byID := map[string]leases.Lease{}
-	for _, l := range listed {
-		if l.ID != "" {
-			byID[l.ID] = l
-		}
-	}
-	for _, row := range others {
-		id := row.LeaseID.String()
-		l, ok := byID[id]
-		if !ok {
-			got, found, err := s.Leases.GetLease(ctx, id)
-			if err != nil {
-				s.log().Debug("could not read a lease; the next pass asks again", "lease", id, "workspace", row.ID, "error", err)
-				continue
-			}
-			l = got
-			if !found {
-				l = ended(id)
-			}
-		}
-		if s.observe(ctx, l, true) == changed {
-			moved = append(moved, row.ID)
-		}
-	}
-	s.endOrphans(ctx, s.Leases, byID, now)
+	s.endOrphans(ctx, kept, now)
 	return moved
 }
 
-// endOrphans ends the leases of byID, which keeper keeps, that no row names.
-func (s *Service) endOrphans(ctx context.Context, keeper leaseKeeper, byID map[string]leases.Lease, now time.Time) {
+// endOrphans ends the local ad-hoc leases in byID that no row names.
+func (s *Service) endOrphans(ctx context.Context, byID map[string]Lease, now time.Time) {
 	rows, err := s.q.ListWorkspacesWithLease(ctx)
 	if err != nil {
 		return
@@ -703,13 +620,13 @@ func (s *Service) endOrphans(ctx context.Context, keeper leaseKeeper, byID map[s
 		named[row.LeaseID.String()] = true
 	}
 	for _, l := range byID {
-		if named[l.ID] || !l.State.Live() || l.State == leases.StateEnding ||
+		if named[l.ID] || !l.State.Live() || l.State == StateEnding ||
 			l.RequestedAt.IsZero() || l.RequestedAt.After(now.Add(-orphanAfter)) {
 			continue
 		}
-		s.log().Info("ending a lease no workspace row names", "lease", l.ID, "ownerRef", l.OwnerRef)
-		if _, _, err := keeper.EndLease(ctx, l.ID, orphanReason); err != nil {
-			s.log().Warn("could not end an orphaned lease", "lease", l.ID, "error", err)
+		s.log().Info("ending an ad-hoc lease no workspace row names", "lease", l.ID, "ownerRef", l.OwnerRef)
+		if _, _, err := s.endKept(ctx, l.ID, orphanReason); err != nil {
+			s.log().Warn("could not end an orphaned ad-hoc lease", "lease", l.ID, "error", err)
 		}
 	}
 }
@@ -799,10 +716,7 @@ func (s *Service) endDeadStarts(ctx context.Context, grace time.Duration, now ti
 	var ended []int64
 	for _, row := range rows {
 		id := deref(row.CommissionedTokenID)
-		if id == "" || live(row.RuntimeStatus) || s.placingNow(row) != nil {
-			continue
-		}
-		if row.LeaseID != nil && (row.Adhoc || row.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String()) {
+		if id == "" || row.LeaseID != nil || live(row.RuntimeStatus) || s.placingNow(row) != nil {
 			continue
 		}
 		held, ok := s.tokenSince[row.ID]
@@ -813,50 +727,9 @@ func (s *Service) endDeadStarts(ctx context.Context, grace time.Duration, now ti
 		if s.AwaitsLateDaemon(row) || now.Before(held.since.Add(grace)) || now.Before(held.since.Add(s.deadStartGrace(ctx, row.ID, grace))) {
 			continue
 		}
-		if row.LeaseID != nil {
-			leaseID := *row.LeaseID
-			var cleared bool
-			var written store.Workspace
-			err := s.tx(ctx, func(q *store.Queries) error {
-				w, err := q.LockWorkspace(ctx, row.ID)
-				if errors.Is(err, pgx.ErrNoRows) {
-					return nil
-				}
-				if err != nil {
-					return err
-				}
-				if w.Status != apigen.WorkspaceStatusActive.String() || w.Adhoc ||
-					w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() ||
-					w.LeaseID == nil || *w.LeaseID != leaseID ||
-					deref(w.CommissionedTokenID) != id {
-					return nil
-				}
-				clearToken(&w)
-				written = w
-				cleared = true
-				_, err = q.UpdateWorkspace(ctx, updateOf(w))
-				return err
-			})
-			if err != nil {
-				s.log().Warn("could not end a dead start on a lease; the next pass tries again", "workspace", row.ID, "lease", leaseID, "error", err)
-				continue
-			}
-			delete(seen, row.ID)
-			if cleared {
-				s.log().Warn("a workspace's daemon did not finish provisioning; ending its lease", "workspace", row.ID, "lease", leaseID)
-				s.Registry.Drop(row.ID)
-				s.Tokens.Delete(ctx, id)
-				s.changedHint(written.Repository().Key(), written.ID)
-				ended = append(ended, row.ID)
-				if err := s.endLease(ctx, written, leaseID.String(), "The workspace did not come up."); err != nil {
-					s.log().Warn("could not end the lease of a dead start; the next pass tries again", "workspace", row.ID, "lease", leaseID, "error", err)
-				}
-			}
-			continue
-		}
 		why := deref(row.RuntimeError)
 		if strings.TrimSpace(why) == "" {
-			why = codeStartLost + ": the last start ended before it had a lease, as a restart of qits-workspaces does to it; start the workspace again"
+			why = codeStartLost + ": the last start ended before it had a container, as a restart of qits-workspaces does to it; start the workspace again"
 		}
 		found, err := s.endStart(ctx, row, id, why, false)
 		if err != nil {
@@ -868,7 +741,7 @@ func (s *Service) endDeadStarts(ctx context.Context, grace time.Duration, now ti
 			if row.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() {
 				s.Registry.Drop(row.ID)
 			}
-			s.log().Warn("a workspace's start died before it had a lease", "workspace", row.ID, "runtime", row.RuntimeStatus)
+			s.log().Warn("a workspace's start died before it had a container", "workspace", row.ID, "runtime", row.RuntimeStatus)
 			ended = append(ended, row.ID)
 		}
 	}
@@ -896,28 +769,22 @@ func javaDuration(d time.Duration) string {
 	return out
 }
 
-func (s *Service) purgeQuietly(ctx context.Context, row store.Workspace) {
-	if err := s.purgeWorkVolume(ctx, row); err != nil {
-		s.log().Warn("could not purge the work volume of a resolved workspace", "volume", workKey(row.ID), "workspace", row.ID, "error", err)
-	}
-}
-
-func endReason(row store.Workspace, l leases.Lease) string {
+func endReason(row store.Workspace, l Lease) string {
 	if row.Status != apigen.WorkspaceStatusActive.String() {
 		return releasedReason
 	}
 	switch l.State {
-	case leases.StateExited:
+	case StateExited:
 		return "the container exited, so its lease ends"
-	case leases.StateFailed:
+	case StateFailed:
 		return "the target failed the lease"
 	default:
 		return "The workspace did not come up."
 	}
 }
 
-func stopReason(l leases.Lease) string {
-	if l.State == leases.StateExited {
+func stopReason(l Lease) string {
+	if l.State == StateExited {
 		return exitedText(l.ExitCode)
 	}
 	if d := strings.TrimSpace(l.Detail); d != "" {

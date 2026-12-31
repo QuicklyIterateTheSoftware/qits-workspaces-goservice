@@ -6,9 +6,27 @@ import (
 	"strconv"
 	"strings"
 
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 )
+
+// Limits are the container resource limits carried in a workspace spec.
+type Limits struct {
+	Memory      string
+	MemorySwap  string
+	CPUs        string
+	PidsLimit   *int64
+	OOMScoreAdj *int
+}
+
+// LeaseSpec is the composed workspace container spec used by nodes-control requests
+// and local ad-hoc leases.
+type LeaseSpec struct {
+	Image   string
+	Env     map[string]string
+	User    string
+	Limits  *Limits
+	Project string
+}
 
 // plane is the Java WorkspaceAddressPlane: the public domain a container
 // reaches the platform by. Every host is <app>.qits.<domain>.
@@ -67,7 +85,7 @@ const envDaemonTelemetry = "QITS_WORKSPACE_DAEMON_TELEMETRY"
 // store; without it the egress proxy stays off, and hosts that qits-egress
 // fronts with a platform-CA certificate fail TLS (qits-2525). It is read only
 // for a new lease, so a CA rotation never changes a held lease's spec.
-func composeSpec(s config.Lifecycle, p plane, row workspaceRow, repo RepositoryWithProject, anchors, agentConfigJSON string) leases.LeaseSpec {
+func composeSpec(s config.Lifecycle, p plane, row workspaceRow, repo RepositoryWithProject, anchors, agentConfigJSON string) LeaseSpec {
 	id := strconv.FormatInt(row.ID, 10)
 	env := map[string]string{
 		"TZ":                                      s.Timezone,
@@ -114,10 +132,10 @@ func composeSpec(s config.Lifecycle, p plane, row workspaceRow, repo RepositoryW
 		// The project's agents read one checkout, which the daemon keeps at the newest release.
 		env["QITS_WORKSPACE_DAEMON_CHECKOUT"] = "release"
 	}
-	limits := &leases.Limits{Memory: s.MemoryLimit, MemorySwap: s.MemorySwapLimit, CPUs: s.CPUs, PidsLimit: s.PidsLimit}
+	limits := &Limits{Memory: s.MemoryLimit, MemorySwap: s.MemorySwapLimit, CPUs: s.CPUs, PidsLimit: s.PidsLimit}
 	adj := s.OOMScoreAdj
 	limits.OOMScoreAdj = &adj
-	return leases.LeaseSpec{
+	return LeaseSpec{
 		Image:   workspaceImage(p.domain, s.ImageVersion),
 		Env:     env,
 		User:    "1000",

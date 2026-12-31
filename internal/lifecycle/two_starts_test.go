@@ -2,7 +2,6 @@ package lifecycle_test
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"log/slog"
 	"slices"
@@ -11,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -47,26 +44,21 @@ func quiet(t *testing.T, e *lt.Env, l *logged) {
 	}
 }
 
-// comesUp runs the row's lease until the row is RUNNING.
+// comesUp runs the row's container until the row is RUNNING.
 func comesUp(t *testing.T, e *lt.Env, id int64) {
 	t.Helper()
-	got := row(t, e, id)
-	if got.LeaseID == nil {
-		t.Fatalf("no lease: %+v %s", got, str(got.RuntimeError))
-	}
-	e.System.Set(got.LeaseID.String(), leases.StateRunning, func(l *leases.Lease) { l.TargetID = uuid.NewString() })
-	e.Service.ReconcileLeases(ctx)
+	eventually(t, "PROVISIONING", func() bool { return status(t, e, id) == apigen.WorkspaceRuntimeStatusProvisioning.String() })
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: id, ConnectedAt: time.Now()})
 	e.Service.DaemonConnected(id, daemonVersion)
 	e.Service.Provisioned(id, true, "")
 	eventually(t, "RUNNING", func() bool { return row(t, e, id).RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() })
 }
 
-// The winner holds its token and has no lease yet when the loser comes.
+// The winner holds its token and has no container yet when the loser comes.
 func TestAStartLosesToATokenAndLeavesTheRow(t *testing.T) {
 	for name, idp := range map[string]error{"minted": nil, "not minted": errors.New("qits-idp answered 503")} {
 		t.Run(name, func(t *testing.T) {
-			e := lt.New(t, "")
+			e := onNodes(t, lt.NodeNas)
 			w, log := slot(t, e), logging(e)
 			stored, goOn, won := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 			e.Service.AgentConfigurations = fetches(func() (lifecycle.AgentConfigurationResult, error) {
@@ -106,12 +98,11 @@ func TestAStartLosesToATokenAndLeavesTheRow(t *testing.T) {
 	}
 }
 
-// The winner has its lease already: FAILED written now would stay, since a
-// lease moves no FAILED row.
-func TestAStartLosesToALeaseAndLeavesTheRow(t *testing.T) {
+// The winner has its container already: FAILED written now would disturb it.
+func TestAStartLosesToAContainerAndLeavesTheRow(t *testing.T) {
 	for name, idp := range map[string]error{"minted": nil, "not minted": errors.New("qits-idp answered 503")} {
 		t.Run(name, func(t *testing.T) {
-			e := lt.New(t, "")
+			e := onNodes(t, lt.NodeNas)
 			w, log := slot(t, e), logging(e)
 			var winner string
 			var before store.Workspace
@@ -124,8 +115,8 @@ func TestAStartLosesToALeaseAndLeavesTheRow(t *testing.T) {
 			if err != nil || id == "" || id != winner {
 				t.Errorf("the loser answers %q %v, the winner %q", id, err, winner)
 			}
-			if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() ||
-				str(got.RuntimeError) != str(before.RuntimeError) || *got.LeaseID != *before.LeaseID || str(got.CommissionedTokenID) != str(before.CommissionedTokenID) {
+			if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() ||
+				str(got.RuntimeError) != str(before.RuntimeError) || *got.ContainerID != *before.ContainerID || str(got.CommissionedTokenID) != str(before.CommissionedTokenID) {
 				t.Errorf("the row: %+v %s", got, str(got.RuntimeError))
 			}
 			comesUp(t, e, w.ID)
@@ -138,7 +129,7 @@ func TestAStartLosesToALeaseAndLeavesTheRow(t *testing.T) {
 func TestAWorkspaceClosedWhileItStarts(t *testing.T) {
 	for name, idp := range map[string]error{"minted": nil, "not minted": errors.New("qits-idp answered 503")} {
 		t.Run(name, func(t *testing.T) {
-			e := lt.New(t, "")
+			e := onNodes(t, lt.NodeNas)
 			w, log := slot(t, e), logging(e)
 			e.Tokens.OnCommission = func() {
 				if err := e.Service.Discard(ctx, w.ID, ""); err != nil {
@@ -150,7 +141,7 @@ func TestAWorkspaceClosedWhileItStarts(t *testing.T) {
 			refusal(t, err, 404, "")
 			got := row(t, e, w.ID)
 			if got.Status != apigen.WorkspaceStatusAbandoned.String() || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() ||
-				got.RuntimeError != nil || got.CommissionedTokenID != nil || len(created(e)) != 0 {
+				got.RuntimeError != nil || got.CommissionedTokenID != nil || len(e.Nodes.WorkspacePuts()) != 0 {
 				t.Errorf("the row: %+v %s", got, str(got.RuntimeError))
 			}
 			quiet(t, e, log)
@@ -158,61 +149,52 @@ func TestAWorkspaceClosedWhileItStarts(t *testing.T) {
 	}
 }
 
-// The loser has gone, trusting in the winner, which then gets no lease: the
+// The loser has gone, trusting in the winner, which then gets no container: the
 // row says why, FAILED only for a refusal that stays.
 func TestAWinnerThatFailsSaysWhy(t *testing.T) {
-	for status, want := range map[int]struct{ runtime, why string }{
-		403: {apigen.WorkspaceRuntimeStatusFailed.String(), "TARGET_REFUSED: no"},
-		503: {apigen.WorkspaceRuntimeStatusStopped.String(), "TARGET_UNAVAILABLE: no"},
+	for name, c := range map[string]struct {
+		breakNode func(e *lt.Env)
+		runtime   string
+		why       string
+	}{
+		"too large": {func(e *lt.Env) {
+			e.Nodes.Shares[lt.NodeNas] = &lt.Share{UsableMb: 40000, Percent: 50}
+			e.Nodes.TooLarge[lt.NodeNas] = true
+		}, apigen.WorkspaceRuntimeStatusFailed.String(), "WORKSPACE_REQUEST_TOO_LARGE: "},
+		"away": {func(e *lt.Env) { e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Away = true }) }, apigen.WorkspaceRuntimeStatusStopped.String(), "NODES_CONTROL_UNAVAILABLE: "},
 	} {
-		e := lt.New(t, "")
-		w := slot(t, e)
-		e.System.RefuseCreate = &lt.Refusal{Status: status, Code: "NO", Message: "no"}
-		e.Service.AgentConfigurations = fetches(func() (lifecycle.AgentConfigurationResult, error) {
-			// The loser: its decommission is behind it, so it finds the winner's token.
-			token := str(row(t, e, w.ID).CommissionedTokenID)
-			if _, err := e.Service.DB.Exec(ctx, "update workspace set commissioned_token_id = null where id = $1", w.ID); err != nil {
-				t.Error(err)
-			}
-			e.Tokens.OnCommission = func() {
-				if _, err := e.Service.DB.Exec(ctx, "update workspace set commissioned_token_id = $2 where id = $1", w.ID, token); err != nil {
+		t.Run(name, func(t *testing.T) {
+			e := onNodes(t, lt.NodeNas)
+			w := slot(t, e)
+			c.breakNode(e)
+			e.Service.AgentConfigurations = fetches(func() (lifecycle.AgentConfigurationResult, error) {
+				// The loser: its decommission is behind it, so it finds the winner's token.
+				token := str(row(t, e, w.ID).CommissionedTokenID)
+				if _, err := e.Service.DB.Exec(ctx, "update workspace set commissioned_token_id = null where id = $1", w.ID); err != nil {
 					t.Error(err)
 				}
+				e.Tokens.OnCommission = func() {
+					if _, err := e.Service.DB.Exec(ctx, "update workspace set commissioned_token_id = $2 where id = $1", w.ID, token); err != nil {
+						t.Error(err)
+					}
+				}
+				if _, err := e.Service.Start(ctx, w.ID); err != nil {
+					t.Error(err)
+				}
+				return lifecycle.AgentConfigurationResult{Raw: agentConfig}, nil
+			})
+			_, _ = e.Service.Start(ctx, w.ID)
+			if got := row(t, e, w.ID); got.RuntimeStatus != c.runtime || !strings.HasPrefix(str(got.RuntimeError), c.why) || got.CommissionedTokenID != nil {
+				t.Errorf("%s: %+v %s", name, got, str(got.RuntimeError))
 			}
-			if _, err := e.Service.Start(ctx, w.ID); err != nil {
-				t.Error(err)
-			}
-			return lifecycle.AgentConfigurationResult{Raw: agentConfig}, nil
 		})
-		_, _ = e.Service.Start(ctx, w.ID)
-		if got := row(t, e, w.ID); got.RuntimeStatus != want.runtime || str(got.RuntimeError) != want.why || got.CommissionedTokenID != nil {
-			t.Errorf("%d: %+v %s", status, got, str(got.RuntimeError))
-		}
 	}
 }
 
-// A start whose caller goes away is no failure of the workspace, and it leaves
-// a reason and no token.
-func TestAStartCutShortSaysWhy(t *testing.T) {
-	e := lt.New(t, "")
-	w := slot(t, e)
-	cut, cancel := context.WithCancel(ctx)
-	e.Service.AgentConfigurations = fetches(func() (lifecycle.AgentConfigurationResult, error) {
-		cancel()
-		return lifecycle.AgentConfigurationResult{Raw: agentConfig}, nil
-	})
-	_, err := e.Service.Start(cut, w.ID)
-	refusal(t, err, 409, "TARGET_UNAVAILABLE")
-	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() ||
-		!strings.HasPrefix(str(got.RuntimeError), "TARGET_UNAVAILABLE: ") || got.CommissionedTokenID != nil {
-		t.Fatalf("the row: %+v %s", got, str(got.RuntimeError))
-	}
-}
-
-// A start died with the service between its token and its lease: the next
+// A start died with the service between its token and its container: the next
 // start takes its token off and works; with no next one the row says so.
 func TestADeadStartIsFound(t *testing.T) {
-	e := lt.New(t, "")
+	e := onNodes(t, lt.NodeNas)
 	now := time.Now()
 	lifecycle.SetClock(e.Service, func() time.Time { return now })
 	dead := func(token string) store.Workspace {
@@ -226,7 +208,7 @@ func TestADeadStartIsFound(t *testing.T) {
 	if _, err := e.Service.Start(ctx, restarted.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := row(t, e, restarted.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || got.LeaseID == nil ||
+	if got := row(t, e, restarted.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() || got.ContainerID == nil ||
 		!slices.Contains(e.Tokens.DeletedIDs(), "dead-1") {
 		t.Fatalf("started again: %+v %s", got, str(got.RuntimeError))
 	}
@@ -249,17 +231,18 @@ func TestADeadStartIsFound(t *testing.T) {
 	if got := row(t, e, moving.ID); got.RuntimeError != nil || str(got.CommissionedTokenID) != "alive" {
 		t.Fatalf("a start under way: %+v %s", got, str(got.RuntimeError))
 	}
-	if got := row(t, e, restarted.ID); got.LeaseID == nil || got.CommissionedTokenID == nil {
-		t.Fatalf("a workspace with a lease: %+v", got)
+	if got := row(t, e, restarted.ID); got.ContainerID == nil || got.CommissionedTokenID == nil {
+		t.Fatalf("a workspace with a container: %+v", got)
 	}
 	if e.Agents.Kicks == 0 {
 		t.Error("the agents were not told")
 	}
 }
 
-// Many starts and recreates at once end in one lease, the row's.
-func TestStartsAtOnceEndInOneLease(t *testing.T) {
-	e := lt.New(t, "")
+// Many starts at once end in one container, the row's.
+func TestStartsAtOnceEndInOneContainer(t *testing.T) {
+	e := onNodes(t, lt.NodeNas)
+	e.Nodes.Resources[1].Memory.AvailableBytes = 64 << 30
 	lifecycle.SetPause(e.Service, 5*time.Millisecond)
 	log := logging(e)
 	for range 10 {
@@ -274,12 +257,11 @@ func TestStartsAtOnceEndInOneLease(t *testing.T) {
 		}
 		all.Wait()
 		got := row(t, e, w.ID)
-		if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || got.LeaseID == nil || got.CommissionedToken == nil {
+		if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() || got.ContainerID == nil || got.CommissionedToken == nil {
 			t.Fatalf("the row: %+v %s", got, str(got.RuntimeError))
 		}
-		l := e.System.Lease(got.LeaseID.String())
-		if l.State != leases.StateQueued || l.Spec.Env["QITS_TOKEN"] != *got.CommissionedToken || slices.Contains(e.Tokens.DeletedIDs(), *got.CommissionedTokenID) {
-			t.Fatalf("the lease is %s and its token is not the row's", l.State)
+		if slices.Contains(e.Tokens.DeletedIDs(), *got.CommissionedTokenID) {
+			t.Fatalf("the row's token %s was deleted", *got.CommissionedTokenID)
 		}
 	}
 	quiet(t, e, log)

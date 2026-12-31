@@ -73,8 +73,8 @@ var entityDocs = entitydocs.Options{
 			"ended, so that it is deleted a week later (qits-5400); bookkeeping no API hands out"),
 		"node_name": entitydocs.Technical("The nodes of nodes-control by id with the name that the rows here have for each, so that a renamed node " +
 			"keeps its workspaces (qits-5997); bookkeeping no API hands out"),
-		"kept_work_volume": entitydocs.Technical("The work volumes that a recreate left behind and when, so that each " +
-			"is purged a week later (qits-5400); bookkeeping no API hands out"),
+		"kept_work_volume": entitydocs.Technical("The work volumes that a recreate left behind (qits-5400); " +
+			"nothing uses it any more, and a later migration drops it"),
 		"desk_failure": entitydocs.Technical("When a desk was down through a fault and why, so that one that fails again and again is told of (qits-5837); " +
 			"bookkeeping no API hands out"),
 		"desk_memory_wait": entitydocs.Technical("What the version before desk_trouble told of the desks that wait for memory (qits-5823); " +

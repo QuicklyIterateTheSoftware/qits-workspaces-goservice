@@ -66,6 +66,7 @@ func TestATokenWithoutAProjectLacksTheClaimAlone(t *testing.T) {
 
 func TestAContainersTokenNamesNoProject(t *testing.T) {
 	e := inProject(t)
+	e.PlaceOn(t, lt.NodeNas)
 	w := slot(t, e)
 	start := func() {
 		t.Helper()
@@ -80,15 +81,15 @@ func TestAContainersTokenNamesNoProject(t *testing.T) {
 		}
 	}
 	start()
-	// The lease names the project as before.
-	if last := e.System.Last(); last.Spec.Project != lt.ProjectID {
-		t.Errorf("the lease is of %q", last.Spec.Project)
+	// The container carries the project as before.
+	if puts := e.Nodes.WorkspacePuts(); len(puts) != 1 || puts[0].Request.Environment["QITS_WORKSPACE_DAEMON_PROJECT_ID"] != lt.ProjectID {
+		t.Errorf("the container is of %+v", puts)
 	}
 	stop()
 	if !slices.Equal(e.Tokens.Projects, []string{""}) || !slices.Equal(e.Tokens.Workspaces, []string{claimOf(w)}) {
 		t.Errorf("claims %q, %q", e.Tokens.Projects, e.Tokens.Workspaces)
 	}
-	// The token needs no project now, but the lease does: the start fails for that, and gives the token back.
+	// The token needs no project now, but the container spec does: the start fails for that, and gives the token back.
 	e.Repos.ProjectsDown = true
 	_, _ = e.Service.Start(ctx, w.ID)
 	got := row(t, e, w.ID)

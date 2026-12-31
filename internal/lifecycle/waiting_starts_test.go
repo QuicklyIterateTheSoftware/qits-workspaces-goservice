@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -24,8 +23,7 @@ const itself = "; it starts by itself once a node has room"
 
 // roomFor makes nas a node with room for n workspaces.
 func roomFor(e *lt.Env, n int64) {
-	e.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 1000, NodeReserveBytes: 2 * gib,
-		MemoryMaxBytes: (1000 + 2048 + n*6144) << 20}}
+	split(e, n*6144)
 }
 
 // onFullNode is a workspace that runs on nas, which has no room for another one.
@@ -299,13 +297,9 @@ func TestTheLongestWaitingStartGoesFirst(t *testing.T) {
 // restarted is a second instance of the service: the same database and fakes, and nothing in memory.
 func restarted(t *testing.T, e *lt.Env) *lifecycle.Service {
 	t.Helper()
-	client, err := leases.New(leases.Options{URL: e.System.URL, Client: &http.Client{Timeout: 10 * time.Second}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	s := lifecycle.New(&lifecycle.Service{
-		Settings: lt.Settings(), DB: e.Service.DB, Leases: client, Tokens: e.Tokens, Repositories: e.Repos, Registry: e.Daemons,
-		AgentDaemons: e.Daemons, Agents: e.Agents, Bus: e.Bus, Containers: e.Service.Containers, TargetReserves: e.Reserves,
+		Settings: lt.Settings(), DB: e.Service.DB, Tokens: e.Tokens, Repositories: e.Repos, Registry: e.Daemons,
+		AgentDaemons: e.Daemons, Agents: e.Agents, Bus: e.Bus, Containers: e.Service.Containers,
 	})
 	bg, cancel := context.WithCancel(context.Background())
 	s.SetBackground(bg)
@@ -530,26 +524,6 @@ func TestAWaitingStartOutlivesNodesControlAway(t *testing.T) {
 	delete(e.Nodes.NoSpace, lt.NodeNas)
 	pass(time.Minute)
 	startsNow(t, e, w)
-}
-
-// A workspace on a lease that is recreated onto a node waits there for room too.
-func TestARecreateFromALeaseOntoAFullNodeWaits(t *testing.T) {
-	e := onNodes(t)
-	roomFor(e, 1)
-	w, l := started(t, e)
-	e.PlaceOn(t, lt.NodeNas)
-	another(e, "c1", 2048)
-	recreate(t, e, w.ID)
-	if ends := e.System.EndsOf(l.ID); len(ends) != 1 {
-		t.Fatalf("ends %v", ends)
-	}
-	waits(t, e, w.ID, "waiting to start")
-	e.Service.StartWaiting(ctx)
-	waits(t, e, w.ID, "no space available")
-	e.Nodes.Forget("c1")
-	if got := startsNow(t, e, w); str(got.Node) != lt.NodeNas || got.LeaseID != nil {
-		t.Fatalf("row: %+v", got)
-	}
 }
 
 // Run makes the waiting starts by itself.

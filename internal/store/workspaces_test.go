@@ -100,10 +100,10 @@ func TestWorkspaceLeaseQueries(t *testing.T) {
 	ctx := context.Background()
 	pool := testkit.Database(t)
 	q := store.New(pool)
-	w, err := q.InsertSlot(ctx, store.InsertSlotParams{RepositoryID: "r1"})
+	w, err := q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: "r1", Leader: "alice"})
 	must(t, "insert", err)
-	lease, target := uuid.New(), uuid.New()
-	record := store.RecordLeaseParams{ID: w.ID, LeaseID: lease, TargetID: &target,
+	lease := uuid.New()
+	record := store.RecordLeaseParams{ID: w.ID, LeaseID: lease,
 		Detail: ptr("waiting"), QueuedAt: ptr(at(1)), TokenID: "tok-1"}
 
 	if n, err := q.RecordLease(ctx, record); err != nil || n != 0 {
@@ -127,12 +127,9 @@ func TestWorkspaceLeaseQueries(t *testing.T) {
 	got, err := q.FindWorkspaceByLease(ctx, lease)
 	must(t, "by lease", err)
 	if got.ID != w.ID || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || *got.RuntimeError != "waiting" ||
-		*got.TargetID != target || !got.QueuedAt.Equal(at(1)) || got.OomKills != nil || got.OomScope != nil ||
+		!got.QueuedAt.Equal(at(1)) || got.OomKills != nil || got.OomScope != nil ||
 		got.RecreateRequestedAt != nil || got.RecreateRequestedBy != nil {
 		t.Fatalf("after the lease: %+v", got)
-	}
-	if n, err := q.CountWaitingForTarget(ctx); err != nil || n != 1 {
-		t.Fatalf("waiting: %d %v", n, err)
 	}
 	tokens, err := q.LiveWorkspaceTokenIDs(ctx)
 	if err != nil || len(tokens) != 1 || tokens[0] != "tok-1" {

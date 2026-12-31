@@ -14,11 +14,55 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
+
+// LeaseState is the lifecycle state of a local ad-hoc lease.
+type LeaseState string
+
+const (
+	StateQueued  LeaseState = "QUEUED"
+	StateGranted LeaseState = "GRANTED"
+	StateRunning LeaseState = "RUNNING"
+	StateExited  LeaseState = "EXITED"
+	StateFailed  LeaseState = "FAILED"
+	StateEnding  LeaseState = "ENDING"
+	StateEnded   LeaseState = "ENDED"
+)
+
+// Live tells whether the lease has not yet ended.
+func (s LeaseState) Live() bool { return s != StateEnded }
+
+// Lease is a local ad-hoc lease as the lifecycle observes it.
+type Lease struct {
+	ID          string
+	OwnerRef    string
+	State       LeaseState
+	Detail      string
+	ExitCode    *int
+	RequestedAt time.Time
+}
+
+// reasonMax is the longest stop/delete reason kept, in UTF-16 code units.
+const reasonMax = 500
+
+// cutReason cuts reason to reasonMax UTF-16 code units on a rune boundary.
+func cutReason(s string) string {
+	units := 0
+	for i, r := range s {
+		n := 1
+		if r >= 0x10000 {
+			n = 2
+		}
+		if units+n > reasonMax {
+			return s[:i]
+		}
+		units += n
+	}
+	return s
+}
 
 // The leases of ad-hoc workspaces, which this service keeps itself (qits-5350).
 // Such a lease has no target. It waits QUEUED until its holder claims it with
@@ -47,34 +91,10 @@ const (
 	codeLeaseExists     = "LEASE_EXISTS"
 )
 
-// leaseKeeper keeps a workspace's lease: qits-system, or this service's table
-// for an ad-hoc one. A lease its keeper does not know is over.
-type leaseKeeper interface {
-	GetLease(ctx context.Context, id string) (leases.Lease, bool, error)
-	EndLease(ctx context.Context, id, reason string) (leases.Lease, bool, error)
-}
-
-func (s *Service) leasesOf(row store.Workspace) leaseKeeper {
-	if row.Adhoc {
-		return keptLeases{s}
-	}
-	return s.Leases
-}
-
-type keptLeases struct{ s *Service }
-
-func (k keptLeases) GetLease(ctx context.Context, id string) (leases.Lease, bool, error) {
-	return k.s.keptLease(ctx, id)
-}
-
-func (k keptLeases) EndLease(ctx context.Context, id, reason string) (leases.Lease, bool, error) {
-	return k.s.endKept(ctx, id, reason)
-}
-
-// asLease is a lease kept here as the lifecycle reads any.
-func asLease(l store.AdhocLease) leases.Lease {
-	out := leases.Lease{ID: l.ID.String(), OwnerRef: strconv.FormatInt(l.WorkspaceID, 10),
-		State: leases.LeaseState(l.State), Detail: deref(l.Detail), RequestedAt: l.RequestedAt}
+// asLease is a lease kept here as the lifecycle reads it.
+func asLease(l store.AdhocLease) Lease {
+	out := Lease{ID: l.ID.String(), OwnerRef: strconv.FormatInt(l.WorkspaceID, 10),
+		State: LeaseState(l.State), Detail: deref(l.Detail), RequestedAt: l.RequestedAt}
 	if l.ExitCode != nil {
 		code := int(*l.ExitCode)
 		out.ExitCode = &code
@@ -90,7 +110,7 @@ func leaseView(l store.AdhocLease) apigen.AdhocLease {
 }
 
 // keepLease writes a new lease, QUEUED. A workspace has one at a time.
-func (s *Service) keepLease(ctx context.Context, row store.Workspace, from leases.LeaseSpec) (leases.Lease, error) {
+func (s *Service) keepLease(ctx context.Context, row store.Workspace, from LeaseSpec) (Lease, error) {
 	// Field by field: nothing else of a spec goes to a person's machine.
 	spec := apigen.ClaimedLeaseSpec{Image: from.Image, Env: from.Env, User: from.User}
 	if l := from.Limits; l != nil {
@@ -102,43 +122,43 @@ func (s *Service) keepLease(ctx context.Context, row store.Workspace, from lease
 	}
 	raw, err := json.Marshal(spec)
 	if err != nil {
-		return leases.Lease{}, errors.New("the spec of an ad-hoc lease could not be written as JSON")
+		return Lease{}, errors.New("the spec of an ad-hoc lease could not be written as JSON")
 	}
 	l, err := s.q.InsertAdhocLease(ctx, store.InsertAdhocLeaseParams{ID: uuid.New(), WorkspaceID: row.ID, Holder: deref(row.Leader),
 		Spec: raw, RequestedAt: s.now().UTC()})
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.ConstraintName == "uq_adhoc_lease_live" {
-		return leases.Lease{}, &leases.Refused{Op: "create a lease", Status: http.StatusConflict, Code: codeLeaseExists,
+		return Lease{}, &Refusal{Status: http.StatusConflict, Code: codeLeaseExists,
 			Message: fmt.Sprintf("Workspace %d has a live lease already", row.ID)}
 	}
 	if err != nil {
-		return leases.Lease{}, err
+		return Lease{}, err
 	}
 	return asLease(l), nil
 }
 
 // keptLease reads a lease kept here; kept is false for one that is not.
-func (s *Service) keptLease(ctx context.Context, id string) (_ leases.Lease, kept bool, _ error) {
+func (s *Service) keptLease(ctx context.Context, id string) (_ Lease, kept bool, _ error) {
 	leaseID, err := uuid.Parse(id)
 	if err != nil {
-		return leases.Lease{}, false, nil
+		return Lease{}, false, nil
 	}
 	l, err := s.q.GetAdhocLease(ctx, leaseID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return leases.Lease{}, false, nil
+		return Lease{}, false, nil
 	}
 	if err != nil {
-		return leases.Lease{}, false, err
+		return Lease{}, false, err
 	}
 	return asLease(l), true, nil
 }
 
 // endKept ends a lease kept here; kept is false for one that is not. One whose
 // container may run is ENDING until its CLI reports, or the grace is over.
-func (s *Service) endKept(ctx context.Context, id, reason string) (_ leases.Lease, kept bool, _ error) {
+func (s *Service) endKept(ctx context.Context, id, reason string) (_ Lease, kept bool, _ error) {
 	leaseID, err := uuid.Parse(id)
 	if err != nil {
-		return leases.Lease{}, false, nil
+		return Lease{}, false, nil
 	}
 	var ended store.AdhocLease
 	err = s.tx(ctx, func(q *store.Queries) error {
@@ -148,13 +168,13 @@ func (s *Service) endKept(ctx context.Context, id, reason string) (_ leases.Leas
 		}
 		ended = l
 		now := s.now().UTC()
-		switch leases.LeaseState(l.State) {
-		case leases.StateEnded, leases.StateEnding:
+		switch LeaseState(l.State) {
+		case StateEnded, StateEnding:
 			return nil
-		case leases.StateGranted, leases.StateRunning:
-			l.State, l.EndingSince = string(leases.StateEnding), &now
+		case StateGranted, StateRunning:
+			l.State, l.EndingSince = string(StateEnding), &now
 		default:
-			l.State, l.EndedAt = string(leases.StateEnded), &now
+			l.State, l.EndedAt = string(StateEnded), &now
 		}
 		if why := strings.TrimSpace(reason); why != "" {
 			l.Detail = &why
@@ -163,10 +183,10 @@ func (s *Service) endKept(ctx context.Context, id, reason string) (_ leases.Leas
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return leases.Lease{}, false, nil
+		return Lease{}, false, nil
 	}
 	if err != nil {
-		return leases.Lease{}, false, err
+		return Lease{}, false, err
 	}
 	return asLease(ended), true, nil
 }
@@ -176,19 +196,17 @@ func leaseUpdate(l store.AdhocLease) store.UpdateAdhocLeaseParams {
 		LastReportAt: l.LastReportAt, EndingSince: l.EndingSince, EndedAt: l.EndedAt}
 }
 
-// endLease ends row's lease for a caller that does not write the row.
-// qits-system tells of the end in an event; of one kept here nothing would.
-func (s *Service) endLease(ctx context.Context, row store.Workspace, id, reason string) error {
-	l, found, err := s.leasesOf(row).EndLease(ctx, id, reason)
-	if row.Adhoc && found {
+// endLease ends an ad-hoc workspace's lease and observes the resulting state.
+func (s *Service) endLease(ctx context.Context, _ store.Workspace, id, reason string) error {
+	l, found, err := s.endKept(ctx, id, reason)
+	if found {
 		s.leaseMoved(ctx, l)
 	}
 	return err
 }
 
-// leaseMoved is what onLeaseChanged is for a lease at qits-system. A caller
-// that goes away does not stop it: the lease has moved.
-func (s *Service) leaseMoved(ctx context.Context, l leases.Lease) {
+// leaseMoved applies a local ad-hoc lease transition and wakes the agent scheduler when needed.
+func (s *Service) leaseMoved(ctx context.Context, l Lease) {
 	if s.observe(context.WithoutCancel(ctx), l, true) == changed {
 		s.Agents.Kick()
 	}
@@ -224,7 +242,7 @@ func lockForHolder(ctx context.Context, q *store.Queries, id uuid.UUID, holder s
 		return l, err
 	case holder == "" || l.Holder != holder:
 		return l, leaseRefused(http.StatusForbidden, CodeNotYourLease, "Lease %s is another person's; only its holder claims it and reports on it", id)
-	case l.State == string(leases.StateEnded):
+	case l.State == string(StateEnded):
 		why := ""
 		if d := deref(l.Detail); d != "" {
 			why = ": " + d
@@ -256,9 +274,9 @@ func (s *Service) ClaimAdhocLease(ctx context.Context, id, holder string, in api
 		if l.Claimant != nil && *l.Claimant != in.Claimant {
 			return claimedElsewhere(l)
 		}
-		switch leases.LeaseState(l.State) {
-		case leases.StateQueued, leases.StateGranted, leases.StateRunning:
-		case leases.StateEnding:
+		switch LeaseState(l.State) {
+		case StateQueued, StateGranted, StateRunning:
+		case StateEnding:
 			return leaseRefused(http.StatusConflict, CodeLeaseEnding, "Lease %s is ENDING; stop its container and report ENDED", id)
 		default:
 			return leaseRefused(http.StatusConflict, CodeLeaseNotRunning, "Lease %s is %s; it is not started again", id, l.State)
@@ -266,7 +284,7 @@ func (s *Service) ClaimAdhocLease(ctx context.Context, id, holder string, in api
 		if json.Unmarshal(l.Spec, &spec) != nil {
 			return fmt.Errorf("the spec of lease %s is not readable", id) // not why: that could show a value
 		}
-		moved = l.State == string(leases.StateQueued) || deref(l.Host) != in.Host
+		moved = l.State == string(StateQueued) || deref(l.Host) != in.Host
 		claimed, err = q.ClaimAdhocLease(ctx, store.ClaimAdhocLeaseParams{ID: leaseID, Claimant: in.Claimant, Host: in.Host, At: s.now().UTC()})
 		return err
 	})
@@ -298,9 +316,9 @@ func (s *Service) ReportAdhocLease(ctx context.Context, id, holder string, in Le
 	if !validLeaseName(in.Claimant) {
 		return none, leaseRefused(http.StatusBadRequest, "", "A report needs the claimant of the claim")
 	}
-	said := leases.LeaseState(strings.ToUpper(strings.TrimSpace(in.State)))
+	said := LeaseState(strings.ToUpper(strings.TrimSpace(in.State)))
 	switch said {
-	case leases.StateRunning, leases.StateExited, leases.StateFailed, leases.StateEnded:
+	case StateRunning, StateExited, StateFailed, StateEnded:
 	default:
 		return none, leaseRefused(http.StatusBadRequest, "", "A report's state is RUNNING, EXITED, FAILED or ENDED")
 	}
@@ -333,25 +351,25 @@ func (s *Service) ReportAdhocLease(ctx context.Context, id, holder string, in Le
 }
 
 // applyReport moves a claimed lease by a report, and tells whether it moved.
-func applyReport(l *store.AdhocLease, said leases.LeaseState, detail *string, exitCode *int32, now time.Time) bool {
-	switch leases.LeaseState(l.State) {
-	case leases.StateEnding:
-		if said == leases.StateRunning {
+func applyReport(l *store.AdhocLease, said LeaseState, detail *string, exitCode *int32, now time.Time) bool {
+	switch LeaseState(l.State) {
+	case StateEnding:
+		if said == StateRunning {
 			return false
 		}
 		// The container is gone, whatever its last word: the end that was asked for is done.
-		l.State, l.EndedAt = string(leases.StateEnded), &now
+		l.State, l.EndedAt = string(StateEnded), &now
 		return true
-	case leases.StateGranted, leases.StateRunning:
-		if said == leases.StateRunning {
+	case StateGranted, StateRunning:
+		if said == StateRunning {
 			if l.State == string(said) {
 				return false
 			}
 			l.State, l.StartedAt, l.Detail = string(said), &now, nil
 			return true
 		}
-		if said == leases.StateEnded {
-			said = leases.StateExited // ENDED is this service's word
+		if said == StateEnded {
+			said = StateExited // ENDED is this service's word
 		}
 		l.State, l.ExitCode, l.Detail, l.EndedAt = string(said), exitCode, detail, &now
 		return true
@@ -361,16 +379,16 @@ func applyReport(l *store.AdhocLease, said leases.LeaseState, detail *string, ex
 
 // reportDetail is the detail of a report: what the CLI said, cut to
 // leaseDetailMax characters, or a text for a state that needs one.
-func reportDetail(said leases.LeaseState, given *string) *string {
+func reportDetail(said LeaseState, given *string) *string {
 	d := strings.TrimSpace(strings.ReplaceAll(deref(given), "\x00", ""))
 	if r := []rune(d); len(r) > leaseDetailMax {
 		d = string(r[:leaseDetailMax])
 	}
 	if d == "" {
 		switch said {
-		case leases.StateFailed:
+		case StateFailed:
 			d = "its holder's machine could not start it"
-		case leases.StateEnded:
+		case StateEnded:
 			d = "its holder's machine removed its container"
 		}
 	}
@@ -428,17 +446,17 @@ func (s *Service) endUnreported(ctx context.Context, now time.Time) {
 				return err
 			}
 			// Since the list was read a report may have come in, or the other process ended it.
-			state := leases.LeaseState(l.State)
-			if state != leases.StateGranted && state != leases.StateRunning && state != leases.StateEnding ||
+			state := LeaseState(l.State)
+			if state != StateGranted && state != StateRunning && state != StateEnding ||
 				l.LastReportAt == nil || l.LastReportAt.After(since) {
 				return nil
 			}
 			detail := fmt.Sprintf("no report from %s for %s", deref(l.Host), s.Settings.AdhocReportGrace)
-			if state == leases.StateEnding && deref(l.Detail) != "" {
+			if state == StateEnding && deref(l.Detail) != "" {
 				detail = *l.Detail + "; " + detail
 			}
 			at := now.UTC()
-			l.State, l.EndedAt, l.Detail = string(leases.StateEnded), &at, &detail
+			l.State, l.EndedAt, l.Detail = string(StateEnded), &at, &detail
 			l, err = q.UpdateAdhocLease(ctx, leaseUpdate(l))
 			ended = &l
 			return err

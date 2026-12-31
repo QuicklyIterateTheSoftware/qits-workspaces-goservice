@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -18,14 +17,14 @@ import (
 
 // The daemon that connects after its start gave up waiting (qits-5438).
 
-// lateEnv is an Env, with nodes-control when nodes are given, that waits only shortly for a daemon.
+// lateEnv is an Env on nodes-control that waits only shortly for a daemon.
 func lateEnv(t *testing.T, nodes ...string) *lt.Env {
 	t.Helper()
 	e := lt.New(t, "")
-	if len(nodes) > 0 {
-		e.WithNodes(t)
-		e.PlaceOn(t, nodes...)
+	if len(nodes) == 0 {
+		nodes = []string{lt.NodeLab}
 	}
+	e.PlaceOn(t, nodes...)
 	e.Service.Settings.ProvisionConnectTimeout = 300 * time.Millisecond
 	return e
 }
@@ -36,10 +35,6 @@ func begun(t *testing.T, e *lt.Env) store.Workspace {
 	w := slot(t, e)
 	if _, err := e.Service.Start(ctx, w.ID); err != nil {
 		t.Fatal(err)
-	}
-	if e.Nodes == nil {
-		e.System.Set(e.System.Last().ID, leases.StateRunning)
-		e.Service.ReconcileLeases(ctx)
 	}
 	return w
 }
@@ -92,44 +87,40 @@ func connect(e *lt.Env, s *lifecycle.Service, id int64) {
 }
 
 func TestADaemonThatConnectsLateBringsItsWorkspaceUp(t *testing.T) {
-	for name, nodes := range map[string][]string{"lease": nil, "node": {lt.NodeLab}} {
-		t.Run(name, func(t *testing.T) {
-			e := lateEnv(t, nodes...)
-			w := tooLate(t, e)
-			hints := make(chan string, 100)
-			e.Service.OnChange = func(_ string, id int64) { hints <- status(t, e, id) }
-			var kicks int
-			e.Agents.Read(func(a *lt.Agents) { kicks = a.Kicks })
-			connect(e, e.Service, w.ID)
-			becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusProvisioning)
-			if got := row(t, e, w.ID); got.RuntimeError != nil {
-				t.Fatalf("error: %s", str(got.RuntimeError))
-			}
-			if got := <-hints; got != apigen.WorkspaceRuntimeStatusProvisioning.String() {
-				t.Fatalf("hint at %s", got)
-			}
-			// The reconciles leave the row to the wait.
-			e.Service.ReconcileLeases(ctx)
-			e.Service.ReconcileContainers(ctx)
-			if got := status(t, e, w.ID); got != apigen.WorkspaceRuntimeStatusProvisioning.String() {
-				t.Fatalf("not waited for: %s", got)
-			}
-			e.Service.Provisioned(w.ID, true, "")
-			becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
-			nothingWaits(t, e)
-			got := row(t, e, w.ID)
-			if got.RuntimeError != nil || !sameID(got.LeaseID, w.LeaseID) || !sameID(got.ContainerID, w.ContainerID) || count(e.Names(), "WorkspaceStarted") != 1 {
-				t.Fatalf("row: %+v, events %v", got, e.Names())
-			}
-			e.Agents.Read(func(a *lt.Agents) {
-				if a.Kicks == kicks {
-					t.Fatal("the agents were not asked for a pass")
-				}
-			})
-			if _, _, late := lifecycle.Kept(e.Service); late != 0 {
-				t.Fatalf("%d late rows are kept", late)
-			}
-		})
+	e := lateEnv(t, lt.NodeLab)
+	w := tooLate(t, e)
+	hints := make(chan string, 100)
+	e.Service.OnChange = func(_ string, id int64) { hints <- status(t, e, id) }
+	var kicks int
+	e.Agents.Read(func(a *lt.Agents) { kicks = a.Kicks })
+	connect(e, e.Service, w.ID)
+	becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusProvisioning)
+	if got := row(t, e, w.ID); got.RuntimeError != nil {
+		t.Fatalf("error: %s", str(got.RuntimeError))
+	}
+	if got := <-hints; got != apigen.WorkspaceRuntimeStatusProvisioning.String() {
+		t.Fatalf("hint at %s", got)
+	}
+	// The reconciles leave the row to the wait.
+	e.Service.ReconcileLeases(ctx)
+	e.Service.ReconcileContainers(ctx)
+	if got := status(t, e, w.ID); got != apigen.WorkspaceRuntimeStatusProvisioning.String() {
+		t.Fatalf("not waited for: %s", got)
+	}
+	e.Service.Provisioned(w.ID, true, "")
+	becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
+	nothingWaits(t, e)
+	got := row(t, e, w.ID)
+	if got.RuntimeError != nil || !sameID(got.ContainerID, w.ContainerID) || count(e.Names(), "WorkspaceStarted") != 1 {
+		t.Fatalf("row: %+v, events %v", got, e.Names())
+	}
+	e.Agents.Read(func(a *lt.Agents) {
+		if a.Kicks == kicks {
+			t.Fatal("the agents were not asked for a pass")
+		}
+	})
+	if _, _, late := lifecycle.Kept(e.Service); late != 0 {
+		t.Fatalf("%d late rows are kept", late)
 	}
 }
 
@@ -148,7 +139,7 @@ func TestALateDaemonIsTakenOverAfterARestartOfTheService(t *testing.T) {
 	e := lateEnv(t)
 	w := tooLate(t, e)
 	was := e.Service
-	again := lifecycle.New(&lifecycle.Service{Settings: was.Settings, DB: was.DB, Leases: was.Leases, Tokens: was.Tokens,
+	again := lifecycle.New(&lifecycle.Service{Settings: was.Settings, DB: was.DB, Containers: was.Containers, Tokens: was.Tokens,
 		Repositories: was.Repositories, Registry: was.Registry, AgentDaemons: was.AgentDaemons, Agents: was.Agents, Bus: was.Bus, Log: was.Log})
 	back, cancel := context.WithCancel(ctx)
 	again.SetBackground(back)
@@ -190,7 +181,7 @@ func TestALateDaemonWhoseProvisionFailsFailsTheRow(t *testing.T) {
 func TestAnotherFailureIsNotTakenOver(t *testing.T) {
 	for name, change := range map[string]string{
 		"target": "runtime_error = 'the target could not start the workspace'",
-		"ended":  "lease_id = null",
+		"ended":  "container_id = null",
 		"closed": "status = 'ABANDONED'",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -258,7 +249,7 @@ func TestADaemonThatConnectsWhileTheRowIsWrittenFailedIsTakenOver(t *testing.T) 
 
 func TestAReconnectOfARunningWorkspaceLeavesNothingBehind(t *testing.T) {
 	e := lateEnv(t)
-	w, _ := started(t, e)
+	w := startedOnNodes(t, e)
 	nothingWaits(t, e)
 	for range 3 {
 		connect(e, e.Service, w.ID)
@@ -304,8 +295,6 @@ func TestAStartAfterTheStopOfARowTakenOverIsAnOrdinaryOne(t *testing.T) {
 	if _, err := e.Service.Start(ctx, w.ID); err != nil {
 		t.Fatal(err)
 	}
-	e.System.Set(e.System.Last().ID, leases.StateRunning)
-	e.Service.ReconcileLeases(ctx)
 	connect(e, e.Service, w.ID)
 	e.Service.Provisioned(w.ID, true, "")
 	becomes(t, e, w.ID, apigen.WorkspaceRuntimeStatusRunning)
@@ -377,14 +366,6 @@ func TestALateDaemonIsNotAwaitedOnceItsContainerEnded(t *testing.T) {
 			t.Fatal("its token was not deleted")
 		}
 	}
-	for _, state := range []leases.LeaseState{leases.StateExited, leases.StateFailed, leases.StateEnded} {
-		t.Run("lease "+string(state), func(t *testing.T) {
-			e := lateEnv(t)
-			w := tooLate(t, e)
-			e.System.Set(w.LeaseID.String(), state)
-			ended(t, e, w)
-		})
-	}
 	for _, state := range []string{nodescontrol.StateExited, nodescontrol.StateStopped, nodescontrol.StateFailed, nodescontrol.StateGone, ""} {
 		t.Run("node "+state, func(t *testing.T) {
 			e := lateEnv(t, lt.NodeLab)
@@ -410,7 +391,7 @@ func TestAPersonsStartWhileADaemonIsAwaitedStartsAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := row(t, e, w.ID)
-	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || got.LeaseID == nil || *got.LeaseID == *w.LeaseID {
-		t.Fatalf("row: %s lease %v", got.RuntimeStatus, got.LeaseID)
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() || got.ContainerID == nil || str(got.CommissionedTokenID) == str(w.CommissionedTokenID) {
+		t.Fatalf("row: %s container %v token %s", got.RuntimeStatus, got.ContainerID, str(got.CommissionedTokenID))
 	}
 }

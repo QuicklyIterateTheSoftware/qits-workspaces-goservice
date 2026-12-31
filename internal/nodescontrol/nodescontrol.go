@@ -296,6 +296,31 @@ type ServiceMemory struct {
 	NewPermanentMb *int64 `json:"newPermanentMb"`
 }
 
+// MirrorServes says which kinds of mirror a node's agent last reported serving.
+type MirrorServes struct {
+	Git bool `json:"git"`
+}
+
+// MirrorReported is what a node's agent last reported about its mirror.
+type MirrorReported struct {
+	Serves MirrorServes `json:"serves"`
+}
+
+// Mirror is a node's mirror as nodes-control lists it (GET /nodes/api/mirrors).
+type Mirror struct {
+	Node     NodeRef         `json:"node"`
+	Serves   bool            `json:"serves"`
+	Reported *MirrorReported `json:"reported"`
+}
+
+// ServesGit tells whether the node serves a git mirror.
+func (m Mirror) ServesGit() bool {
+	if !m.Serves {
+		return false
+	}
+	return m.Reported == nil || m.Reported.Serves.Git
+}
+
 // Memory is a node's memory (MemoryUsage).
 type Memory struct {
 	TotalBytes     int64 `json:"totalBytes"`
@@ -444,6 +469,18 @@ func (c *Client) ListResources(ctx context.Context) ([]Resources, error) {
 	}
 	if out == nil {
 		return nil, errors.New("nodes-control answered no list of resources")
+	}
+	return out, nil
+}
+
+// ListMirrors is each node's mirror status (GET /nodes/api/mirrors).
+func (c *Client) ListMirrors(ctx context.Context) ([]Mirror, error) {
+	var out []Mirror
+	if _, err := c.do(ctx, http.MethodGet, "/nodes/api/mirrors", nil, nil, &out, http.StatusOK); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return nil, errors.New("nodes-control answered no list of mirrors")
 	}
 	return out, nil
 }

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	bt "qits.wohlben.eu/qits-workspaces-goservice/internal/branches/branchestest"
@@ -88,11 +87,11 @@ var (
 	maintenance = item{"00000000-0000-4000-8000-00000000000b", "contract-00000001-11", false, "Release request for billing-service is stuck"}
 )
 
-// stateSetup seeds one state on a fresh backend; systemDown starts it with a qits-system that
+// stateSetup seeds one state on a fresh backend; nodesDown starts it with a nodes-control that
 // is not there.
 type stateSetup struct {
-	systemDown bool
-	seed       func(t testing.TB, b *backend)
+	nodesDown bool
+	seed      func(t testing.TB, b *backend)
 }
 
 func seed(fn func(t testing.TB, b *backend)) stateSetup { return stateSetup{seed: fn} }
@@ -120,9 +119,9 @@ var stateSetups = map[string]stateSetup{
 			t.Fatal(err)
 		}
 		b.exec(t, `update workspace set workspace_id = 'ws-standing', runtime_status = 'RUNNING',
-			lease_id = $1, target_id = $2, commissioned_token_id = '00000000-0000-4000-8000-000000000022',
+			home = 'nodes', container_id = $1, commissioned_token_id = '00000000-0000-4000-8000-000000000022',
 			commissioned_token_subject = 'contract-workspace-token', commissioned_token = 'qits_tok_contract-workspace'
-			where id = $3`, leaseID, targetID, slot.ID)
+			where id = $2`, leaseID, slot.ID)
 		b.rowIDs = append(b.rowIDs, slot.ID)
 		id := uuid.MustParse("00000000-0000-4000-8000-0000000000a0")
 		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -151,7 +150,7 @@ var stateSetups = map[string]stateSetup{
 	// The ad-hoc agents of contractPerson (qits-4755).
 	"a-project-to-run-an-adhoc-agent-in": seed(func(t testing.TB, b *backend) { b.adhocWrapper() }),
 	"an-adhoc-agent-whose-lease-waits-for-its-claim": seed(func(t testing.TB, b *backend) {
-		b.adhocAgent(t, apigen.WorkspaceRuntimeStatusQueued.String(), leases.StateQueued)
+		b.adhocAgent(t, apigen.WorkspaceRuntimeStatusQueued.String(), lifecycle.StateQueued)
 	}),
 	"a-running-adhoc-agent": seed(runningAdhocAgent),
 	// Its leader asked for its removal (qits-5852).
@@ -167,22 +166,22 @@ var stateSetups = map[string]stateSetup{
 	"a-stopped-adhoc-agent-and-an-old-cli": seed(stoppedAdhocAgent),
 	// Their leases (qits-5350).
 	"an-adhoc-lease-waiting-for-its-claim": seed(func(t testing.TB, b *backend) {
-		b.keptLease(t, leases.StateQueued, "")
+		b.keptLease(t, lifecycle.StateQueued, "")
 	}),
 	"a-claimed-adhoc-lease": seed(func(t testing.TB, b *backend) {
-		b.keptLease(t, leases.StateRunning, contractInstallation)
+		b.keptLease(t, lifecycle.StateRunning, contractInstallation)
 	}),
 	"an-ending-adhoc-lease": seed(func(t testing.TB, b *backend) {
-		b.keptLease(t, leases.StateEnding, contractInstallation)
+		b.keptLease(t, lifecycle.StateEnding, contractInstallation)
 	}),
 	"an-ended-adhoc-lease": seed(func(t testing.TB, b *backend) {
-		b.keptLease(t, leases.StateEnded, contractInstallation)
+		b.keptLease(t, lifecycle.StateEnded, contractInstallation)
 	}),
 	"an-adhoc-lease-claimed-by-another-installation": seed(func(t testing.TB, b *backend) {
-		b.keptLease(t, leases.StateGranted, "another-installation")
+		b.keptLease(t, lifecycle.StateGranted, "another-installation")
 	}),
 	"an-adhoc-workspace-that-its-leader-removed": seed(func(t testing.TB, b *backend) {
-		b.keptLease(t, leases.StateEnded, contractInstallation)
+		b.keptLease(t, lifecycle.StateEnded, contractInstallation)
 		b.exec(t, `update workspace set status = 'ABANDONED', resolved_at = now(), removed_by_leader_at = now()
 			where id = (select workspace_id from adhoc_lease where id = $1)`, leaseID)
 	}),
@@ -198,16 +197,15 @@ var stateSetups = map[string]stateSetup{
 		b.life.WithNodes(t)
 		b.exec(t, `insert into placement_node (name, position, added_at) values ('gone', 1, now())`)
 	}),
-	// The desk's capacity (qits-5341): nas is the placement node, with a workspace of this service
-	// running there; qits-system's targets are lab, full and nas, whose share nas's memory replaces.
+	// The desk's capacity (qits-5341, qits-5398): three nodes on nodes-control (lab, full, nas),
+	// with a running workspace container on nas and full below one workspace's memory.
 	"workspace-capacity-on-a-placement-node-and-lease-targets": seed(func(t testing.TB, b *backend) {
-		b.life.WithNodes(t)
-		b.life.PlaceOn(t, lt.NodeNas)
-		// nas is a qits-system target too, with a release budget it keeps free.
-		b.life.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 1024, MemoryMaxBytes: 16 << 30}}
-		b.system.Capacity = leases.Capacity{Held: 3, Grantable: 3, Targets: []leases.TargetCapacity{
-			{Name: lt.NodeLab, Held: 1, Grantable: 2}, {Name: "full", Held: 1, Detail: "target full has no free WORKSPACE slot"},
-			{Name: lt.NodeNas, Held: 1, Grantable: 1}}}
+		const fullID = "00000000-0000-4000-8000-0000000000f1"
+		b.life.Nodes.Snapshot(func(n *lt.NodesControl) {
+			n.Nodes = append(n.Nodes, nodescontrol.Node{ID: fullID, Target: "full", Capabilities: nodescontrol.Capabilities{Docker: true}})
+			n.Resources = append(n.Resources, nodescontrol.Resources{NodeID: fullID, Target: "full", State: "current", Memory: &nodescontrol.Memory{AvailableBytes: 4 << 30}})
+		})
+		b.life.PlaceOn(t, lt.NodeLab, "full", lt.NodeNas)
 		used, ref := int64(1)<<30, "ws-1"
 		b.life.Nodes.Add(nodescontrol.Container{ID: "00000000-0000-4000-8000-0000000000c9", Consumer: lifecycle.Consumer, Reference: &ref,
 			Node: nodescontrol.NodeRef{Target: lt.NodeNas}, MemoryMb: 6144, Wanted: "running", State: nodescontrol.StateRunning, MemoryUsedBytes: &used})
@@ -303,6 +301,7 @@ var stateSetups = map[string]stateSetup{
 		b.agent(t, agentQueued, nil, apigen.AgentStateActive.String(), apigen.AgentRunStateQueued.String(), improvement, wrapperRepo, time.Now())
 	}),
 	"a-stopped-workspace-slot": seed(func(t testing.TB, b *backend) {
+		b.life.PlaceOn(t, lt.NodeNas)
 		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusStopped.String()})
 		b.byState(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
 	}),
@@ -335,21 +334,20 @@ var stateSetups = map[string]stateSetup{
 			a.PendingText, a.SaidText, a.SaidID, a.SaidHeldReason = ptr("go"), ptr("go"), ptr(uuid.New()), ptr("STARTING")
 		})
 	}),
-	"a-workspace-slot-qits-system-cannot-be-asked-about": {systemDown: true, seed: func(t testing.TB, b *backend) {
-		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusStopped.String(), lease: leaseID})
+	"a-workspace-slot-qits-system-cannot-be-asked-about": {nodesDown: true, seed: func(t testing.TB, b *backend) {
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusStopped.String(), leased: true, node: lt.NodeNas})
 		b.byState(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
 	}},
 	"a-workspace-slot-running-on-a-target": seed(func(t testing.TB, b *backend) {
-		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusRunning.String(), leased: true})
+		b.life.PlaceOn(t, lt.NodeNas)
+		slot := b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusRunning.String(), leased: true, node: lt.NodeNas})
 		b.byState(t, agentActive, &slot, apigen.AgentStateActive.String(), apigen.AgentRunStateRunning.String())
-		b.system.Add(leases.Lease{ID: leaseID, SlotType: leases.SlotWorkspace, OwnerApp: lifecycle.OwnerApp,
-			OwnerRef: fmt.Sprint(slot), State: leases.StateRunning, TargetID: targetID, RequestedAt: time.Now()})
-		b.system.Ending = -1
+		ref := fmt.Sprintf("ws-%d", slot)
+		b.life.Nodes.Add(nodescontrol.Container{ID: leaseID, Consumer: lifecycle.Consumer, Reference: &ref,
+			Node: nodescontrol.NodeRef{ID: lt.NodeNasID, Target: lt.NodeNas}, MemoryMb: 6144, Wanted: "running", State: nodescontrol.StateRunning})
 	}),
 	"a-workspace-slot-on-a-target-qits-system-has-named": seed(func(t testing.TB, b *backend) {
-		b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusRunning.String(), leased: true})
-		b.system.Snapshot(func(s *lt.System) { s.Targets = []leases.Target{{ID: targetID, Name: "contract-node"}} })
-		b.life.Service.ReconcileLogins(context.Background())
+		b.slot(t, slotOf{repo: wrapperRepo, label: "ws-contract", runtime: apigen.WorkspaceRuntimeStatusRunning.String(), leased: true, node: "contract-node"})
 	}),
 	"a-project-with-agents-needing-attention":              seed(agentsNeedingAttention),
 	"a-project-with-an-agent-overdue-on-a-release-request": seed(agentOverdueOnARequest),
@@ -436,12 +434,13 @@ func ptr[T any](v T) *T { return &v }
 
 // --- the slots and agents ------------------------------------------------------------------------
 
-// slotOf is a slot row: its repository, workspace id and runtime status; leased puts it under the
-// fixture's lease on its target with the fixture's workspace token, lease alone under that lease.
+// slotOf is a slot row: its repository, workspace id and runtime status; leased places it on
+// nodes-control with the fixture's container id and workspace token (and node when set).
 type slotOf struct {
 	repo, label, runtime string
 	leased               bool
 	lease                string
+	node                 string
 	// unlisted leaves the row out of the state's write order, as Java leaves it out of
 	// Setup.rowIds: the golden masters number it where it first appears.
 	unlisted bool
@@ -499,13 +498,14 @@ func (b *backend) slot(t testing.TB, s slotOf) int64 {
 	b.exec(t, "update workspace set workspace_id = $1, runtime_status = $2 where id = $3", s.label, s.runtime, w.ID)
 	switch {
 	case s.leased:
-		b.exec(t, `update workspace set lease_id = $1, target_id = $2, commissioned_token_id = '00000000-0000-4000-8000-000000000022',
+		b.exec(t, `update workspace set home = 'nodes', container_id = $1, node = nullif($2, ''),
+			commissioned_token_id = '00000000-0000-4000-8000-000000000022',
 			commissioned_token_subject = 'contract-workspace-token', commissioned_token = 'qits_tok_contract-workspace' where id = $3`,
-			leaseID, targetID, w.ID)
+			leaseID, s.node, w.ID)
 	case s.lease != "":
 		b.exec(t, "update workspace set lease_id = $1 where id = $2", s.lease, w.ID)
 	case s.runtime == apigen.WorkspaceRuntimeStatusQueued.String() && s.repo == waitingRepo:
-		b.exec(t, "update workspace set lease_id = $1 where id = $2", uuid.New(), w.ID)
+		b.exec(t, "update workspace set queued_at = now() where id = $1", w.ID)
 	}
 	if !s.unlisted {
 		b.rowIDs = append(b.rowIDs, w.ID)
@@ -954,7 +954,7 @@ func (b *backend) adhocWrapper() {
 }
 
 // adhocAgent is contractPerson's ad-hoc agent fox in a workspace with a lease in state, or with none.
-func (b *backend) adhocAgent(t testing.TB, runtime string, state leases.LeaseState) int64 {
+func (b *backend) adhocAgent(t testing.TB, runtime string, state lifecycle.LeaseState) int64 {
 	t.Helper()
 	ctx := context.Background()
 	b.adhocWrapper()
@@ -967,7 +967,7 @@ func (b *backend) adhocAgent(t testing.TB, runtime string, state leases.LeaseSta
 	if state != "" {
 		b.exec(t, `update workspace set lease_id = $2, queued_at = now(), daemon_api_token = 'contract' where id = $1`, w.ID, leaseID)
 		claimant := contractInstallation
-		if state == leases.StateQueued {
+		if state == lifecycle.StateQueued {
 			claimant = ""
 		}
 		b.insertLease(t, w.ID, state, claimant)
@@ -983,7 +983,7 @@ func (b *backend) adhocAgent(t testing.TB, runtime string, state leases.LeaseSta
 
 // runningAdhocAgent is contractPerson's ad-hoc agent fox at work on their machine.
 func runningAdhocAgent(t testing.TB, b *backend) {
-	slot := b.adhocAgent(t, apigen.WorkspaceRuntimeStatusRunning.String(), leases.StateRunning)
+	slot := b.adhocAgent(t, apigen.WorkspaceRuntimeStatusRunning.String(), lifecycle.StateRunning)
 	b.exec(t, `update workspace set host = 'contract-laptop' where id = $1`, slot)
 	b.exec(t, `update agent_worktree set session_name = '1/2 contract-qits-12 Fix the login' where id = $1`, agentActive)
 	b.change(t, agentActive, func(a *store.AgentWorktree) {
@@ -1012,20 +1012,20 @@ func stoppedAdhocAgent(t testing.TB, b *backend) {
 
 // keptLease is contractPerson's ad-hoc workspace and its lease, in state and claimed by claimant, or
 // by nobody.
-func (b *backend) keptLease(t testing.TB, state leases.LeaseState, claimant string) {
+func (b *backend) keptLease(t testing.TB, state lifecycle.LeaseState, claimant string) {
 	t.Helper()
 	slot := b.adhocAgent(t, apigen.WorkspaceRuntimeStatusStopped.String(), "")
 	b.insertLease(t, slot, state, claimant)
-	if state == leases.StateEnded {
+	if state == lifecycle.StateEnded {
 		return
 	}
-	runtime := map[leases.LeaseState]string{leases.StateQueued: "QUEUED", leases.StateGranted: "PROVISIONING",
-		leases.StateRunning: "RUNNING", leases.StateEnding: "STOPPED"}[state]
+	runtime := map[lifecycle.LeaseState]string{lifecycle.StateQueued: "QUEUED", lifecycle.StateGranted: "PROVISIONING",
+		lifecycle.StateRunning: "RUNNING", lifecycle.StateEnding: "STOPPED"}[state]
 	b.exec(t, `update workspace set runtime_status = $2, lease_id = $3 where id = $1`, slot, runtime, leaseID)
 }
 
 // insertLease writes the lease of the ad-hoc workspace slot.
-func (b *backend) insertLease(t testing.TB, slot int64, state leases.LeaseState, claimant string) {
+func (b *backend) insertLease(t testing.TB, slot int64, state lifecycle.LeaseState, claimant string) {
 	t.Helper()
 	b.exec(t, `insert into adhoc_lease (id, workspace_id, holder, state, spec, requested_at) values ($1, $2, $3, 'QUEUED', $4, now())`,
 		leaseID, slot, contractPerson, `{"image": "registry.qits.example.test/qits/workspace:2026.101.120000",
@@ -1036,11 +1036,11 @@ func (b *backend) insertLease(t testing.TB, slot int64, state leases.LeaseState,
 			where id = $1`, leaseID, claimant)
 	}
 	switch state {
-	case leases.StateRunning:
+	case lifecycle.StateRunning:
 		b.exec(t, `update adhoc_lease set state = 'RUNNING', started_at = now() where id = $1`, leaseID)
-	case leases.StateEnding:
+	case lifecycle.StateEnding:
 		b.exec(t, `update adhoc_lease set state = 'ENDING', detail = 'Stopped by its leader.', ending_since = now() where id = $1`, leaseID)
-	case leases.StateEnded:
+	case lifecycle.StateEnded:
 		b.exec(t, `update adhoc_lease set state = 'ENDED', detail = 'Stopped by its leader.', spec = null, ended_at = now() where id = $1`, leaseID)
 	}
 }

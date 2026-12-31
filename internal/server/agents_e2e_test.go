@@ -18,7 +18,6 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/health"
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
@@ -76,6 +75,7 @@ func (c *daemonCalls) said(text string) bool {
 // a prompt is said to it; it is stopped. Each step publishes its event.
 func TestAnAgentIsPlacedPromptedAndStopped(t *testing.T) {
 	env := lt.New(t, "")
+	env.PlaceOn(t, lt.NodeNas)
 	idp := testkit.NewIdp(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if testing.Verbose() {
@@ -181,10 +181,7 @@ func TestAnAgentIsPlacedPromptedAndStopped(t *testing.T) {
 		t.Fatalf("no AgentPlaced: %v", env.Names())
 	}
 
-	eventually(t, "a lease asked for", func() bool { return env.System.Last().ID != "" })
-	lease := env.System.Last()
-	env.System.Set(lease.ID, leases.StateRunning, func(l *leases.Lease) { l.TargetID = uuid.NewString() })
-	env.Service.ReconcileLeases(t.Context())
+	eventually(t, "a container placed on nodes-control", func() bool { return len(env.Nodes.WorkspacePuts()) > 0 })
 
 	daemonAPI := &daemonCalls{}
 	daemon := &daemontest.Daemon{Base: srv.URL, WorkspaceID: id, Bearer: idp.MintSubject(t, "workspace-"+id, "qits:system"), API: daemonAPI}

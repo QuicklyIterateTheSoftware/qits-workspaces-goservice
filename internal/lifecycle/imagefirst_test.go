@@ -336,11 +336,11 @@ func TestRecreateRequestPreservedOnPullFailureAndClearedOnConnect(t *testing.T) 
 	}
 }
 
-// Lease-based workspaces return handled=false so the caller uses Stop + restartOnNewDaemon.
+// Ad-hoc workspaces return handled=false so image-first renewal skips them.
 func TestNonNodesWorkspaceReturnsNotHandled(t *testing.T) {
 	e := lt.New(t, "")
-	w, _ := started(t, e)
+	w, _ := runningHere(t, e)
 	if renewOnNodes(t, e.Service, w.ID) {
-		t.Fatal("expected handled=false for lease-based workspace")
+		t.Fatal("expected handled=false for ad-hoc workspace")
 	}
 }

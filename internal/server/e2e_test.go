@@ -15,7 +15,6 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/health"
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
@@ -53,6 +52,7 @@ type workspace struct {
 // daemon goes, and a stop ends the lease.
 func TestAWorkspaceStartsOnATarget(t *testing.T) {
 	env := lt.New(t, "")
+	env.PlaceOn(t, lt.NodeNas)
 	idp := testkit.NewIdp(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	pool := env.Service.DB.(*db.Pool)
@@ -101,16 +101,14 @@ func TestAWorkspaceStartsOnATarget(t *testing.T) {
 		TechnicalProcessID string
 	}
 	_ = json.Unmarshal(body, &started)
-	if started.Workspace.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || started.TechnicalProcessID == "" {
+	if started.Workspace.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() || started.TechnicalProcessID == "" {
 		t.Fatalf("ensure-container: %s", body)
 	}
-
-	lease := env.System.Last()
-	env.System.Set(lease.ID, leases.StateRunning, func(l *leases.Lease) { l.TargetID = uuid.NewString() })
-	env.Service.ReconcileLeases(t.Context())
-	if got := get(w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() {
-		t.Fatalf("lease running, no daemon yet: %+v", got)
+	puts := env.Nodes.WorkspacePuts()
+	if len(puts) != 1 {
+		t.Fatalf("workspace puts: %+v", puts)
 	}
+	containerID := puts[0].ID
 
 	daemon := &daemontest.Daemon{Base: srv.URL, WorkspaceID: id, Bearer: idp.MintSubject(t, "tok-workspace-"+id, "qits:system")}
 	if code := daemon.Connect(t); code != http.StatusSwitchingProtocols {
@@ -163,8 +161,10 @@ func TestAWorkspaceStartsOnATarget(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(string(body), `"runtimeStatus":"STOPPED"`) {
 		t.Fatalf("stop-container: %d %s", code, body)
 	}
-	if ends := env.System.EndsOf(lease.ID); !slices.Equal(ends, []string{"stop-container by alice"}) {
-		t.Fatalf("ends: %v", ends)
+	var stops []string
+	env.Nodes.Snapshot(func(n *lt.NodesControl) { stops = append([]string(nil), n.Stops...) })
+	if !slices.Equal(stops, []string{containerID}) {
+		t.Fatalf("stops: %v", stops)
 	}
 	if s := env.Stops(); len(s) != 1 || s[0]["by"] != "alice" {
 		t.Fatalf("the stops: %v", s)

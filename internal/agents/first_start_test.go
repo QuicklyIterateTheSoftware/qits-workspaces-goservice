@@ -24,7 +24,7 @@ func (e *env) stoppedRow(slot int64) {
 	e.t.Helper()
 	e.daemon.setLive(slot, false)
 	e.setWorkspace(slot, func(w *store.Workspace) {
-		w.RuntimeStatus, w.RuntimeError, w.LeaseID, w.TargetID = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil, nil
+		w.RuntimeStatus, w.RuntimeError, w.LeaseID = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil
 	})
 }
 

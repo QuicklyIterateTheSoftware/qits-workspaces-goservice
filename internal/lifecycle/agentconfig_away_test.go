@@ -13,7 +13,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -162,25 +161,19 @@ func TestARefusalIsTextWhateverItHolds(t *testing.T) {
 	}
 }
 
-// run brings the row's lease up: RUNNING.
+// run brings the row up: RUNNING.
 func run(t *testing.T, e *lt.Env, id int64) {
 	t.Helper()
 	if w := row(t, e, id); w.Adhoc {
 		mustClaim(t, e, w.LeaseID.String())
 		mustReport(t, e, w.LeaseID.String(), "RUNNING", "RUNNING")
 	} else {
-		e.System.Set(w.LeaseID.String(), leases.StateRunning)
-		e.Service.ReconcileLeases(ctx)
+		eventually(t, "PROVISIONING", func() bool { return status(t, e, id) == apigen.WorkspaceRuntimeStatusProvisioning.String() })
 	}
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: id, ConnectedAt: time.Now()})
 	e.Service.DaemonConnected(id, daemonVersion)
 	e.Service.Provisioned(id, true, "")
 	eventually(t, "RUNNING", func() bool { return row(t, e, id).RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() })
-}
-
-func created(e *lt.Env) (out []leases.CreateLease) {
-	e.System.Snapshot(func(s *lt.System) { out = slices.Clone(s.Created) })
-	return out
 }
 
 func TestAWorkspaceStartsWithoutItsConfigurationAndSaysSo(t *testing.T) {
@@ -196,7 +189,7 @@ func TestAWorkspaceStartsWithoutItsConfigurationAndSaysSo(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e := lt.New(t, "")
+			e := onNodes(t, lt.NodeNas)
 			var hints atomic.Int32
 			e.Service.OnChange = func(string, int64) { hints.Add(1) }
 			e.Service.AgentConfigurations = configs{err: errors.New(away)}
@@ -204,14 +197,21 @@ func TestAWorkspaceStartsWithoutItsConfigurationAndSaysSo(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := row(t, e, w.ID); str(got.AgentConfigurationError) != away || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || got.LeaseID == nil {
-				t.Fatalf("started: %+v", got)
+			got := row(t, e, w.ID)
+			if name == "adhoc" {
+				if str(got.AgentConfigurationError) != away || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || got.LeaseID == nil {
+					t.Fatalf("started: %+v", got)
+				}
+			} else {
+				if str(got.AgentConfigurationError) != away || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() || got.ContainerID == nil {
+					t.Fatalf("started: %+v", got)
+				}
 			}
 			env := func(start int) map[string]string {
 				if name == "adhoc" {
 					return leaseSpec(t, e, row(t, e, w.ID).LeaseID.String()).Env
 				}
-				return created(e)[start].Spec.Env
+				return e.Nodes.WorkspacePuts()[start].Request.Secrets
 			}
 			if _, ok := env(0)[agentConfigEnv]; ok || hints.Load() == 0 {
 				t.Fatalf("document %v, %d hints", ok, hints.Load())
@@ -243,7 +243,8 @@ func TestAWorkspaceStartsWithoutItsConfigurationAndSaysSo(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := row(t, e, w.ID); got.AgentConfigurationError != nil || got.LeaseID == nil {
+			got = row(t, e, w.ID)
+			if got.AgentConfigurationError != nil || (name == "adhoc" && got.LeaseID == nil) || (name != "adhoc" && got.ContainerID == nil) {
 				t.Fatalf("started again: %+v", got)
 			}
 			if env(1)[agentConfigEnv] == "" {
@@ -259,7 +260,7 @@ func TestAWorkspaceStartsWithoutItsConfigurationAndSaysSo(t *testing.T) {
 }
 
 func TestANarratedStartSaysItHasNoConfiguration(t *testing.T) {
-	e := lt.New(t, "")
+	e := onNodes(t, lt.NodeNas)
 	e.Service.AgentConfigurations = configs{err: errors.New(away)}
 	id, err := e.Service.Start(ctx, slot(t, e).ID)
 	if err != nil {
@@ -277,9 +278,9 @@ func TestANarratedStartSaysItHasNoConfiguration(t *testing.T) {
 	}
 }
 
-// A start that got no lease, or lost it to another, says nothing of its own on the row.
+// A start that lost its slot to another says nothing of its own on the row.
 func TestAStartWithoutALeaseMarksNothing(t *testing.T) {
-	e := lt.New(t, "")
+	e := onNodes(t, lt.NodeNas)
 	w := slot(t, e)
 	// Another start gives the row its own token while this one fetches.
 	e.Service.AgentConfigurations = fetches(func() (lifecycle.AgentConfigurationResult, error) {
@@ -288,7 +289,7 @@ func TestAStartWithoutALeaseMarksNothing(t *testing.T) {
 	if _, err := e.Service.Start(ctx, w.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := row(t, e, w.ID); got.AgentConfigurationError != nil || got.LeaseID != nil || str(got.CommissionedTokenID) != "theirs" {
+	if got := row(t, e, w.ID); got.AgentConfigurationError != nil || got.Node != nil || str(got.CommissionedTokenID) != "theirs" {
 		t.Fatalf("row: %+v", got)
 	}
 }
@@ -306,7 +307,7 @@ func takeOver(t *testing.T, e *lt.Env, id int64) error {
 }
 
 func TestAProjectWorkspaceDoesNotStartWithoutItsConfiguration(t *testing.T) {
-	e := lt.New(t, "")
+	e := onNodes(t, lt.NodeNas)
 	e.Service.AgentConfigurations = configs{err: errors.New(away)}
 	w, err := e.Service.CreateProjectSlot(ctx, lt.RepoID)
 	if err != nil {
@@ -316,11 +317,11 @@ func TestAProjectWorkspaceDoesNotStartWithoutItsConfiguration(t *testing.T) {
 		t.Helper()
 		got := row(t, e, w.ID)
 		if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() || str(got.RuntimeError) != "AGENT_CONFIGURATION_UNAVAILABLE: "+away ||
-			got.LeaseID != nil || got.CommissionedTokenID != nil || got.CommissionedToken != nil || got.AgentConfigurationError != nil {
+			got.ContainerID != nil || got.CommissionedTokenID != nil || got.CommissionedToken != nil || got.AgentConfigurationError != nil {
 			t.Fatalf("%s: %+v", when, got)
 		}
-		if n := len(created(e)); n != 0 || len(e.Tokens.Minted) != mints || len(e.Tokens.DeletedIDs()) != mints {
-			t.Fatalf("%s: %d leases, minted %v, deleted %v", when, n, e.Tokens.Minted, e.Tokens.DeletedIDs())
+		if n := len(e.Nodes.WorkspacePuts()); n != 0 || len(e.Tokens.Minted) != mints || len(e.Tokens.DeletedIDs()) != mints {
+			t.Fatalf("%s: %d containers, minted %v, deleted %v", when, n, e.Tokens.Minted, e.Tokens.DeletedIDs())
 		}
 	}
 	refused("created", 1)
@@ -341,17 +342,17 @@ func TestAProjectWorkspaceDoesNotStartWithoutItsConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := row(t, e, w.ID)
-	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || got.LeaseID == nil || got.CommissionedToken == nil || got.AgentConfigurationError != nil {
+	if got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() || got.ContainerID == nil || got.CommissionedToken == nil || got.AgentConfigurationError != nil {
 		t.Fatalf("with the configuration: %+v", got)
 	}
-	if created(e)[0].Spec.Env[agentConfigEnv] != agentConfig {
+	if e.Nodes.WorkspacePuts()[0].Request.Secrets[agentConfigEnv] != agentConfig {
 		t.Fatal("no document in the start")
 	}
 }
 
 // The fetch takes a while: a start that another one overtook fails nothing.
 func TestAnOvertakenProjectStartFailsNothing(t *testing.T) {
-	e := lt.New(t, "")
+	e := onNodes(t, lt.NodeNas)
 	w, err := q(e).InsertProjectSlot(ctx, store.InsertProjectSlotParams{RepositoryID: lt.RepoID})
 	if err != nil {
 		t.Fatal(err)

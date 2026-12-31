@@ -28,8 +28,8 @@
   "attention": null,
   "blockedAt": null,
   "deskAskedAt": null,
-  "phase": "QUEUED",
-  "phaseSince": "2026-01-01T00:00:00Z",
-  "phaseDetail": "no target has a free WORKSPACE slot",
-  "slot": "QUEUED"
+  "phase": "PROVISIONING",
+  "phaseSince": null,
+  "phaseDetail": null,
+  "slot": "HELD"
 }

@@ -40,13 +40,9 @@ func TestAdhocWorkspaceQueries(t *testing.T) {
 		t.Fatalf("a new secret forgets the last machine: %+v %v", got, err)
 	}
 
-	// Both wait for a claim; only the one on a node waits for a target.
 	for _, row := range []store.Workspace{got, plain} {
 		row.LeaseID, row.RuntimeStatus, row.QueuedAt = ptr(uuid.New()), apigen.WorkspaceRuntimeStatusQueued.String(), ptr(at(1))
 		must(t, "queue", errOf(q.UpdateWorkspace(ctx, fullUpdate(row))))
-	}
-	if n, err := q.CountWaitingForTarget(ctx); err != nil || n != 1 {
-		t.Fatalf("waiting for a target: %d %v", n, err)
 	}
 	if n, err := q.SetWorkspaceDaemonAPIToken(ctx, store.SetWorkspaceDaemonAPITokenParams{ID: w.ID, Token: "other"}); err != nil || n != 0 {
 		t.Fatalf("a live lease's secret changed: %d %v", n, err)

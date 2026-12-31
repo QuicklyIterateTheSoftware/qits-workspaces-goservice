@@ -72,12 +72,15 @@ func workerNotFilled(why string) error {
 // WorkerRoom is how many more workers can start now, their workspaces in the repository: only the nodes count
 // that can fill one. A refusal when there is no such node.
 func (s *Service) WorkerRoom(ctx context.Context, repositoryID string) (int, error) {
-	onNodes, err := s.placesOnNodes(ctx)
+	if s.Containers == nil || s.FillProjects == nil {
+		return 0, workerNotFilled("there are no placement nodes.")
+	}
+	listed, err := s.q.ListPlacementNodes(ctx)
 	if err != nil {
 		return 0, err
 	}
-	if !onNodes || s.FillProjects == nil {
-		return 0, workerNotFilled("there are no placement nodes, and a lease of qits-system has no git mirror.")
+	if len(listed) == 0 {
+		return 0, workerNotFilled("there are no placement nodes.")
 	}
 	repo, err := s.requireRepositoryWithProject(ctx, repositoryID)
 	if err != nil {
@@ -96,7 +99,7 @@ func (s *Service) WorkerRoom(ctx context.Context, repositoryID string) (int, err
 	}
 	m, err := s.measure(ctx, nil)
 	if err == nil {
-		err = m.targetsErr // it tells which nodes have a mirror
+		err = m.mirrorsErr // it tells which nodes have a mirror
 	}
 	if err != nil {
 		return 0, err

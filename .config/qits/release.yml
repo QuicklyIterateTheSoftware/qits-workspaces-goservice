@@ -37,7 +37,6 @@ contracts:
   pacts:
     qits-idp-service: { packages: [maven] }
     qits-events-service: { packages: [maven] }
-    qits-system-goservice: { packages: [maven] }
     qits-projects-goservice: { packages: [maven] }
     # A wait's release-request, branch and CI step run reads (qits-3398, qits-4063).
     qits-release-service: { packages: [maven] }

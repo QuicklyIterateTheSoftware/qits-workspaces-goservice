@@ -30,9 +30,6 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	"qits.wohlben.eu/qits-integrations-golib/toggles"
-	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
-	"qits.wohlben.eu/qits-system-golib/leasepact"
-	"qits.wohlben.eu/qits-system-golib/targetevents"
 	togglesgoldenmasters "qits.wohlben.eu/qits-toggles-golden-masters"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/api"
@@ -162,7 +159,6 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			Publish: eventstream.PactPublish, Body: eventstream.PactEventBody,
 			Newest: eventstream.PactNewest, After: eventstream.PactAfter, PageSize: eventstream.PactPageSize,
 			Listeners: []contracts.CatchUpListener{
-				{ConsumerID: lifecycle.LeaseListenerID, Names: []string{targetevents.NameTargetLeaseChanged}},
 				{ConsumerID: agents.DeskMentionsID, Names: []string{agents.NameEntityCommented}},
 				// The review-thread notices (qits-3639).
 				{ConsumerID: agents.ThreadNoticesID, Names: []string{agents.NameThreadCommented}},
@@ -179,10 +175,8 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				{ConsumerID: certificate.ListenerID, Names: certificate.Events},
 			},
 		}),
-		systemPact(t),
 		// The workspace containers on nodes (qits-5341).
 		nodesControlPact(t),
-		credentialVolumesPact(t),
 		tokensPact(t),
 		lookbackPact(t),
 		projectsPact(t),
@@ -197,7 +191,6 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		// file, since the same library makes both calls.
 		contracts.CertificatesPact(t, certificatesgoldenmasters.FS, contracts.CertificatesCalls{Fetch: tlscert.PactFetch}),
 		certificateEventsPact(t),
-		systemListenersPact(t, lb),
 		projectsListenersPact(t, lb),
 		releaseListenersPact(t, lb),
 		githostListenersPact(t, lb),
@@ -336,49 +329,6 @@ func lookbackPact(t *testing.T) contracts.ConsumerPact {
 			return nil
 		},
 	})
-}
-
-// The calls the lifecycle makes through the leases client (qits-3341).
-var leaseCalls = []leasepact.Call{
-	leasepact.CreateLease, leasepact.GetLease, leasepact.EndLease, leasepact.ListLeases,
-	leasepact.RefreshLease, leasepact.PurgeWorkVolume, leasepact.TargetCapacity,
-}
-
-// endReads is what Stop and Delete read of an ended lease: its id and state.
-// Not the detail: qits-system writes the ?reason= into it, while the recorded
-// answer was taken without one.
-var endReads = []string{"id", "state"}
-
-// systemPact is the lifecycle's calls to qits-system, by what makes them.
-func systemPact(t *testing.T) contracts.ConsumerPact {
-	var (
-		start     = contracts.OnOperation("ensureWorkspaceContainer")
-		stop      = contracts.OnOperation("stopWorkspaceContainer")
-		remove    = contracts.OnOperation("deleteWorkspaceContainer")
-		reconcile = contracts.OnSchedule("TargetLeaseEvents.reconcile")
-		sweep     = contracts.OnSchedule("StaleResolverSweep.sweep")
-	)
-	p := leasepact.Pact(t, systemgoldenmasters.FS,
-		leasepact.Row{Trigger: start, State: leasepact.QueuedWorkspaceLease, Call: leasepact.CreateLease},
-		leasepact.Row{Trigger: start, State: leasepact.QueuedWorkspaceLease, Call: leasepact.GetLease},
-		leasepact.Row{Trigger: reconcile, State: leasepact.QueuedWorkspaceLease, Call: leasepact.ListLeases},
-		leasepact.Row{Trigger: reconcile, State: leasepact.RunningWorkspaceLease, Call: leasepact.ListLeases},
-		leasepact.Row{Trigger: reconcile, State: leasepact.RunningWorkspaceLease, Call: leasepact.GetLease},
-		leasepact.Row{Trigger: reconcile, State: leasepact.NoSuchLease, Call: leasepact.GetLease},
-		leasepact.Row{Trigger: stop, State: leasepact.QueuedWorkspaceLease, Call: leasepact.EndLease, Reason: "stop-container by alice", Reads: endReads},
-		leasepact.Row{Trigger: stop, State: leasepact.RunningWorkspaceLease, Call: leasepact.EndLease, Reason: "stop-container by alice", Reads: endReads},
-		leasepact.Row{Trigger: stop, State: leasepact.NoSuchLease, Call: leasepact.EndLease, Reason: "stop-container by alice"},
-		leasepact.Row{Trigger: remove, State: leasepact.RunningWorkspaceLease, Call: leasepact.EndLease, Reason: "delete-container by alice", Reads: endReads},
-		leasepact.Row{Trigger: remove, State: leasepact.RunningWorkspaceLease, Call: leasepact.GetLease},
-		leasepact.Row{Trigger: remove, State: leasepact.UnusedWorkspaceWorkVolume, Call: leasepact.PurgeWorkVolume},
-		leasepact.Row{Trigger: remove, State: leasepact.NoSuchWorkVolume, Call: leasepact.PurgeWorkVolume},
-		leasepact.Row{Trigger: sweep, State: leasepact.RunningWorkspaceLease, Call: leasepact.ListLeases},
-		leasepact.Row{Trigger: sweep, State: leasepact.RunningWorkspaceLease, Call: leasepact.RefreshLease},
-		// The lease targets' part of the desk's capacity (qits-5341).
-		leasepact.Row{Trigger: contracts.OnOperation("getWorkspaceCapacity"), State: leasepact.ConnectedTargetWithLeases, Call: leasepact.TargetCapacity},
-	)
-	p.Provider = "qits-system-goservice"
-	return p
 }
 
 // tokensPact is the lifecycle's own calls to qits-idp (TokenClient): the
@@ -682,9 +632,6 @@ func TestOwnPacts(t *testing.T) {
 
 // TestEveryCallHasAPact fails when the code makes a call no pact covers.
 func TestEveryCallHasAPact(t *testing.T) {
-	systemLib := leasepact.Library(leaseCalls...)
-	systemLib.Provider = "qits-system-goservice"
-	contracts.Libraries = append(contracts.Libraries, systemLib)
 	// qits-integrations-golib names no operation for trust.NewAnchors yet; certificatesPact holds getAnchors.
 	for i := range contracts.Libraries {
 		if contracts.Libraries[i].Name == "trust.NewAnchors" && len(contracts.Libraries[i].Operations) == 0 {

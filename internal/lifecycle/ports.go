@@ -1,12 +1,8 @@
-// Package lifecycle is a workspace's life on an execution target
-// (qits-3341): a slot row asks qits-system for a WORKSPACE lease, follows the
-// lease through QUEUED, PROVISIONING, RUNNING, STOPPED and FAILED, and gives it
-// back on stop, delete, recreate and discard. It is the TARGET path of the
-// Java service's WorkspaceService, TargetLeaseStates, TargetLeaseEvents,
-// TargetLoginEvents, StaleResolverRefresh and CommissionReconciler. The DIRECT
-// path is not ported (owner ruling 2026-12-07).
+// Package lifecycle is a workspace's life on execution nodes (qits-3341, qits-5341, qits-5398):
+// non-adhoc workspace containers are placed on nodes through nodes-control, while ad-hoc workspaces
+// keep their leases locally (adhoc_lease) for the leader's CLI.
 //
-// The service talks to qits-system, qits-idp, qits-projects and the daemon
+// The service talks to nodes-control, qits-idp, qits-projects, qits-egress and the daemon
 // connections only through the interfaces in this file, so tests use fakes.
 package lifecycle
 
@@ -14,21 +10,8 @@ import (
 	"context"
 	"time"
 
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
-
-// Leases is the part of qits-system's lease client the lifecycle uses.
-// *leases.Client is one.
-type Leases interface {
-	CreateLease(ctx context.Context, req leases.CreateLease) (leases.Lease, error)
-	ListLeases(ctx context.Context, f leases.ListFilter) ([]leases.Lease, error)
-	GetLease(ctx context.Context, id string) (leases.Lease, bool, error)
-	EndLease(ctx context.Context, id, reason string) (leases.Lease, bool, error)
-	RefreshLease(ctx context.Context, id string) (leases.Lease, error)
-	FollowLeases(ctx context.Context, opts leases.FollowOptions) error
-	PurgeWorkVolume(ctx context.Context, workKey string) (leases.WorkVolume, bool, error)
-}
 
 // Repository is a repository row as the githost answers it.
 type Repository struct {

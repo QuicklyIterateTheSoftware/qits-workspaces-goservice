@@ -327,7 +327,7 @@ func TestAnUnreportedLeaseEnds(t *testing.T) {
 
 	// Two processes that sweep at the same time.
 	at(29 * time.Minute)
-	other := lifecycle.New(&lifecycle.Service{Settings: e.Service.Settings, DB: e.Service.DB, Leases: e.Service.Leases,
+	other := lifecycle.New(&lifecycle.Service{Settings: e.Service.Settings, DB: e.Service.DB, Containers: e.Service.Containers,
 		Tokens: e.Tokens, Repositories: e.Repos, Registry: e.Daemons, AgentDaemons: e.Daemons, Agents: e.Agents, Bus: e.Bus, Log: e.Service.Log})
 	t.Cleanup(other.Wait)
 	lifecycle.SetClock(other, func() time.Time { return start.Add(29 * time.Minute) })

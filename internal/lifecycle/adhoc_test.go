@@ -68,7 +68,7 @@ func TestAnAdhocLeaseIsForItsLeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.LeaseID == nil || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || got.TargetID != nil {
+	if got.LeaseID == nil || got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() {
 		t.Fatalf("started: %+v", got)
 	}
 	l := keptRow(t, e, got.LeaseID.String())
@@ -143,7 +143,7 @@ func TestAnUnreadableAgentConfigurationStaysHere(t *testing.T) {
 func TestAnAdhocWorkspaceComesBackWithFreshSecrets(t *testing.T) {
 	e := lt.New(t, "")
 	w, id := runningHere(t, e)
-	if str(w.Host) != "laptop" || w.TargetID != nil {
+	if str(w.Host) != "laptop" {
 		t.Fatalf("running: %+v", w)
 	}
 	view, err := e.Service.Get(ctx, w.ID)
@@ -188,11 +188,9 @@ func TestAnAdhocDiscard(t *testing.T) {
 	if got.Status != apigen.WorkspaceStatusAbandoned.String() || got.LeaseID != nil || !slices.Contains(e.Daemons.Dropped, w.ID) {
 		t.Fatalf("discarded: %+v", got)
 	}
-	e.System.Snapshot(func(s *lt.System) {
-		if len(s.Purged) != 0 {
-			t.Fatalf("purged: %v", s.Purged)
-		}
-	})
+	if len(e.Nodes.WorkspacePuts()) != 0 {
+		t.Fatalf("nodes-control asked: %+v", e.Nodes.WorkspacePuts())
+	}
 }
 
 // The verbs of the API and the scheduler never touch an ad-hoc workspace, and
@@ -217,11 +215,9 @@ func TestTheVerbsKeepToTheirWorkspaces(t *testing.T) {
 			t.Errorf("ad-hoc %s of a plain workspace: %v", name, err)
 		}
 	}
-	e.System.Snapshot(func(s *lt.System) {
-		if len(s.Created) != 0 || len(s.Ends) != 0 {
-			t.Fatalf("asked for %v, ended %v", s.Created, s.Ends)
-		}
-	})
+	if len(e.Nodes.WorkspacePuts()) != 0 {
+		t.Fatalf("nodes-control asked: %+v", e.Nodes.WorkspacePuts())
+	}
 }
 
 // A start that got no lease is refused with the reason.
@@ -240,8 +236,8 @@ func TestAnAdhocStartWithoutALease(t *testing.T) {
 
 // A person's daemon that claims the newest build makes nobody else outdated.
 func TestAnAdhocDaemonOutdatesNobody(t *testing.T) {
-	e := lt.New(t, "")
-	w, _ := started(t, e)
+	e := onNodes(t, lt.NodeNas)
+	w := startedOnNodes(t, e)
 	mine, _ := runningHere(t, e)
 	old, far := time.Now().Add(-time.Hour), time.Now().Add(1000*time.Hour)
 	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: w.ID, ConnectedAt: old, BuildTime: &old})

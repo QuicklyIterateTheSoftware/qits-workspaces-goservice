@@ -1,6 +1,6 @@
 // Command qits-workspaces-goservice is qits-workspaces in Go (epic
-// qits-3328): the Java qits-workspaces-service's API, with every workspace
-// placed through a qits-system lease.
+// qits-3328): the workspaces API, with workspace containers placed on nodes
+// through nodes-control and ad-hoc leases kept locally.
 package main
 
 import (
@@ -122,7 +122,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		OnBehalfOf:    func(ctx context.Context) string { return httpx.From(ctx).OnBehalfOf },
 		Logger:        telemetry.Logger("eventstream"),
 		Publisher:     Publisher,
-		Listeners:     certificateListener(append(append(life.Listeners(), agentsSvc.Listeners()...), declared.Listener(), renames.Listener()), certificate),
+		Listeners:     certificateListener(append(agentsSvc.Listeners(), declared.Listener(), renames.Listener()), certificate),
 	})
 	if err != nil {
 		return err

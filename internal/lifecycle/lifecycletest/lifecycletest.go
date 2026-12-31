@@ -1,6 +1,6 @@
 // Package lifecycletest holds the fakes the lifecycle's tests run against:
-// an httptest qits-system speaking the lease API, and in-memory qits-idp
-// tokens, qits-projects repositories, daemon registry and agent machinery.
+// an httptest nodes-control speaking the container/node/mirror API, and in-memory
+// qits-idp tokens, githost/projects repositories, daemon registry and agent machinery.
 package lifecycletest
 
 import (
@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"slices"
 	"strconv"
@@ -22,9 +21,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"qits.wohlben.eu/qits-integrations-golib/live"
 	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/docker"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
@@ -34,168 +31,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
 
-// QueuedDetail is the detail the fake gives a new lease.
-const QueuedDetail = "no target has a free WORKSPACE slot"
-
-// End is one end of a lease the fake was asked for.
-type End struct{ ID, Reason string }
-
-// Refusal is an answer the fake gives instead of the next create.
-type Refusal struct {
-	Status        int
-	Code, Message string
-}
-
-// System is a fake qits-system: the lease, work-volume and target APIs.
-type System struct {
-	URL string
-
-	mu sync.Mutex
-	// Leases are every lease, in creation order.
-	Leases  []*leases.Lease
-	Created []leases.CreateLease
-	Ends    []End
-	Purged  []string
-	Refresh []string
-	Targets []leases.Target
-	// Capacity is what GET /system/api/targets/capacity answers: none of any target by default.
-	Capacity leases.Capacity
-	// RefuseCapacity answers 503 to a read of the capacity.
-	RefuseCapacity bool
-	// RefuseCreate answers the next creates; nil creates.
-	RefuseCreate *Refusal
-	// PurgeConflict answers 409 to a purge.
-	PurgeConflict bool
-	// Ending makes an end of a granted lease ENDING for that many reads
-	// before it is ENDED; -1 keeps it ENDING.
-	Ending int
-	reads  map[string]int
-	// misroute answers 404 to every read and end of one lease, as a wrong
-	// path does; the list still works.
-	misroute bool
-	// hub is the live stream; nil: this qits-system is too old to have one.
-	hub       *live.Hub
-	stopLive  context.CancelFunc
-	liveQuery string
-}
-
-// Misroute makes every read and end of one lease answer a 404 that names no
-// lease, while the list still works.
-func (s *System) Misroute(on bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.misroute = on
-}
-
-// noLease is qits-system's answer for a lease it does not hold: a message
-// and no code.
-func noLease(w http.ResponseWriter, id string) {
-	answer(w, 404, map[string]string{"message": "No lease " + id})
-}
-
-// NewSystem starts a fake qits-system for the test.
-func NewSystem(t testing.TB) *System {
-	s := &System{reads: map[string]int{}}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /system/api/live", s.live)
-	mux.HandleFunc("POST /system/api/leases", s.create)
-	mux.HandleFunc("GET /system/api/leases", s.list)
-	mux.HandleFunc("GET /system/api/leases/{id}", s.get)
-	mux.HandleFunc("DELETE /system/api/leases/{id}", s.end)
-	mux.HandleFunc("POST /system/api/leases/{id}/refresh", s.refresh)
-	mux.HandleFunc("DELETE /system/api/work-volumes/{key}", s.purge)
-	mux.HandleFunc("GET /system/api/targets/capacity", func(w http.ResponseWriter, r *http.Request) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.RefuseCapacity {
-			answer(w, 503, map[string]string{"code": "DOWN", "message": "no database"})
-			return
-		}
-		c := s.Capacity
-		c.SlotType = leases.SlotType(r.URL.Query().Get("slotType"))
-		if c.Targets == nil {
-			c.Targets = []leases.TargetCapacity{}
-		}
-		answer(w, 200, c)
-	})
-	mux.HandleFunc("GET /system/api/targets", func(w http.ResponseWriter, _ *http.Request) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		answer(w, 200, append([]leases.Target{}, s.Targets...))
-	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	t.Cleanup(func() { s.Live(false) })
-	s.URL = srv.URL
-	return s
-}
-
-// Live gives the fake a live stream, which Tell feeds, or takes it away, which ends the open ones.
-func (s *System) Live(on bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.stopLive != nil {
-		s.stopLive()
-	}
-	s.hub, s.stopLive = nil, nil
-	if on {
-		ctx, stop := context.WithCancel(context.Background())
-		s.hub, s.stopLive = live.NewHub(ctx, live.Options{}), stop
-	}
-}
-
-// Followers is how many follow the live stream.
-func (s *System) Followers() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.hub == nil {
-		return 0
-	}
-	return s.hub.Open()
-}
-
-// LiveQuery is the query of the last request for the live stream.
-func (s *System) LiveQuery() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.liveQuery
-}
-
-// Tell sends a lease on the live stream, whatever the fake holds.
-func (s *System) Tell(l leases.Lease) {
-	s.mu.Lock()
-	hub := s.hub
-	s.mu.Unlock()
-	hub.Publish(live.Frame{Kind: "lease", ID: l.ID, Row: l})
-}
-
-func (s *System) live(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	hub := s.hub
-	s.liveQuery = r.URL.RawQuery
-	s.mu.Unlock()
-	if hub == nil {
-		http.NotFound(w, r)
-		return
-	}
-	err := hub.Serve(w, r, live.Subscription{Sees: func(live.Frame) bool { return true },
-		State: func(context.Context) (out []live.Frame, _ error) {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			for _, l := range s.Leases {
-				if l.State.Live() {
-					out = append(out, live.Frame{Kind: "lease", ID: l.ID, Row: *l})
-				}
-			}
-			return out, nil
-		}})
-	if err != nil {
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}
-}
-
-// DownURL is the origin of a qits-system that is not there: connections are
-// refused.
+// DownURL is the origin of a service that is not there: connections are refused.
 func DownURL(t testing.TB) string {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -210,181 +46,6 @@ func answer(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
-}
-
-func (s *System) find(id string) *leases.Lease {
-	for _, l := range s.Leases {
-		if l.ID == id {
-			return l
-		}
-	}
-	return nil
-}
-
-func (s *System) create(w http.ResponseWriter, r *http.Request) {
-	var req leases.CreateLease
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		answer(w, 400, map[string]string{"code": "BAD_REQUEST", "message": err.Error()})
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.Created = append(s.Created, req)
-	if s.RefuseCreate != nil {
-		answer(w, s.RefuseCreate.Status, map[string]string{"code": s.RefuseCreate.Code, "message": s.RefuseCreate.Message})
-		return
-	}
-	spec := req.Spec
-	l := &leases.Lease{ID: uuid.NewString(), SlotType: req.SlotType, OwnerApp: lifecycle.OwnerApp, OwnerRef: req.OwnerRef,
-		ProjectID: req.ProjectID, WorkKey: req.WorkKey, State: leases.StateQueued, Spec: &spec,
-		Detail: QueuedDetail, RequestedAt: time.Now().UTC(), Generation: 1}
-	s.Leases = append(s.Leases, l)
-	answer(w, 201, l)
-}
-
-func (s *System) list(w http.ResponseWriter, _ *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := []leases.Lease{}
-	for _, l := range s.Leases {
-		if l.State != leases.StateEnded {
-			out = append(out, *l)
-		}
-	}
-	answer(w, 200, out)
-}
-
-func (s *System) get(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.misroute {
-		http.NotFound(w, r)
-		return
-	}
-	l := s.find(r.PathValue("id"))
-	if l == nil {
-		noLease(w, r.PathValue("id"))
-		return
-	}
-	if l.State == leases.StateEnding && s.Ending >= 0 {
-		s.reads[l.ID]++
-		if s.reads[l.ID] >= s.Ending {
-			l.State = leases.StateEnded
-		}
-	}
-	answer(w, 200, *l)
-}
-
-func (s *System) end(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	id := r.PathValue("id")
-	if s.misroute {
-		http.NotFound(w, r)
-		return
-	}
-	s.Ends = append(s.Ends, End{id, r.URL.Query().Get("reason")})
-	l := s.find(id)
-	if l == nil {
-		noLease(w, id)
-		return
-	}
-	switch {
-	case l.State == leases.StateEnded:
-	case l.State == leases.StateQueued || s.Ending == 0:
-		l.State = leases.StateEnded
-	default:
-		l.State = leases.StateEnding
-	}
-	answer(w, 200, *l)
-}
-
-func (s *System) refresh(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	l := s.find(r.PathValue("id"))
-	if l == nil || l.State != leases.StateRunning {
-		answer(w, 409, map[string]string{"code": "LEASE_NOT_RUNNING", "message": "the lease is not running"})
-		return
-	}
-	s.Refresh = append(s.Refresh, l.ID)
-	l.Generation++
-	l.ResolversStale = false
-	answer(w, 200, *l)
-}
-
-func (s *System) purge(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	key := r.PathValue("key")
-	if s.PurgeConflict {
-		answer(w, 409, map[string]string{"code": "WORK_VOLUME_IN_USE", "message": "a live lease uses it"})
-		return
-	}
-	s.Purged = append(s.Purged, key)
-	answer(w, 202, leases.WorkVolume{OwnerApp: lifecycle.OwnerApp, WorkKey: key})
-}
-
-// Set changes a lease as its target would: its state and more.
-func (s *System) Set(id string, state leases.LeaseState, change ...func(*leases.Lease)) leases.Lease {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	l := s.find(id)
-	if l == nil {
-		panic("no lease " + id)
-	}
-	l.State = state
-	for _, c := range change {
-		c(l)
-	}
-	return *l
-}
-
-// Lease is one lease as the fake holds it.
-func (s *System) Lease(id string) leases.Lease {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if l := s.find(id); l != nil {
-		return *l
-	}
-	return leases.Lease{}
-}
-
-// Last is the lease created last.
-func (s *System) Last() leases.Lease {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.Leases) == 0 {
-		return leases.Lease{}
-	}
-	return *s.Leases[len(s.Leases)-1]
-}
-
-// Add puts a lease in the fake that no create made.
-func (s *System) Add(l leases.Lease) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.Leases = append(s.Leases, &l)
-}
-
-// EndsOf are the reasons lease id was ended with.
-func (s *System) EndsOf(id string) []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []string
-	for _, e := range s.Ends {
-		if e.ID == id {
-			out = append(out, e.Reason)
-		}
-	}
-	return out
-}
-
-// Snapshot reads fields under the lock.
-func (s *System) Snapshot(fn func(s *System)) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	fn(s)
 }
 
 // Tokens is a fake qits-idp token API.
@@ -691,29 +352,24 @@ const (
 // Env is a lifecycle over the fakes and a fresh database.
 type Env struct {
 	Service *lifecycle.Service
-	System  *System
 	Tokens  *Tokens
 	Repos   *Repos
 	Daemons *Daemons
 	Agents  *Agents
 	Bus     *testkit.Bus
 	Logs    *testkit.LogRecords
-	// Nodes is the fake nodes-control, once WithNodes gave the lifecycle one.
+	// Nodes is the fake nodes-control wired by New (nil when New was given an explicit URL such as DownURL).
 	Nodes *NodesControl
-	// Reserves are qits-system's targets' reserves WithNodes gave the lifecycle: none at first.
-	Reserves *Reserves
 }
 
-// WithNodes gives the lifecycle a fake nodes-control, and qits-system's credential volumes: lab's an
-// operator's own, nas's left to the default. Without placement nodes, every row still goes to leases.
+// WithNodes returns the fake nodes-control, creating and wiring one if New was given an explicit URL.
 func (e *Env) WithNodes(t testing.TB) *NodesControl {
 	t.Helper()
-	e.Nodes = NewNodesControl(t)
-	e.Service.Containers = &nodescontrol.Client{BaseURL: e.Nodes.URL, HTTP: &http.Client{Timeout: 10 * time.Second}}
-	e.Service.Subject = Subject
-	e.Service.CredentialVolumes = Volumes{NodeLabID: "qits_shared_dot_claude"}
-	e.Reserves = &Reserves{}
-	e.Service.TargetReserves = e.Reserves
+	if e.Nodes == nil {
+		e.Nodes = NewNodesControl(t)
+		e.Service.Containers = &nodescontrol.Client{BaseURL: e.Nodes.URL, HTTP: &http.Client{Timeout: 10 * time.Second}}
+		e.Service.Subject = Subject
+	}
 	return e.Nodes
 }
 
@@ -727,10 +383,22 @@ func (e *Env) FillFromMirror(nodes ...string) {
 	e.Service.ProjectID = func(_ context.Context, slug string) (string, bool, error) {
 		return PlatformProjectID, slug == lifecycle.PlatformProject, nil
 	}
-	e.Reserves.List = nil
-	for _, n := range nodes {
-		e.Reserves.List = append(e.Reserves.List, lifecycle.TargetReserve{Name: n, GitMirror: true})
-	}
+	e.Nodes.Snapshot(func(nc *NodesControl) {
+		nc.Mirrors = nil
+		for _, name := range nodes {
+			id := ""
+			for _, nd := range nc.Nodes {
+				if nd.Target == name {
+					id = nd.ID
+				}
+			}
+			nc.Mirrors = append(nc.Mirrors, nodescontrol.Mirror{
+				Node:     nodescontrol.NodeRef{ID: id, Target: name},
+				Serves:   true,
+				Reported: &nodescontrol.MirrorReported{Serves: nodescontrol.MirrorServes{Git: true}},
+			})
+		}
+	})
 }
 
 // PlaceOn sets the placement nodes.
@@ -741,14 +409,13 @@ func (e *Env) PlaceOn(t testing.TB, nodes ...string) {
 	}
 }
 
-// Settings are the Java defaults, with short waits for tests.
+// Settings are the defaults, with short waits for tests.
 func Settings() config.Lifecycle {
 	return config.Lifecycle{
 		Domain: Domain, DaemonHost: "workspaces", ImageVersion: pinned(),
 		Timezone: "UTC", DaemonAPIToken: "qits-workspace-daemon", AutoPush: true,
 		MemoryLimit: "6g", MemorySwapLimit: "8g", OOMScoreAdj: 600,
-		LeaseReconcile: 30 * time.Second, LeaselessGrace: 5 * time.Minute, ResolverRefresh: 5 * time.Minute,
-		RefreshSettle: time.Second, RefreshCooldown: 30 * time.Minute, LoginReconcile: 5 * time.Minute,
+		LeaseReconcile: 30 * time.Second, LeaselessGrace: 5 * time.Minute, LoginReconcile: 5 * time.Minute,
 		CommissionReconcile: time.Hour, ProvisionConnectTimeout: 2 * time.Second, LateDaemonGrace: 5 * time.Minute, AdhocConnectTimeout: 3 * time.Second, AdhocReportGrace: 10 * time.Minute, ProvisionTimeout: 5 * time.Second,
 		ContainerMemoryMb: 6144, ProjectContainerMemoryMb: 3072, WorkerContainerMemoryMb: 6144, ContainerReconcile: 10 * time.Second, PrepareTimeout: 5 * time.Second,
 		FillMemoryMb: 1024, FillTimeout: 5 * time.Second, DirectorySweep: 10 * time.Minute,
@@ -765,28 +432,25 @@ func pinned() string {
 	return v
 }
 
-// New is a lifecycle over the fakes. systemURL "" starts a fake qits-system.
-func New(t testing.TB, systemURL string) *Env {
+// New is a lifecycle over the fakes. nodesURL "" starts a fake nodes-control.
+func New(t testing.TB, nodesURL string) *Env {
 	t.Helper()
 	e := &Env{Tokens: &Tokens{}, Daemons: &Daemons{}, Agents: &Agents{}, Bus: &testkit.Bus{}, Logs: &testkit.LogRecords{},
 		Repos: &Repos{Byid: map[string]lifecycle.RepositoryWithProject{
-			RepoID: {ID: RepoID, Name: "invoices", ProjectID: ProjectID, MainBranch: "master"}}}}
-	if systemURL == "" {
-		e.System = NewSystem(t)
-		systemURL = e.System.URL
-	}
-	client, err := leases.New(leases.Options{URL: systemURL, Client: &http.Client{Timeout: 10 * time.Second}})
-	if err != nil {
-		t.Fatal(err)
+			RepoID: {Repository: lifecycle.Repository{ID: RepoID, Name: "invoices", MainBranch: "master"}, ProjectID: ProjectID}}}}
+	if nodesURL == "" {
+		e.Nodes = NewNodesControl(t)
+		nodesURL = e.Nodes.URL
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if testing.Verbose() {
 		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
 	e.Service = lifecycle.New(&lifecycle.Service{
-		Settings: Settings(), DB: testkit.Database(t), Leases: client, SlotCapacity: client,
-		TargetNames: &lifecycle.TargetVolumeClient{URL: systemURL, HTTP: &http.Client{Timeout: 10 * time.Second}},
-		Tokens:      e.Tokens, Repositories: e.Repos,
+		Settings: Settings(), DB: testkit.Database(t),
+		Containers: &nodescontrol.Client{BaseURL: nodesURL, HTTP: &http.Client{Timeout: 10 * time.Second}},
+		Subject:    Subject,
+		Tokens:     e.Tokens, Repositories: e.Repos,
 		Registry: e.Daemons, AgentDaemons: e.Daemons, Agents: e.Agents, Bus: e.Bus, Log: e.Logs.Logger(log.Handler()),
 	})
 	ctx, cancel := context.WithCancel(context.Background())

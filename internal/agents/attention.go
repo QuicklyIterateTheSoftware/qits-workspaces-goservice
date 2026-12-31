@@ -336,7 +336,7 @@ func stored(a store.AgentWorktree, at *attention) bool {
 }
 
 // absenceOf is the sign-in the agent's harness lacks in qits-egress, nil when none.
-func (s *Service) absenceOf(a store.AgentWorktree, _ map[int64]string) *lifecycle.Absence {
+func (s *Service) absenceOf(a store.AgentWorktree) *lifecycle.Absence {
 	if a.WorkspaceID == nil || s.Lifecycle == nil {
 		return nil
 	}
@@ -348,31 +348,6 @@ func (s *Service) absenceOf(a store.AgentWorktree, _ map[int64]string) *lifecycl
 		return &abs
 	}
 	return nil
-}
-
-func (s *Service) targetsOf(ctx context.Context, rows []store.AgentWorktree) map[int64]string {
-	out := map[int64]string{}
-	var ids []int64
-	seen := map[int64]bool{}
-	for _, a := range rows {
-		if a.WorkspaceID != nil && !seen[*a.WorkspaceID] {
-			seen[*a.WorkspaceID] = true
-			ids = append(ids, *a.WorkspaceID)
-		}
-	}
-	if len(ids) == 0 {
-		return out
-	}
-	ws, err := s.q.ListWorkspacesByIDs(ctx, ids)
-	if err != nil {
-		return out
-	}
-	for _, w := range ws {
-		if w.TargetID != nil {
-			out[w.ID] = w.TargetID.String()
-		}
-	}
-	return out
 }
 
 // ReevaluateAll evaluates every candidate's attention and writes what moved.
@@ -397,11 +372,10 @@ func (s *Service) ReevaluateAll(ctx context.Context) int {
 			byAgent[*w.AgentID] = append(byAgent[*w.AgentID], w)
 		}
 	}
-	targets := s.targetsOf(ctx, rows)
 	now := s.now()
 	written := 0
 	for _, a := range rows {
-		if stored(a, s.attentionOf(a, byAgent[a.ID], s.absenceOf(a, targets), now)) {
+		if stored(a, s.attentionOf(a, byAgent[a.ID], s.absenceOf(a), now)) {
 			continue
 		}
 		if s.reevaluateAt(ctx, a.ID, now) {
@@ -428,12 +402,10 @@ func (s *Service) Reevaluate(ctx context.Context, ids []uuid.UUID) {
 
 func (s *Service) evaluateRow(ctx context.Context, q *store.Queries, a store.AgentWorktree, now time.Time) *attention {
 	var open []store.AgentWait
-	targets := map[int64]string{}
 	if a.State == apigen.AgentStateActive.String() {
 		open, _ = q.ListOpenWaitsOfAgents(ctx, []uuid.UUID{a.ID})
-		targets = s.targetsOf(ctx, []store.AgentWorktree{a})
 	}
-	return s.attentionOf(a, open, s.absenceOf(a, targets), now)
+	return s.attentionOf(a, open, s.absenceOf(a), now)
 }
 
 // reevaluateAt writes the agent's attention when it moved, and announces a

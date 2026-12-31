@@ -418,7 +418,6 @@ func TestTheDeskDuringAMaintenance(t *testing.T) {
 			e := onNodes(t, c.nodes...)
 			d := desk(t, e)
 			other := otherProcess(t, e)
-			other.TargetReserves = e.Reserves
 			if c.full {
 				e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Resources[0].Memory.AvailableBytes = 1 << 30 })
 			}

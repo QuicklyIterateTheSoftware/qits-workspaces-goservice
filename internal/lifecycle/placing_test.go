@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/db"
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
@@ -231,17 +230,6 @@ func TestAContainerThatEndsBeforeTheWorkspaceIsUpFailsTheStart(t *testing.T) {
 		id := row(t, e, w.ID).ContainerID.String()
 		e.Nodes.Set(id, func(c *nodescontrol.Container) { c.State, c.ExitCode = nodescontrol.StateExited, &code })
 		e.Service.ReconcileContainers(ctx)
-		failed(t, e, w.ID)
-	})
-	t.Run("on a lease", func(t *testing.T) {
-		e := lt.New(t, "")
-		w := slot(t, e)
-		if _, err := e.Service.Start(ctx, w.ID); err != nil {
-			t.Fatal(err)
-		}
-		l := e.System.Last()
-		e.System.Set(l.ID, leases.StateExited, func(l *leases.Lease) { l.ExitCode = &code })
-		e.Service.ReconcileLeases(ctx)
 		failed(t, e, w.ID)
 	})
 	t.Run("stopped by a person", func(t *testing.T) {

@@ -477,7 +477,6 @@ type Workspace struct {
 	CommissionedTokenSubject *string
 	CommissionedToken        *string
 	LeaseID                  *uuid.UUID
-	TargetID                 *uuid.UUID
 	OomKills                 *int64
 	OomScope                 *string
 	QueuedAt                 *time.Time

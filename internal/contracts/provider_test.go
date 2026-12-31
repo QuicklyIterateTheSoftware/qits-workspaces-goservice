@@ -138,7 +138,7 @@ func (p *front) setUp(t testing.TB, state string) (map[string]any, error) {
 		p.scope.close()
 	}
 	p.scope = &scope{TB: t}
-	b := newBackend(p.scope, p.idp, setup.systemDown)
+	b := newBackend(p.scope, p.idp, setup.nodesDown)
 	setup.seed(p.scope, b)
 	p.current.Store(b)
 	p.rows = b.rowIDs
@@ -223,7 +223,6 @@ type backend struct {
 	handler http.Handler
 	deps    *app.Deps
 	life    *lt.Env
-	system  *lt.System
 	pool    *db.Pool
 	q       *store.Queries
 	agents  *agents.Service
@@ -247,21 +246,18 @@ func quiet() *slog.Logger {
 }
 
 // newBackend wires the service as main does (run, agentService, useReads, transcriptHost,
-// waitsService), over fakes: the lifecycle of lifecycletest with its qits-system (or one that is
+// waitsService), over fakes: the lifecycle of lifecycletest with its nodes-control (or one that is
 // not there), the agent machinery with a fake daemon and qits-projects, the waits, the reads,
 // the branches over local bares, and the transcript store.
-func newBackend(t testing.TB, idp *testkit.Idp, systemDown bool) *backend {
+func newBackend(t testing.TB, idp *testkit.Idp, nodesDown bool) *backend {
 	t.Helper()
 	b := &backend{idp: idp, daemon: &fakeDaemon{live: map[int64]bool{}}, items: &fakeProjects{byID: map[string]agents.WorkItem{}},
 		work: &fakeItems{}, lookups: &fakeLookups{}, bares: &bt.Bares{}}
-	var systemURL string
-	if systemDown {
-		systemURL = lt.DownURL(t)
-	} else {
-		b.system = lt.NewSystem(t)
-		systemURL = b.system.URL
+	var nodesURL string
+	if nodesDown {
+		nodesURL = lt.DownURL(t)
 	}
-	b.life = lt.New(t, systemURL)
+	b.life = lt.New(t, nodesURL)
 	b.pool = b.life.Service.DB.(*db.Pool)
 	b.q = store.New(b.pool)
 	log := quiet()

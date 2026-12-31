@@ -283,12 +283,11 @@ func (s *Service) tryWaiting(ctx context.Context, rowID int64, listed []nodescon
 }
 
 // noRoomFor says why no node can take the row's container now and what the start waits on, "" when one
-// may take it, or when the start goes to a lease. turn tells whether the start waits for the memory of a node whose
+// may take it. turn tells whether the start waits for the memory of a node whose
 // percentages apply: asking there keeps the turn.
 func (s *Service) noRoomFor(ctx context.Context, row store.Workspace) (why, suffix string, turn bool, err error) {
-	nodes, err := s.onNodes(ctx, row)
-	if err != nil || !nodes {
-		return "", "", false, err
+	if row.Adhoc || s.Containers == nil {
+		return "", "", false, nil
 	}
 	cands, unknown, err := s.candidates(ctx, row)
 	if err != nil {

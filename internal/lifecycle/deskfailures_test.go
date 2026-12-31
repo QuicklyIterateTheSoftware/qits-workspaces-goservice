@@ -218,7 +218,7 @@ func TestARestartLosesNoFailure(t *testing.T) {
 		if i < 2 {
 			b.comesUp()
 			next := otherProcess(t, b.e)
-			next.Subject, next.TargetReserves, next.Issues = lt.Subject, b.e.Reserves, filed
+			next.Subject, next.Issues = lt.Subject, filed
 			b.other = next
 			lifecycle.SetClock(next, func() time.Time { return time.Now().Add(time.Duration(i+1) * time.Minute) })
 			look(time.Minute)

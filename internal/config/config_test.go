@@ -25,7 +25,7 @@ func set(t *testing.T) {
 
 // lifecycleSettings are the lifecycle's settings (qits-3341), all optional.
 var lifecycleSettings = []string{
-	"QITS_SYSTEM_URL", "QITS_PROJECTS_URL", "QITS_WORKSPACES_RELEASE_URL", "QITS_WORKSPACES_DAEMON_HOST", "QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE",
+	"QITS_PROJECTS_URL", "QITS_WORKSPACES_RELEASE_URL", "QITS_WORKSPACES_DAEMON_HOST", "QITS_WORKSPACES_IMAGE_VERSION_OVERRIDE",
 	"QITS_WORKSPACES_TIMEZONE", "QITS_WORKSPACE_DAEMON_API_TOKEN", "QITS_WORKSPACES_AUTO_PUSH_ENABLED",
 	"QITS_WORKSPACES_TELEMETRY_ENABLED",
 	"QITS_WORKSPACES_MEMORY_LIMIT", "QITS_WORKSPACES_MEMORY_SWAP_LIMIT", "QITS_WORKSPACES_CPUS",
@@ -35,7 +35,7 @@ var lifecycleSettings = []string{
 	"QITS_GITHOST_URL", "QITS_WORKSPACES_DATA_DIR", "QITS_WORKSPACES_GIT_CACHE_DIR", "QITS_GIT_AUTHOR_NAME", "QITS_GIT_AUTHOR_EMAIL",
 	"QITS_WORKSPACES_GIT_NETWORK_TIMEOUT", "QITS_WORKSPACES_GIT_MIRROR_FRESHNESS",
 	// nodes-control (qits-5341).
-	"QITS_WORKSPACES_NODES_URL", "QITS_WORKSPACES_CONTAINER_MEMORY_MB", "QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB", "QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB", "QITS_WORKSPACES_NODE_VOLUMES",
+	"QITS_WORKSPACES_NODES_URL", "QITS_WORKSPACES_CONTAINER_MEMORY_MB", "QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB", "QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB",
 	"QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL", "QITS_WORKSPACES_PREPARE_TIMEOUT",
 	"QITS_WORKSPACES_FILL_MEMORY_MB", "QITS_WORKSPACES_FILL_TIMEOUT", "QITS_WORKSPACES_DIRECTORY_SWEEP_INTERVAL",
 }
@@ -130,15 +130,14 @@ func TestLifecycleDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := c.Lifecycle
-	if l.SystemURL != "https://system.qits.example.test" || l.ProjectsURL != "https://projects.qits.example.test" ||
+	if l.ProjectsURL != "https://projects.qits.example.test" ||
 		l.ReleaseURL != "https://release.qits.example.test" || l.DaemonHost != "workspaces" || l.ImageVersion != pinned(t) || l.Timezone != "UTC" ||
 		!l.AutoPush || !l.Telemetry || l.MemoryLimit != "6g" || l.MemorySwapLimit != "8g" || l.PidsLimit != nil || l.OOMScoreAdj != 600 ||
-		l.LeaseReconcile != 30*time.Second || l.LoginReconcile != 5*time.Minute || l.ResolverRefresh != 5*time.Minute ||
+		l.LeaseReconcile != 30*time.Second || l.LoginReconcile != 5*time.Minute ||
 		l.CommissionReconcile != time.Hour || l.ProvisionConnectTimeout != 30*time.Second || l.AdhocConnectTimeout != 5*time.Minute ||
 		l.AdhocReportGrace != 10*time.Minute || l.LateDaemonGrace != 5*time.Minute {
 		t.Fatalf("defaults: %+v", l)
 	}
-	t.Setenv("QITS_SYSTEM_URL", "http://system.internal:8080/")
 	t.Setenv("QITS_WORKSPACES_PIDS_LIMIT", "4096")
 	t.Setenv("QITS_WORKSPACES_AUTO_PUSH_ENABLED", "FALSE")
 	t.Setenv("QITS_WORKSPACES_TELEMETRY_ENABLED", "false")
@@ -147,14 +146,14 @@ func TestLifecycleDefaults(t *testing.T) {
 	if c, err = Load(); err != nil {
 		t.Fatal(err)
 	}
-	if c.Lifecycle.SystemURL != "http://system.internal:8080" || *c.Lifecycle.PidsLimit != 4096 || c.Lifecycle.AutoPush || c.Lifecycle.Telemetry ||
+	if *c.Lifecycle.PidsLimit != 4096 || c.Lifecycle.AutoPush || c.Lifecycle.Telemetry ||
 		c.Lifecycle.AdhocReportGrace != 90*time.Second || c.Lifecycle.LateDaemonGrace != 0 {
 		t.Fatalf("settings: %+v", c.Lifecycle)
 	}
 }
 
-// nodes-control's settings (qits-5341): its address from QITS_DOMAIN, none without one, 6 GiB per
-// container, and an operator's volume names by node.
+// nodes-control's settings (qits-5341): its address from QITS_DOMAIN, required without one, 6 GiB per
+// container.
 func TestNodesControlSettings(t *testing.T) {
 	set(t)
 	c, err := Load()
@@ -162,26 +161,23 @@ func TestNodesControlSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := c.Lifecycle
-	if l.NodesURL != "https://nodes.example.test" || l.ContainerMemoryMb != 6144 || l.ProjectContainerMemoryMb != 3072 || l.WorkerContainerMemoryMb != 10240 || len(l.NodeVolumes) != 0 ||
+	if l.NodesURL != "https://nodes.example.test" || l.ContainerMemoryMb != 6144 || l.ProjectContainerMemoryMb != 3072 || l.WorkerContainerMemoryMb != 10240 ||
 		l.ContainerReconcile != 10*time.Second || l.PrepareTimeout != 2*time.Minute {
 		t.Fatalf("defaults: %+v", l)
 	}
 	t.Setenv("QITS_WORKSPACES_NODES_URL", "http://nodes.internal:8080/")
 	t.Setenv("QITS_WORKSPACES_CONTAINER_MEMORY_MB", "8192")
 	t.Setenv("QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB", "4096")
-	t.Setenv("QITS_WORKSPACES_NODE_VOLUMES", `{"ws-proof":{"m2":"maven_cache","pnpm":"pnpm_cache"}}`)
 	if c, err = Load(); err != nil {
 		t.Fatal(err)
 	}
-	v := c.Lifecycle.NodeVolumes["ws-proof"]
-	if c.Lifecycle.NodesURL != "http://nodes.internal:8080" || c.Lifecycle.ContainerMemoryMb != 8192 || c.Lifecycle.ProjectContainerMemoryMb != 4096 || c.Lifecycle.WorkerContainerMemoryMb != 10240 || v.M2 != "maven_cache" || v.Pnpm != "pnpm_cache" || v.Credential != "" {
+	if c.Lifecycle.NodesURL != "http://nodes.internal:8080" || c.Lifecycle.ContainerMemoryMb != 8192 || c.Lifecycle.ProjectContainerMemoryMb != 4096 || c.Lifecycle.WorkerContainerMemoryMb != 10240 {
 		t.Fatalf("settings: %+v", c.Lifecycle)
 	}
 	for name, value := range map[string]string{
 		"QITS_WORKSPACES_CONTAINER_MEMORY_MB":         "8",
 		"QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB": "3g",
 		"QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB":  "none",
-		"QITS_WORKSPACES_NODE_VOLUMES":                `{"ws-proof":{"cache":"x"}}`,
 		"QITS_WORKSPACES_NODES_URL":                   "ftp://nodes",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -205,7 +201,6 @@ func TestLifecycleRefusesBadSettings(t *testing.T) {
 		"QITS_WORKSPACES_LEASE_RECONCILE_INTERVAL": "soon",
 		"QITS_WORKSPACES_LATE_DAEMON_GRACE":        "-1m",
 		"QITS_WORKSPACES_FILL_TIMEOUT":             "10m",
-		"QITS_SYSTEM_URL":                          "ftp://system",
 	} {
 		t.Run(name, func(t *testing.T) {
 			set(t)
@@ -217,8 +212,16 @@ func TestLifecycleRefusesBadSettings(t *testing.T) {
 	}
 	set(t)
 	t.Setenv("QITS_DOMAIN", "")
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "QITS_SYSTEM_URL") {
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "QITS_PROJECTS_URL") {
 		t.Fatalf("no address: %v", err)
+	}
+	set(t)
+	t.Setenv("QITS_DOMAIN", "")
+	t.Setenv("QITS_PROJECTS_URL", "http://projects.internal:8080")
+	t.Setenv("QITS_WORKSPACES_RELEASE_URL", "http://release.internal:8080")
+	t.Setenv("QITS_EGRESS_URL", "http://egress.internal:8080")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "QITS_WORKSPACES_NODES_URL") {
+		t.Fatalf("no nodes address: %v", err)
 	}
 }
 

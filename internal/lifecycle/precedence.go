@@ -185,10 +185,10 @@ func longestWaiting(a, b store.Workspace) int {
 	return cmp.Or(a.QueuedAt.Compare(*b.QueuedAt), cmp.Compare(a.ID, b.ID))
 }
 
-// mayGoTo are the nodes that the row's next container may be requested on, none for one that goes to a lease.
+// mayGoTo are the nodes that the row's next container may be requested on, none for an ad-hoc workspace.
 func (s *Service) mayGoTo(ctx context.Context, row store.Workspace) ([]nodescontrol.Node, error) {
-	if nodes, err := s.onNodes(ctx, row); err != nil || !nodes {
-		return nil, err
+	if row.Adhoc || s.Containers == nil {
+		return nil, nil
 	}
 	cands, _, err := s.candidates(ctx, row)
 	nodes := make([]nodescontrol.Node, 0, len(cands))

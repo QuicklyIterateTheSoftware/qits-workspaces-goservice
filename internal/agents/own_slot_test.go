@@ -335,7 +335,7 @@ func (e *env) joined(second string) (first, id string, slot int64) {
 	}
 	e.daemon.setLive(slot, false)
 	e.setWorkspace(slot, func(w *store.Workspace) {
-		w.RuntimeStatus, w.LeaseID, w.TargetID = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil
+		w.RuntimeStatus, w.LeaseID = apigen.WorkspaceRuntimeStatusStopped.String(), nil
 	})
 	d := e.dispatch(second, "go")
 	if *d.Agent.WorkspaceRowID != slot {

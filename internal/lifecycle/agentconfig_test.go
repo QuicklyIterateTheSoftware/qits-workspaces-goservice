@@ -223,8 +223,7 @@ func TestCommissionStandingAgentAndSyncGitRefs(t *testing.T) {
 }
 
 func TestCreateStandingSlot(t *testing.T) {
-	sys := lt.NewSystem(t)
-	e := lt.New(t, sys.URL)
+	e := onNodes(t, lt.NodeNas)
 	w, err := e.Service.CreateStandingSlot(context.Background(), lt.RepoID)
 	if err != nil {
 		t.Fatalf("CreateStandingSlot: %v", err)
@@ -238,10 +237,10 @@ func TestCreateStandingSlot(t *testing.T) {
 	}
 }
 
-// Only the project's own workspace asks for a slot no other may take (qits-4851).
-func TestOnlyAProjectSlotAsksForReservedCapacity(t *testing.T) {
-	sys := lt.NewSystem(t)
-	e := lt.New(t, sys.URL)
+// Only the project's own workspace uses the release checkout mode.
+func TestOnlyAProjectSlotUsesReleaseCheckout(t *testing.T) {
+	e := onNodes(t, lt.NodeNas)
+	e.Nodes.Resources[1].Memory.AvailableBytes = 32 << 30
 	ctx := context.Background()
 	w, err := e.Service.CreateProjectSlot(ctx, lt.RepoID)
 	if err != nil || !w.ProjectAgents {
@@ -253,16 +252,14 @@ func TestOnlyAProjectSlotAsksForReservedCapacity(t *testing.T) {
 	if _, err := e.Service.CreateStandingSlot(ctx, lt.RepoID); err != nil {
 		t.Fatal(err)
 	}
-	if len(sys.Created) != 3 || !sys.Created[0].Reserved || sys.Created[1].Reserved || sys.Created[2].Reserved {
-		t.Fatalf("asked for %+v", sys.Created)
+	puts := e.Nodes.WorkspacePuts()
+	if len(puts) != 3 {
+		t.Fatalf("asked for %d containers, want 3", len(puts))
 	}
 	for i, want := range []string{"release", "", ""} {
-		if got := sys.Created[i].Spec.Env["QITS_WORKSPACE_DAEMON_CHECKOUT"]; got != want {
+		if got := puts[i].Request.Environment["QITS_WORKSPACE_DAEMON_CHECKOUT"]; got != want {
 			t.Errorf("workspace %d has checkout %q, want %q", i, got, want)
 		}
-	}
-	if sys.Created[0].SlotType != "WORKSPACE" {
-		t.Fatalf("the project's workspace asks for a %s slot", sys.Created[0].SlotType)
 	}
 }
 

@@ -146,8 +146,14 @@ func TestADeskThatNeverRanKeepsTheMemoryOfItsFailedWorkspace(t *testing.T) {
 	now := time.Now()
 	e.svc.SetClock(func() time.Time { return now })
 	l.Service.Settings.ProjectContainerMemoryMb = 3072
-	l.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 1000, MemoryMaxBytes: (1000 + 8000) << 20}}
-	l.Nodes.Snapshot(func(n *lt.NodesControl) { n.StartsLong = true })
+	l.Nodes.Snapshot(func(n *lt.NodesControl) {
+		n.StartsLong = true
+		for i := range n.Resources {
+			if n.Resources[i].Target == lt.NodeNas {
+				n.Resources[i].Memory.AvailableBytes = 8000 << 20
+			}
+		}
+	})
 	id := e.projectAgent("desk", "project.work", "desk-delivery", projectID, "")
 	e.pass()
 	desk, err := e.q.FindProjectSlot(ctx, store.FindProjectSlotParams{RepositoryID: repoID})

@@ -104,7 +104,7 @@ func environment(t *testing.T) (*testkit.Idp, *otlp) {
 		"QITS_EVENTSTREAM_ENABLED":        "false",
 		"QITS_PROJECTS_URL":               githost.URL,
 		"QITS_WORKSPACES_RELEASE_URL":     "http://127.0.0.1:1",
-		"QITS_SYSTEM_URL":                 "http://127.0.0.1:1",
+		"QITS_WORKSPACES_NODES_URL":       "http://127.0.0.1:1",
 		"QITS_EGRESS_URL":                 "http://127.0.0.1:1",
 		"QITS_GITHOST_URL":                githost.URL,
 		"QITS_CI_URL":                     "http://127.0.0.1:1",
@@ -275,9 +275,9 @@ func TestRunRefusesToStart(t *testing.T) {
 		{name: "an eventstream database that will not migrate", set: func(t *testing.T) map[string]string {
 			return map[string]string{"QITS_RESOURCE_EVENTSTREAM_URL": schema(t, "create table outbox_event (x int)")}
 		}, want: "outbox_event"},
-		{name: "no qits-system address", set: func(*testing.T) map[string]string {
-			return map[string]string{"QITS_SYSTEM_URL": "", "QITS_DOMAIN": ""}
-		}, want: "QITS_SYSTEM_URL"},
+		{name: "no nodes-control address", set: func(*testing.T) map[string]string {
+			return map[string]string{"QITS_WORKSPACES_NODES_URL": "", "QITS_DOMAIN": ""}
+		}, want: "QITS_WORKSPACES_NODES_URL"},
 		{name: "no qits-projects address", set: func(*testing.T) map[string]string {
 			return map[string]string{"QITS_PROJECTS_URL": "", "QITS_DOMAIN": ""}
 		}, want: "QITS_PROJECTS_URL"},

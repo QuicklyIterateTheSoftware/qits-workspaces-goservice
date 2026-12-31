@@ -15,8 +15,6 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	projectsgoldenmasters "qits.wohlben.eu/qits-projects-goservice-golden-masters"
 	releasegoldenmasters "qits.wohlben.eu/qits-release-golden-masters"
-	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
-	"qits.wohlben.eu/qits-system-golib/targetevents"
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -65,24 +63,6 @@ func deliver(ctx context.Context, l eventstream.Listener, name string, payload [
 		return fmt.Errorf("the listener %s does not select the %s", l.ConsumerID, name)
 	}
 	return l.Handle(ctx, nil, f)
-}
-
-// systemListenersPact is what the lifecycle's listeners read of qits-system's
-// TargetLeaseChanged (targetevents.LeaseChanged, then onLeaseChanged's lease).
-// The lease listener selects this service's WORKSPACE leases, so ownerApp and slotType are bound exactly.
-func systemListenersPact(t *testing.T, lb *listenerBackend) contracts.ConsumerPact {
-	gm := contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice")
-	lease := func(ctx context.Context, payload []byte) error {
-		return deliver(ctx, listenerNamed(t, lb.get().life.Service.Listeners(), lifecycle.LeaseListenerID), targetevents.NameTargetLeaseChanged, payload)
-	}
-	return gm.EventPact(t, "qits-workspaces-goservice",
-		contracts.GoldenEvent{
-			Event: targetevents.NameTargetLeaseChanged, Scenario: "lease-exited", Listener: lifecycle.LeaseListenerID,
-			Consumes: []string{"leaseId", "ownerApp", "ownerRef", "slotType", "targetId", "state", "exitCode", "detail", "oomKills", "oomScope"},
-			Exact:    []string{"ownerApp", "slotType"},
-			Handle:   lease,
-		},
-	)
 }
 
 // projectsListenersPact is what the desk-mention listener (onEntityCommented)

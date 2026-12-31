@@ -81,7 +81,7 @@ func TestTheDeskKeepsItsPlace(t *testing.T) {
 				if percentages {
 					e.Nodes.Shares[lt.NodeNas] = &lt.Share{UsableMb: 40000, Percent: 31}
 				} else {
-					e.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 1000, MemoryMaxBytes: (1000 + 12400) << 20}}
+					split(e, 12400)
 				}
 				pass := clock(e)
 				d := desk(t, e)
@@ -93,7 +93,7 @@ func TestTheDeskKeepsItsPlace(t *testing.T) {
 				e.Service.StartWaiting(ctx)
 				waits(t, e, w.ID, "no space available")
 				other := otherProcess(t, e)
-				other.Subject, other.TargetReserves = lt.Subject, e.Reserves
+				other.Subject = lt.Subject
 				asked := len(e.Nodes.WorkspacePuts())
 
 				end.lose(t, e, d)
@@ -389,7 +389,7 @@ func TestTheLongestWaitingKeepsOneNode(t *testing.T) {
 			large := waitingWorker(t, e, "no space available")
 			pass(time.Second)
 			second := otherProcess(t, e)
-			second.Subject, second.TargetReserves = lt.Subject, e.Reserves
+			second.Subject = lt.Subject
 			small := slot(t, e)
 			if _, err := second.Start(ctx, small.ID); err != nil {
 				t.Fatal(err)

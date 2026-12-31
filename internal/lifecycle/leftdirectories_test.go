@@ -54,7 +54,7 @@ func TestDeskLeavingMaintenanceNotifiesBeforeDelete(t *testing.T) {
 		t.Fatalf("desk started on %s, want %s", str(d.Node), lt.NodeNas)
 	}
 	other := otherProcess(t, e)
-	other.Subject, other.TargetReserves = lt.Subject, e.Reserves
+	other.Subject = lt.Subject
 	pass := clock(e, other)
 
 	until, _ := inHours(2)
@@ -150,7 +150,7 @@ func TestDeskLeavingMaintenanceIdempotentIssueFiling(t *testing.T) {
 	e.FillFromMirror(lt.NodeNas, lt.NodeLab)
 	d := deskInDirectory(t, e)
 	other := otherProcess(t, e)
-	other.Subject, other.TargetReserves = lt.Subject, e.Reserves
+	other.Subject = lt.Subject
 	filed := &issues{lost: true}
 	e.Service.Issues, other.Issues = filed, filed
 	pass := clock(e, other)

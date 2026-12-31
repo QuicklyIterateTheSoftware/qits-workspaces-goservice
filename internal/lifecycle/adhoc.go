@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -143,7 +142,7 @@ func (s *Service) newDaemonAPIToken(ctx context.Context, rowID int64) (string, e
 // the container so the CLI can publish it, and the agent configuration
 // carries no credential. The daemon sends no telemetry from there (qits-5124).
 // readable is false when the agent configuration could not be read and was left out.
-func forPerson(spec leases.LeaseSpec, daemonAPIToken string) (_ leases.LeaseSpec, readable bool) {
+func forPerson(spec LeaseSpec, daemonAPIToken string) (_ LeaseSpec, readable bool) {
 	readable = true
 	delete(spec.Env, envDaemonTelemetry)
 	spec.Env["QITS_WORKSPACE_DAEMON_API_TOKEN"] = daemonAPIToken

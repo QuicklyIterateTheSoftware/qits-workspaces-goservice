@@ -544,7 +544,7 @@ func TestAStoppedSlotOfAFinishedAgentIsNeverStartedAgainAndItsAgentDiscardsWitho
 	}
 	// A person stops the slot: no lease, no daemon.
 	e.setWorkspace(slot, func(w *store.Workspace) {
-		w.RuntimeStatus, w.LeaseID, w.TargetID = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil
+		w.RuntimeStatus, w.LeaseID = apigen.WorkspaceRuntimeStatusStopped.String(), nil
 	})
 	e.daemon.setLive(slot, false)
 	before := e.starts(slot)

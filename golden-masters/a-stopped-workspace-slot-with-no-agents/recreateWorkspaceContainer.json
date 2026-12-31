@@ -11,8 +11,8 @@
     "behind": 0,
     "conflictsWithParent": false,
     "status": "ACTIVE",
-    "runtimeStatus": "QUEUED",
-    "runtimeError": "no target has a free WORKSPACE slot",
+    "runtimeStatus": "STOPPED",
+    "runtimeError": "waiting to start",
     "clean": null,
     "agentActivity": null,
     "preamble": null,
@@ -25,14 +25,13 @@
     "daemonOutdated": null,
     "admin": false,
     "placement": "TARGET",
-    "leaseId": "00000000-0000-4000-8000-000000000100",
-    "home": "lease",
+    "leaseId": null,
     "oomKills": null,
     "oomScope": null,
     "queuedAt": "2026-01-01T00:00:00Z",
     "recreateRequestedAt": null,
     "affectedAgentIds": null
   },
-  "technicalProcessId": "00000000-0000-4000-8000-000000000101",
+  "technicalProcessId": "00000000-0000-4000-8000-000000000100",
   "affectedAgentIds": []
 }

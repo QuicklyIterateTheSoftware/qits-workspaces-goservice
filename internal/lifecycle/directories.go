@@ -14,7 +14,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/workspacefill"
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
@@ -125,8 +124,8 @@ func (s *Service) couldNotFill(node, why string, pause time.Duration) *nodescont
 
 // whyNotFilled is why no workspace can be filled on node now, as far as that is known without asking it.
 func (s *Service) whyNotFilled(room measured, node nodescontrol.Node) *nodescontrol.Problem {
-	if !room.mirrored(node) && room.targetsErr != nil && room.applies(node.Target) {
-		return cannotFill(node.Target, "may have a git mirror, but qits-system could not be asked ("+room.targetsErr.Error()+")")
+	if !room.mirrored(node) && room.mirrorsErr != nil {
+		return cannotFill(node.Target, "may have a git mirror, but nodes-control could not be asked ("+room.mirrorsErr.Error()+")")
 	}
 	if !room.mirrored(node) {
 		return cannotFill(node.Target, "has no git mirror")
@@ -186,7 +185,7 @@ func whyNoNode(refusals []*nodescontrol.Problem, unknown []string) string {
 // fill fills the row's directory on node, and first renames what ended there under the same name. lines
 // are what the command said, a submodule the mirror lacks for example. A node that cannot take the
 // container or has nothing to fill from comes back as a *nodescontrol.Problem.
-func (s *Service) fill(ctx context.Context, rowID int64, spec leases.LeaseSpec, node string, dir workspaceDirectory, login *nodescontrol.RegistryLogin) (lines string, err error) {
+func (s *Service) fill(ctx context.Context, rowID int64, spec LeaseSpec, node string, dir workspaceDirectory, login *nodescontrol.RegistryLogin) (lines string, err error) {
 	argv, err := workspacefill.Command(workKey(rowID), spec.Env["QITS_WORKSPACE_DAEMON_GIT_BASE_URL"], dir.fill)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", codeFillFailed, err)
@@ -281,7 +280,6 @@ func (s *Service) SweepDirectories(ctx context.Context) {
 	if s.Containers == nil || ctx.Err() != nil {
 		return
 	}
-	s.sweepKeptVolumes(ctx)
 	now := s.now().UTC()
 	if err := s.q.EndAbandonedWorkspaceDirectories(ctx, store.EndAbandonedWorkspaceDirectoriesParams{At: now, Stamp: endedStamp(now)}); err != nil {
 		s.log().Warn("could not end the directories of workspaces that are over", "error", err)

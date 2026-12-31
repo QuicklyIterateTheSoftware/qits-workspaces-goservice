@@ -203,7 +203,7 @@ func TestStopAndStartKeepTheDirectoryWithoutTheMirror(t *testing.T) {
 	if err := e.Service.Stop(ctx, w.ID, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	e.Reserves.List = nil
+	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Mirrors = nil })
 	e.Service.FillFromMirror = nil
 	if _, err := e.Service.Start(ctx, w.ID); err != nil {
 		t.Fatal(err)

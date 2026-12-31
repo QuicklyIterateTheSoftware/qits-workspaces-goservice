@@ -1562,16 +1562,14 @@ components:
       properties:
         nodes:
           type: array
-          description: "The nodes in the order they are tried. Empty: every new placement is a lease of qits-system."
+          description: "The nodes in the order they are tried. Empty: new placements are refused with NO_SPACE_AVAILABLE."
           items:
             $ref: "#/components/schemas/PlacementNode"
     WorkspaceCapacity:
       type: object
       required: [slotType, memoryMb, grantable, held, queued, targets]
-      description: "How many more workspaces can start now (qits-5341), in the shape of qits-system's WORKSPACE capacity.
-        Without placement nodes it is qits-system's. With them a new workspace goes only to a node: each placement node
-        holds as many containers of memoryMb as its free memory, and the lease targets no placement node names stay rows
-        for information, whose grantable is no part of the sum."
+      description: "How many more workspaces can start now on nodes-control (qits-5341, qits-5398). Each placement node
+        holds as many containers of memoryMb as its free memory (or allotment room where allotments apply)."
       properties:
         slotType:
           type: string
@@ -1583,19 +1581,18 @@ components:
         grantable:
           type: integer
           format: int32
-          description: "Without placement nodes qits-system's grantable; with them the placement nodes' sum alone."
+          description: "The placement nodes' grantable sum."
         held:
           type: integer
           format: int32
-          description: "The WORKSPACE leases the lease targets hold (GRANTED, RUNNING, ENDING), and this service's
-            workspace containers that take memory on a node, on a listed node or not."
+          description: "This service's workspace containers that take memory on any node, listed or not."
         queued:
           type: integer
           format: int32
-          description: "qits-system's QUEUED WORKSPACE leases. Nothing queues on nodes."
+          description: "Always 0 on nodes (kept for API compatibility)."
         targets:
           type: array
-          description: "The lease targets no placement node names, then each placement node."
+          description: "Each placement node, plus any unlisted node that still holds a running workspace container."
           items:
             $ref: "#/components/schemas/WorkspaceCapacityTarget"
     WorkspaceCapacityTarget:
@@ -1604,42 +1601,34 @@ components:
       properties:
         name:
           type: string
-          description: "The target's name, which is the node's."
+          description: "The node's target name."
         home:
           type: string
           enum: [lease, node]
-          description: "lease: qits-system grants its leases. node: a placement node, where nodes-control places containers."
+          description: "node: a placement node where nodes-control places containers (lease is retired; kept in enum for API compatibility)."
         held:
           type: integer
           format: int32
         grantable:
           type: integer
           format: int32
-          description: "A node: its room divided by memoryMb, rounded down: freeMb, or on a qits-system target the
-            smaller of freeMb and partitionMb; 0 when it cannot take a container now. Where the memory percentages of
-            nodes-control apply (qits-5808): what the workspaces may still use there, divided by memoryMb."
+          description: "Its room divided by memoryMb, rounded down; 0 when it cannot take a container now. Where the
+            memory percentages of nodes-control apply (qits-5808): what the workspaces may still use there, divided by
+            memoryMb."
         freeMb:
           type: [integer, "null"]
           format: int64
-          description: "A node: its available memory less what the containers there may still take up to their limits,
-            as nodes-control counts it. Where the memory percentages apply: what nodes-control has free for containers,
-            whoever asks. Null for a lease target, and for a node whose memory is not known now."
+          description: "Its available memory less what the containers there may still take up to their limits, as
+            nodes-control counts it. Where the memory percentages apply: what nodes-control has free for containers,
+            whoever asks. Null for a node whose memory is not known now."
         releaseReserveMb:
           type: [integer, "null"]
           format: int64
-          description: "A node that is also a qits-system target: what it keeps for qits-system, which does not see the
-            containers of nodes-control: its release budget (releaseMemory.total, read as MiB) and its node reserve
-            (memory.nodeMemoryReserveBytes). Null for a lease target, a node that is no target, a node whose memory
-            or reserve is not known now, and one where the memory percentages of nodes-control apply."
+          description: "Always null (kept for API compatibility after removing qits-system)."
         partitionMb:
           type: [integer, "null"]
           format: int64
-          description: "A node that is also a qits-system target: what of its memory.memoryMaxBytes is left for workspace
-            containers, a static partition as the runner sizes its slots: less releaseReserveMb, each live workspace
-            lease of this service there at its memory limit, and each container of nodes-control there that takes
-            memory at its memoryMb. The node grants min(freeMb, partitionMb) divided by memoryMb. Null where
-            releaseReserveMb is, and when qits-system tells no memoryMaxBytes: then freeMb less releaseReserveMb and
-            the leases' limits counts."
+          description: "Always null (kept for API compatibility after removing qits-system)."
         detail:
           type: string
           description: "Why it grants no more; empty when it does. Where the memory percentages of nodes-control apply it says
@@ -1651,7 +1640,7 @@ components:
           type: array
           maxItems: 64
           description: "The nodes new workspace placements go to, by their targets' names, in the order they are tried; or *
-            alone for every node. Empty or left out sends every new placement back to leases."
+            alone for every node. Empty or left out refuses new placements with NO_SPACE_AVAILABLE."
           items:
             type: string
             maxLength: 255
@@ -2673,8 +2662,8 @@ components:
           - type: "null"
         targetName:
           type: string
-          description: "The name of the target the workspace is placed on, as qits-system last told it. Left out without a
-            target, and while the name is not known: a missing name never proves that there is no target."
+          description: "The name of the node the workspace is placed on (same as node). Left out while the workspace has
+            no node placement."
         home:
           $ref: "#/components/schemas/WorkspaceHome"
         node:
@@ -2788,9 +2777,9 @@ components:
     WorkspaceHome:
       type: string
       enum: [lease, nodes]
-      description: "Where the workspace's container is placed (qits-5341): a lease of qits-system, or a container that
-        nodes-control places on a node. Left out while it has no placement yet: its next start chooses, by the
-        placement nodes."
+      description: "Where the workspace's container is placed (qits-5341, qits-5398): a container that nodes-control
+        places on a node (nodes), or a local ad-hoc lease on its leader's machine (lease). Left out while it has no
+        placement yet."
     WorkspacePromptAttachmentDataDto:
       type: object
       required: [id, mimeType, label, source, createdAt, dataBase64]
@@ -7122,24 +7111,19 @@ paths:
   /workspaces/api/capacity:
     get:
       summary: How many more workspaces can start now
-      description: "The desk's capacity (qits-5341), in the shape of qits-system's GET /system/api/targets/capacity?slotType=WORKSPACE.
-        Without placement nodes it is qits-system's WORKSPACE capacity. With them a new workspace goes only to a node, so
-        only the nodes grant: the lease targets no placement node names stay rows with their own numbers and held,
-        marked as not used for new workspaces, and a target a placement node names (every node nodes-control has, with *)
-        is that node's row instead. A placement node counts when it has Docker
-        and its resources are current: its available memory less, for each container on it that takes memory, what the
-        container may still take up to its limit (nodes-control's own rule), divided by memoryMb."
+      description: "The desk's capacity from nodes-control (qits-5341, qits-5398). Each placement node counts when it has
+        Docker and its resources are current: its available memory less, for each container on it that takes memory,
+        what the container may still take up to its limit (nodes-control's own rule), divided by memoryMb (or its
+        allotment room where allotments apply)."
       operationId: getWorkspaceCapacity
       x-qits-action:
         version: 1
         command: workspaces capacity
-        summary: "How many more workspaces can start now: qits-system's WORKSPACE leases without placement nodes, else
-          on each placement node as many containers as its free memory holds."
+        summary: "How many more workspaces can start now on each placement node as many containers as its free memory
+          holds."
         notes:
         - "A node's free memory is its available memory less what the containers there may still take up to their
           limits. A node away, in maintenance, without Docker or not known to nodes-control can take none, and says why."
-        - "When qits-system cannot be asked while placement nodes are listed, its targets count as none and the row
-          qits-system says why; without placement nodes the call fails (HTTP 503)."
         - Any credential may read it, qits:agent included.
         examples:
         - qits workspaces capacity
@@ -7158,8 +7142,7 @@ paths:
         "403":
           description: Not Allowed
         "503":
-          description: "CAPACITY_UNKNOWN: nodes-control could not be asked while placement nodes are listed, or qits-system
-            could not be asked while none are. Try again."
+          description: "CAPACITY_UNKNOWN: nodes-control could not be asked. Try again."
           content:
             application/json:
               schema:
@@ -7177,14 +7160,14 @@ paths:
   /workspaces/api/placement-nodes:
     get:
       summary: The nodes new workspace placements go to
-      description: "In the order they are tried (qits-5341). Empty: every new placement is a lease of qits-system, as
-        before. * alone is every node nodes-control has."
+      description: "In the order they are tried (qits-5341). Empty: new placements are refused with NO_SPACE_AVAILABLE.
+        * alone is every node nodes-control has."
       operationId: listPlacementNodes
       x-qits-action:
         version: 1
         command: workspaces placement-nodes show
         summary: "The nodes new workspace containers are placed on through nodes-control, in the order they are tried.
-          Empty: every new workspace gets a lease of qits-system."
+          Empty: new workspaces are refused with NO_SPACE_AVAILABLE."
         notes:
         - "Workspaces placed on a node before stay there until their placement is given up or they end, whatever the
           list says now."
@@ -7228,7 +7211,7 @@ paths:
           tried, or * for every node."
         notes:
         - "The names are those of `qits nodes list`. A name nodes-control does not know is refused (HTTP 400)."
-        - "`qits workspaces placement-nodes clear` empties the list: the way back to leases."
+        - "`qits workspaces placement-nodes clear` empties the list so no new workspaces are placed."
         - It needs qits:admin, qits:admin-agent or qits:desk-admin (the platform's delivery desk). qits:agent alone is
           refused (HTTP 403) by design.
         examples:
@@ -7242,7 +7225,7 @@ paths:
           columns: [position, name, addedAt, addedBy]
       - version: 1
         command: workspaces placement-nodes clear
-        summary: "Empty the list of placement nodes: every new workspace gets a lease of qits-system again. Workspaces
+        summary: "Empty the list of placement nodes: new workspaces are refused with NO_SPACE_AVAILABLE. Workspaces
           placed on a node stay there until their placement is given up or they end."
         notes:
         - It needs qits:admin, qits:admin-agent or qits:desk-admin (the platform's delivery desk).
@@ -8685,7 +8668,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "409":
-          description: qits-system could not be asked to end the container's lease.
+          description: nodes-control could not be asked to give up the container.
           content:
             application/json:
               schema:
@@ -8757,7 +8740,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "409":
-          description: qits-system could not be asked to end the container's lease.
+          description: nodes-control could not be asked to give up the container.
           content:
             application/json:
               schema:

@@ -180,17 +180,17 @@ type Service struct {
 	Daemon       Daemon
 	Tokens       Tokens
 	// TellDaemon sends a frame to a workspace's daemon; nil: none is sent.
-	TellDaemon             func(ctx context.Context, rowID int64, m daemonproto.Message) error
-	AgyTermsAccepted       func(ctx context.Context) bool // of Antigravity (lifecycle.AgyTermsToggle); nil: they are not
-	AgentConfigs           lifecycle.AgentConfigurations
-	Bus                    lifecycle.Publisher
-	Waits                  Waits
-	Sessions               Sessions
-	Handovers              Handovers
+	TellDaemon       func(ctx context.Context, rowID int64, m daemonproto.Message) error
+	AgyTermsAccepted func(ctx context.Context) bool // of Antigravity (lifecycle.AgyTermsToggle); nil: they are not
+	AgentConfigs     lifecycle.AgentConfigurations
+	Bus              lifecycle.Publisher
+	Waits            Waits
+	Sessions         Sessions
+	Handovers        Handovers
 	// HandoverSettle is the minimum time after an ad-hoc agent's handover turn ends
 	// before finishTransition reads LastAnswer from transcripthost, giving the daemon's
 	// TranscriptShipper time to flush the final chunk (qits-6034). Zero skips waiting.
-	HandoverSettle time.Duration
+	HandoverSettle         time.Duration
 	Memory                 Memory
 	Branches               Branches
 	EgressQuotas           EgressQuotas
@@ -258,7 +258,6 @@ type Service struct {
 	agentConfigHeldUntil   time.Time // standingInitialPrompt
 	slotStarts             map[int64]backoff
 	stoppedSlotSince       map[int64]time.Time
-	waitingForCapacity     map[uuid.UUID]bool
 	unaskedExits           map[uuid.UUID]unaskedExit
 	closedBranchCheckedAt  map[uuid.UUID]time.Time
 	keptByItems            map[uuid.UUID]keptByItems // the answers of heldItemsOf that keep an agent
@@ -397,7 +396,6 @@ func New(s *Service) *Service {
 	s.requeued = map[uuid.UUID]backoff{}
 	s.slotStarts = map[int64]backoff{}
 	s.stoppedSlotSince = map[int64]time.Time{}
-	s.waitingForCapacity = map[uuid.UUID]bool{}
 	s.unaskedExits = map[uuid.UUID]unaskedExit{}
 	s.closedBranchCheckedAt = map[uuid.UUID]time.Time{}
 	s.keptByItems = map[uuid.UUID]keptByItems{}

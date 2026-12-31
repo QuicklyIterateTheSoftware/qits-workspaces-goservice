@@ -24,7 +24,8 @@ const daemonTelemetry = "QITS_WORKSPACE_DAEMON_TELEMETRY"
 // inProject is a lifecycle whose repository's project has a slug.
 func inProject(t *testing.T) *lt.Env {
 	t.Helper()
-	e := lt.New(t, "")
+	e := onNodes(t, lt.NodeNas)
+	e.Nodes.Resources[1].Memory.AvailableBytes = 64 << 30
 	r := e.Repos.Byid[lt.RepoID]
 	r.ProjectSlug = "acme"
 	e.Repos.Byid[lt.RepoID] = r
@@ -60,17 +61,19 @@ func TestWorkspaceClaim(t *testing.T) {
 // start, a start after a stop, a recreate, and every kind of slot.
 func TestEveryWorkspaceTokenNamesItsWorkspace(t *testing.T) {
 	e := inProject(t)
-	w, _ := started(t, e)
+	w := startedOnNodes(t, e)
 	if err := e.Service.Stop(ctx, w.ID, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	e.Service.ReconcileLeases(ctx)
+	e.Service.ReconcileContainers(ctx)
 	if _, err := e.Service.Start(ctx, w.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.Service.Recreate(ctx, w.ID, "", "alice"); err != nil {
 		t.Fatal(err)
 	}
+	e.Nodes.Forget(w.ContainerID.String())
+	e.Service.StartWaiting(ctx)
 	want := []string{claimOf(w), claimOf(w), claimOf(w)}
 	standing, err := e.Service.CreateStandingSlot(ctx, lt.RepoID)
 	if err != nil {
@@ -101,7 +104,7 @@ func TestAWorkspaceStartsWithoutTheClaim(t *testing.T) {
 		if _, err := e.Service.Start(ctx, w.ID); err != nil {
 			t.Fatal(err)
 		}
-		if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusQueued.String() || !slices.Equal(e.Tokens.Workspaces, []string{""}) {
+		if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() || !slices.Equal(e.Tokens.Workspaces, []string{""}) {
 			t.Errorf("%q %q: %s, claims %q", c.slug, c.name, got.RuntimeStatus, e.Tokens.Workspaces)
 		}
 	}
@@ -150,7 +153,7 @@ func TestTheTelemetrySwitch(t *testing.T) {
 		if _, err := e.Service.Start(ctx, slot(t, e).ID); err != nil {
 			t.Fatal(err)
 		}
-		if got, sent := e.System.Last().Spec.Env[daemonTelemetry]; sent != on || on && got != "true" {
+		if got, sent := e.Nodes.WorkspacePuts()[0].Request.Environment[daemonTelemetry]; sent != on || on && got != "true" {
 			t.Errorf("switch %v: sent %v %q", on, sent, got)
 		}
 		_, id := waiting(t, e)
@@ -164,36 +167,34 @@ func TestTheTelemetrySwitch(t *testing.T) {
 // before, leaves its container and its token alone, also in every sweep. The
 // workspace's next own start has both.
 func TestARunningWorkspaceIsLeftAlone(t *testing.T) {
-	e := lt.New(t, "") // the token from before names no workspace
+	e := onNodes(t, lt.NodeNas) // the token from before names no workspace
 	r := e.Repos.Byid[lt.RepoID]
 	r.ProjectSlug = "my project"
 	e.Repos.Byid[lt.RepoID] = r
-	w, l := started(t, e)
+	w := startedOnNodes(t, e)
 	e.Service.Wait() // the process from before is over
 	settings := e.Service.Settings
 	settings.Telemetry = true
 	r = e.Repos.Byid[lt.RepoID]
 	r.ProjectSlug = "acme"
 	e.Repos.Byid[lt.RepoID] = r
-	e.Service = lifecycle.New(&lifecycle.Service{Settings: settings, DB: e.Service.DB, Leases: e.Service.Leases,
+	e.Service = lifecycle.New(&lifecycle.Service{Settings: settings, DB: e.Service.DB, Containers: e.Service.Containers,
 		Tokens: e.Tokens, Repositories: e.Repos, Registry: e.Daemons, AgentDaemons: e.Daemons, Agents: e.Agents, Bus: e.Bus})
 	t.Cleanup(e.Service.Wait)
 
 	old := time.Now().Add(-time.Hour)
 	e.Tokens.Held = []lifecycle.TokenView{{TokenID: str(w.CommissionedTokenID), ContextKind: "workspace", CreatedAt: &old}}
 	e.Service.ReconcileLeases(ctx)
+	e.Service.ReconcileContainers(ctx)
 	e.Service.ReconcileLogins(ctx)
-	e.Service.RefreshStale(ctx)
 	e.Service.ReapTokens(ctx)
 	if _, err := e.Service.Start(ctx, w.ID); err != nil {
 		t.Fatal(err)
 	}
-	e.System.Snapshot(func(s *lt.System) {
-		if len(s.Created) != 1 || len(s.Ends) != 0 || len(s.Refresh) != 0 {
-			t.Errorf("created %d, ended %v, refreshed %v", len(s.Created), s.Ends, s.Refresh)
-		}
-	})
-	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || got.LeaseID.String() != l.ID ||
+	if len(e.Nodes.WorkspacePuts()) != 1 {
+		t.Errorf("workspace puts %d", len(e.Nodes.WorkspacePuts()))
+	}
+	if got := row(t, e, w.ID); got.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || *got.ContainerID != *w.ContainerID ||
 		str(got.CommissionedTokenID) != str(w.CommissionedTokenID) || len(e.Tokens.Minted) != 1 || len(e.Tokens.DeletedIDs()) != 0 {
 		t.Fatalf("row %+v, minted %d, deleted %v", got, len(e.Tokens.Minted), e.Tokens.DeletedIDs())
 	}
@@ -204,7 +205,8 @@ func TestARunningWorkspaceIsLeftAlone(t *testing.T) {
 	if _, err := e.Service.Start(ctx, w.ID); err != nil {
 		t.Fatal(err)
 	}
-	if e.System.Last().Spec.Env[daemonTelemetry] != "true" || !slices.Equal(e.Tokens.Workspaces, []string{"", claimOf(w)}) {
-		t.Fatalf("the next start: claims %q, env %q", e.Tokens.Workspaces, e.System.Last().Spec.Env[daemonTelemetry])
+	puts := e.Nodes.WorkspacePuts()
+	if puts[len(puts)-1].Request.Environment[daemonTelemetry] != "true" || !slices.Equal(e.Tokens.Workspaces, []string{"", claimOf(w)}) {
+		t.Fatalf("the next start: claims %q, env %q", e.Tokens.Workspaces, puts[len(puts)-1].Request.Environment[daemonTelemetry])
 	}
 }

@@ -184,11 +184,6 @@ func (s *Service) tellOfDeskWaits(ctx context.Context) error {
 	now := s.now().UTC()
 	desks := map[int64]store.Workspace{}
 	for _, row := range rows {
-		if nodes, err := s.onNodes(ctx, row); err != nil {
-			return err
-		} else if !nodes {
-			continue
-		}
 		desks[row.ID] = row
 		for kind, since := range map[string]*time.Time{troubleMemory: row.QueuedAt, troubleFailed: nil, troubleRenewal: nil, troubleMaintenance: nil} {
 			if !hasTrouble(row, kind) {
@@ -489,8 +484,6 @@ func memoryAdvice(why string) (waitsFor, advice string) {
 		return "a node", "Stopping another one does not help; `qits nodes list` shows the nodes."
 	case has(noPercentage):
 		return "memory", noPercentageThere
-	case has(budgetUnread):
-		return "memory", "Stopping another one does not help. It is tried again."
 	}
 	const ifOthersHaveEnough = "If others have enough there, stop one: `qits workspaces list`, `qits workspaces stop <number>`."
 	m := countedByShare.FindStringSubmatch(why)

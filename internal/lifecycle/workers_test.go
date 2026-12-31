@@ -2,7 +2,6 @@ package lifecycle_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -170,11 +169,11 @@ func TestTheRoomForWorkers(t *testing.T) {
 	}{
 		"on a node with a mirror":              {func(*lt.Env) {}, 4, ""},
 		"each takes its own memory":            {func(e *lt.Env) { e.Service.Settings.WorkerContainerMemoryMb = 16384 }, 2, ""},
-		"no node has a mirror":                 {func(e *lt.Env) { e.Reserves.List = nil }, 0, lifecycle.CodeWorkerNotFilled},
-		"workspaces go to leases":              {func(e *lt.Env) { e.PlaceOn(t) }, 0, lifecycle.CodeWorkerNotFilled},
+		"no node has a mirror":                 {func(e *lt.Env) { e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Mirrors = nil }) }, 0, lifecycle.CodeWorkerNotFilled},
+		"no placement nodes are listed":        {func(e *lt.Env) { e.PlaceOn(t) }, 0, lifecycle.CodeWorkerNotFilled},
 		"nothing fills":                        {func(e *lt.Env) { e.Service.FillProjects = nil }, 0, lifecycle.CodeWorkerNotFilled},
 		"its repository is no wrapper":         {func(e *lt.Env) { noWrapper(e) }, 0, lifecycle.CodeWorkerNotFilled},
-		"it cannot be told who has the mirror": {func(e *lt.Env) { e.Reserves.Err = errors.New("away") }, 0, "unknown"},
+		"it cannot be told who has the mirror": {func(e *lt.Env) { e.Nodes.Snapshot(func(n *lt.NodesControl) { n.MirrorsErr = true }) }, 0, "unknown"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := filled(t, lt.NodeLab)

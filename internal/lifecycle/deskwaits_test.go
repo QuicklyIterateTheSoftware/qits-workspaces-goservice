@@ -134,7 +134,7 @@ func told(t *testing.T, e *lt.Env, filed *issues) (d store.Workspace, other *lif
 		t.Fatal(err)
 	}
 	other = otherProcess(t, e)
-	other.Subject, other.TargetReserves = lt.Subject, e.Reserves
+	other.Subject = lt.Subject
 	e.Service.Issues, other.Issues = filed, filed
 	pass := clock(e, other)
 	return d, other, func(d time.Duration) {
@@ -144,9 +144,15 @@ func told(t *testing.T, e *lt.Env, filed *issues) (d store.Workspace, other *lif
 	}
 }
 
-// split is nas without percentages, with room for mb MiB of workspaces.
+// split is nas without percentages, with mb MiB of free memory for workspaces.
 func split(e *lt.Env, mb int64) {
-	e.Reserves.List = []lifecycle.TargetReserve{{ID: lt.NodeNasID, Name: lt.NodeNas, ReleaseMb: 1000, MemoryMaxBytes: (1000 + mb) << 20}}
+	e.Nodes.Snapshot(func(n *lt.NodesControl) {
+		for i := range n.Resources {
+			if n.Resources[i].Target == lt.NodeNas && n.Resources[i].Memory != nil {
+				n.Resources[i].Memory.AvailableBytes = mb << 20
+			}
+		}
+	})
 }
 
 func gone(e *lt.Env, w store.Workspace) {
@@ -743,8 +749,6 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 			"`qits nodes allotments set` gives them one. Once the desk starts, this issue closes by itself.", true},
 		"small percentage": {because(share + "8000 MiB, and their other containers have 500 MiB of it; the node has 9000 MiB free, and 9500 MiB without them"), "", true},
 		"used percentage":  {because(share + "20480 MiB, and their other containers have 20479 MiB of it; the node has 9000 MiB free, and 29479 MiB without them"), "", true},
-		"release budget": {because("node ws-proof: no room is counted: qits-system could not tell the release budget of node ws-proof (502)"), "The desk is down: workspace 1000178 waits for memory " +
-			"on node ws-proof (node ws-proof: no room is counted: qits-system could not tell the release budget of node ws-proof (5…). Stopping another one does not help. It is tried again." + once, true},
 		"repeated": {lifecycle.RepeatedIssueText(row, 12, "the container exited with code 137"), "The desk does not keep running: workspace 1000178 failed 12 times within an hour " +
 			"(the container exited with code 137). It is started again by itself; `qits workspaces show 1000178` tells more. After an hour without a failure this issue closes by itself.", false},
 		"longest repeated":         {lifecycle.RepeatedIssueText(longest(), 999, *longest().RuntimeError), "", true},
@@ -752,7 +756,6 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 		"longest none is known":    {longestBecause("nodes-control knows none of the nodes "), "", true},
 		"longest no percentage":    {longestBecause("the workspaces have no percentage of the memory of node "), "", true},
 		"longest small percentage": {longestBecause(share + "8000 MiB, and their other containers have 500 MiB of it; the node has 9000 MiB free, and 9500 MiB without them "), "", true},
-		"longest release budget":   {longestBecause("no room is counted: qits-system could not tell the release budget of node "), "", true},
 		"failed": {lifecycle.DeskIssueText(failed, "FAILED"), "The desk is down: workspace 1000178 fails to start (the image registry.example/qits-workspace:2026.1229.1 does not exist). " +
 			"It is tried again by itself. With the cause gone, `qits workspaces start 1000178` starts it at once. This issue then closes by itself.", false},
 		"failed, no reason": {lifecycle.DeskIssueText(store.Workspace{ID: 7}, "FAILED"), "The desk is down: workspace 7 fails to start. " +
@@ -787,7 +790,7 @@ func TestTheIssuesFitIntoTheirLimit(t *testing.T) {
 				t.Fatalf("want %s", c.want)
 			}
 			ticks := 2
-			if strings.HasSuffix(name, "renewal") || strings.HasSuffix(name, "release budget") {
+			if strings.HasSuffix(name, "renewal") {
 				ticks = 0
 			} else if stops := strings.Contains(c.text, "`qits workspaces stop <number>`"); stops {
 				ticks = 4

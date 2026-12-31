@@ -1867,35 +1867,32 @@ type PlacementNode struct {
 
 // PlacementNodes is the document's schema.
 type PlacementNodes struct {
-	// The nodes in the order they are tried. Empty: every new placement is a lease of
-	// qits-system.
+	// The nodes in the order they are tried. Empty: new placements are refused with
+	// NO_SPACE_AVAILABLE.
 	Nodes []PlacementNode `json:"nodes"`
 }
 
-// WorkspaceCapacity: How many more workspaces can start now (qits-5341), in the shape of
-// qits-system's WORKSPACE capacity. Without placement nodes it is qits-system's. With them a
-// new workspace goes only to a node: each placement node holds as many containers of memoryMb
-// as its free memory, and the lease targets no placement node names stay rows for
-// information, whose grantable is no part of the sum.
+// WorkspaceCapacity: How many more workspaces can start now on nodes-control (qits-5341,
+// qits-5398). Each placement node holds as many containers of memoryMb as its free memory (or
+// allotment room where allotments apply).
 type WorkspaceCapacity struct {
 	// WORKSPACE.
 	SlotType string `json:"slotType"`
 	// What one workspace container takes on a node, swap included
 	// (QITS_WORKSPACES_CONTAINER_MEMORY_MB).
 	MemoryMb int32 `json:"memoryMb"`
-	// Without placement nodes qits-system's grantable; with them the placement nodes' sum alone.
+	// The placement nodes' grantable sum.
 	Grantable int32 `json:"grantable"`
-	// The WORKSPACE leases the lease targets hold (GRANTED, RUNNING, ENDING), and this service's
-	// workspace containers that take memory on a node, on a listed node or not.
+	// This service's workspace containers that take memory on any node, listed or not.
 	Held int32 `json:"held"`
-	// qits-system's QUEUED WORKSPACE leases. Nothing queues on nodes.
+	// Always 0 on nodes (kept for API compatibility).
 	Queued int32 `json:"queued"`
-	// The lease targets no placement node names, then each placement node.
+	// Each placement node, plus any unlisted node that still holds a running workspace container.
 	Targets []WorkspaceCapacityTarget `json:"targets"`
 }
 
-// WorkspaceCapacityTargetHome: lease: qits-system grants its leases. node: a placement node,
-// where nodes-control places containers.
+// WorkspaceCapacityTargetHome: node: a placement node where nodes-control places containers
+// (lease is retired; kept in enum for API compatibility).
 type WorkspaceCapacityTargetHome struct{ isWorkspaceCapacityTargetHome string }
 
 // The values of WorkspaceCapacityTargetHome. There are no others: the zero WorkspaceCapacityTargetHome is no value, and is not written.
@@ -1937,35 +1934,23 @@ func (e *WorkspaceCapacityTargetHome) UnmarshalText(text []byte) (err error) {
 
 // WorkspaceCapacityTarget is the document's schema.
 type WorkspaceCapacityTarget struct {
-	// The target's name, which is the node's.
+	// The node's target name.
 	Name string `json:"name"`
-	// lease: qits-system grants its leases. node: a placement node, where nodes-control places
-	// containers.
+	// node: a placement node where nodes-control places containers (lease is retired; kept in
+	// enum for API compatibility).
 	Home WorkspaceCapacityTargetHome `json:"home"`
 	Held int32                       `json:"held"`
-	// A node: its room divided by memoryMb, rounded down: freeMb, or on a qits-system target the
-	// smaller of freeMb and partitionMb; 0 when it cannot take a container now. Where the memory
-	// percentages of nodes-control apply (qits-5808): what the workspaces may still use there,
-	// divided by memoryMb.
+	// Its room divided by memoryMb, rounded down; 0 when it cannot take a container now. Where
+	// the memory percentages of nodes-control apply (qits-5808): what the workspaces may still
+	// use there, divided by memoryMb.
 	Grantable int32 `json:"grantable"`
-	// A node: its available memory less what the containers there may still take up to their
-	// limits, as nodes-control counts it. Where the memory percentages apply: what nodes-control
-	// has free for containers, whoever asks. Null for a lease target, and for a node whose memory
-	// is not known now.
+	// Its available memory less what the containers there may still take up to their limits, as
+	// nodes-control counts it. Where the memory percentages apply: what nodes-control has free
+	// for containers, whoever asks. Null for a node whose memory is not known now.
 	FreeMb *int64 `json:"freeMb"`
-	// A node that is also a qits-system target: what it keeps for qits-system, which does not see
-	// the containers of nodes-control: its release budget (releaseMemory.total, read as MiB) and
-	// its node reserve (memory.nodeMemoryReserveBytes). Null for a lease target, a node that is
-	// no target, a node whose memory or reserve is not known now, and one where the memory
-	// percentages of nodes-control apply.
+	// Always null (kept for API compatibility after removing qits-system).
 	ReleaseReserveMb *int64 `json:"releaseReserveMb"`
-	// A node that is also a qits-system target: what of its memory.memoryMaxBytes is left for
-	// workspace containers, a static partition as the runner sizes its slots: less
-	// releaseReserveMb, each live workspace lease of this service there at its memory limit, and
-	// each container of nodes-control there that takes memory at its memoryMb. The node grants
-	// min(freeMb, partitionMb) divided by memoryMb. Null where releaseReserveMb is, and when
-	// qits-system tells no memoryMaxBytes: then freeMb less releaseReserveMb and the leases'
-	// limits counts.
+	// Always null (kept for API compatibility after removing qits-system).
 	PartitionMb *int64 `json:"partitionMb"`
 	// Why it grants no more; empty when it does. Where the memory percentages of nodes-control
 	// apply it says how much the workspaces may use there, and whether that or the memory of the
@@ -1976,8 +1961,8 @@ type WorkspaceCapacityTarget struct {
 // PlacementNodesRequest is the document's schema.
 type PlacementNodesRequest struct {
 	// The nodes new workspace placements go to, by their targets' names, in the order they are
-	// tried; or * alone for every node. Empty or left out sends every new placement back to
-	// leases.
+	// tried; or * alone for every node. Empty or left out refuses new placements with
+	// NO_SPACE_AVAILABLE.
 	Nodes []string `json:"nodes,omitempty"`
 }
 
@@ -2804,9 +2789,8 @@ type WorkspaceDto struct {
 	Admin     bool               `json:"admin"`
 	Placement WorkspacePlacement `json:"placement"`
 	LeaseID   *UUID              `json:"leaseId"`
-	// The name of the target the workspace is placed on, as qits-system last told it. Left out
-	// without a target, and while the name is not known: a missing name never proves that there
-	// is no target.
+	// The name of the node the workspace is placed on (same as node). Left out while the
+	// workspace has no node placement.
 	TargetName string        `json:"targetName,omitempty"`
 	Home       WorkspaceHome `json:"home,omitzero"`
 	// The node nodes-control placed the workspace's container on (qits-5341), by its target's
@@ -2951,9 +2935,9 @@ func (e *WorkspacePlacement) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
-// WorkspaceHome: Where the workspace's container is placed (qits-5341): a lease of
-// qits-system, or a container that nodes-control places on a node. Left out while it has no
-// placement yet: its next start chooses, by the placement nodes.
+// WorkspaceHome: Where the workspace's container is placed (qits-5341, qits-5398): a
+// container that nodes-control places on a node (nodes), or a local ad-hoc lease on its
+// leader's machine (lease). Left out while it has no placement yet.
 type WorkspaceHome struct{ isWorkspaceHome string }
 
 // The values of WorkspaceHome. There are no others: the zero WorkspaceHome is no value, and is not written.
@@ -6798,9 +6782,8 @@ func GetWorkspaceCapacity403() GetWorkspaceCapacityAnswer {
 	return GetWorkspaceCapacityAnswer{apicall.Empty(403)}
 }
 
-// GetWorkspaceCapacity503 answers 503. CAPACITY_UNKNOWN: nodes-control could not be asked
-// while placement nodes are listed, or qits-system could not be asked while none are. Try
-// again.
+// GetWorkspaceCapacity503 answers 503. CAPACITY_UNKNOWN: nodes-control could not be asked.
+// Try again.
 func GetWorkspaceCapacity503(body APIError) GetWorkspaceCapacityAnswer {
 	return GetWorkspaceCapacityAnswer{apicall.JSON(503, body)}
 }
@@ -7971,8 +7954,8 @@ func RecreateWorkspaceContainer404(body APIError) RecreateWorkspaceContainerAnsw
 	return RecreateWorkspaceContainerAnswer{apicall.JSON(404, body)}
 }
 
-// RecreateWorkspaceContainer409 answers 409. qits-system could not be asked to end the
-// container's lease.
+// RecreateWorkspaceContainer409 answers 409. nodes-control could not be asked to give up the
+// container.
 func RecreateWorkspaceContainer409(body APIError) RecreateWorkspaceContainerAnswer {
 	return RecreateWorkspaceContainerAnswer{apicall.JSON(409, body)}
 }
@@ -8024,8 +8007,8 @@ func StopWorkspaceContainer404(body APIError) StopWorkspaceContainerAnswer {
 	return StopWorkspaceContainerAnswer{apicall.JSON(404, body)}
 }
 
-// StopWorkspaceContainer409 answers 409. qits-system could not be asked to end the
-// container's lease.
+// StopWorkspaceContainer409 answers 409. nodes-control could not be asked to give up the
+// container.
 func StopWorkspaceContainer409(body APIError) StopWorkspaceContainerAnswer {
 	return StopWorkspaceContainerAnswer{apicall.JSON(409, body)}
 }

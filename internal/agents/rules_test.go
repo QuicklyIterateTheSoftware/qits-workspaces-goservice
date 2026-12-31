@@ -72,10 +72,10 @@ func TestProvisionFailures(t *testing.T) {
 }
 
 func TestSlots(t *testing.T) {
-	ws := func(runtime string, lease bool) *store.Workspace {
+	ws := func(runtime string, adhocLease bool) *store.Workspace {
 		w := &store.Workspace{ID: 1, RuntimeStatus: runtime}
-		if lease {
-			w.LeaseID, w.TargetID = ptr(uuid.New()), ptr(uuid.New())
+		if adhocLease {
+			w.Adhoc, w.LeaseID = true, ptr(uuid.New())
 		}
 		return w
 	}

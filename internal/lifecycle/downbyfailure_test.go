@@ -17,11 +17,9 @@ import (
 func TestWhichRowsAreDownByAFailure(t *testing.T) {
 	onNas := func(t *testing.T) *lt.Env {
 		e := lt.New(t, "")
-		e.WithNodes(t)
 		e.PlaceOn(t, lt.NodeNas)
 		return e
 	}
-	leased := func(t *testing.T) *lt.Env { return lt.New(t, "") }
 	start := func(t *testing.T, e *lt.Env) store.Workspace {
 		w := slot(t, e)
 		_, _ = e.Service.Start(ctx, w.ID)
@@ -40,7 +38,7 @@ func TestWhichRowsAreDownByAFailure(t *testing.T) {
 		why    string
 		down   bool
 	}{
-		"no token": {env: leased, do: func(t *testing.T, e *lt.Env) store.Workspace {
+		"no token": {env: onNas, do: func(t *testing.T, e *lt.Env) store.Workspace {
 			e.Tokens.Fail = errors.New("qits-idp answered 503")
 			return start(t, e)
 		}, status: apigen.WorkspaceRuntimeStatusFailed, why: "WORKSPACE_TOKEN_UNAVAILABLE", down: true},
@@ -52,11 +50,7 @@ func TestWhichRowsAreDownByAFailure(t *testing.T) {
 			e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Away = true })
 			return start(t, e)
 		}, status: apigen.WorkspaceRuntimeStatusStopped, why: "NODES_CONTROL_UNAVAILABLE", down: true},
-		"qits-system away": {env: leased, do: func(t *testing.T, e *lt.Env) store.Workspace {
-			e.System.RefuseCreate = &lt.Refusal{Status: 503, Code: "NO", Message: "no"}
-			return start(t, e)
-		}, status: apigen.WorkspaceRuntimeStatusStopped, why: "TARGET_UNAVAILABLE", down: true},
-		"a start that was lost": {env: leased, do: func(t *testing.T, e *lt.Env) store.Workspace {
+		"a start that was lost": {env: onNas, do: func(t *testing.T, e *lt.Env) store.Workspace {
 			now := time.Now()
 			lifecycle.SetClock(e.Service, func() time.Time { return now })
 			w := slot(t, e)
@@ -79,8 +73,8 @@ func TestWhichRowsAreDownByAFailure(t *testing.T) {
 			stop(t, e, w)
 			return w
 		}, status: apigen.WorkspaceRuntimeStatusStopped},
-		"stopped by a person after a start on leases failed": {env: leased, do: func(t *testing.T, e *lt.Env) store.Workspace {
-			e.System.RefuseCreate = &lt.Refusal{Status: 503, Code: "NO", Message: "no"}
+		"stopped by a person after nodes-control away": {env: onNas, do: func(t *testing.T, e *lt.Env) store.Workspace {
+			e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Away = true })
 			w := start(t, e)
 			stop(t, e, w)
 			return w
@@ -91,7 +85,7 @@ func TestWhichRowsAreDownByAFailure(t *testing.T) {
 			stop(t, e, w)
 			return w
 		}, status: apigen.WorkspaceRuntimeStatusStopped},
-		"closed after it failed": {env: leased, do: func(t *testing.T, e *lt.Env) store.Workspace {
+		"closed after it failed": {env: onNas, do: func(t *testing.T, e *lt.Env) store.Workspace {
 			e.Tokens.Fail = errors.New("qits-idp answered 503")
 			w := start(t, e)
 			if err := e.Service.Discard(ctx, w.ID, ""); err != nil {
@@ -149,10 +143,11 @@ func TestAStopDuringATryLeavesNoReason(t *testing.T) {
 			})
 		}
 	}
-	t.Run("before its lease", func(t *testing.T) {
+	t.Run("before its container", func(t *testing.T) {
 		e := lt.New(t, "")
+		e.PlaceOn(t, lt.NodeNas)
 		w := slot(t, e)
-		e.System.RefuseCreate = &lt.Refusal{Status: 503, Code: "NO", Message: "no"}
+		e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Away = true })
 		e.Service.AgentConfigurations = fetches(func() (lifecycle.AgentConfigurationResult, error) {
 			if err := e.Service.Stop(ctx, w.ID, "alice"); err != nil {
 				t.Error(err)

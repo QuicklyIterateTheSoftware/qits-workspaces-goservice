@@ -19,12 +19,6 @@ func CleanCommand(root string, args ...string) []string {
 // SetAnswerWithin sets how long the caller of a start on a node waits for its outcome.
 func SetAnswerWithin(s *Service, d time.Duration) { s.answerWithin = d }
 
-// SetOutcomeAfter sets how long an outcome of the live stream waits for its event.
-func SetOutcomeAfter(s *Service, d time.Duration) { s.outcomeAfter = d }
-
-// FollowLeases follows the leases live until ctx ends, as Run does.
-func FollowLeases(ctx context.Context, s *Service) { s.followLeases(ctx) }
-
 // Overlap is how long two processes may run at once.
 const Overlap = overlap
 

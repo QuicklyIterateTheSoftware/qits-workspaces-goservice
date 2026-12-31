@@ -33,21 +33,16 @@ func (q *Queries) ClaimContainerID(ctx context.Context, arg ClaimContainerIDPara
 	return result.RowsAffected(), nil
 }
 
-const countWaitingForTarget = `-- name: CountWaitingForTarget :one
-select count(*) from workspace
-where status = 'ACTIVE' and not adhoc and runtime_status = 'QUEUED' and lease_id is not null
-`
-
-// ACTIVE rows whose lease waits QUEUED for a slot. An ad-hoc one waits for its person, not a slot.
-func (q *Queries) CountWaitingForTarget(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countWaitingForTarget)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const findActiveWorkspace = `-- name: FindActiveWorkspace :one
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb from workspace where id = $1 and status = 'ACTIVE'
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
+from workspace where id = $1 and status = 'ACTIVE'
 `
 
 func (q *Queries) FindActiveWorkspace(ctx context.Context, id int64) (Workspace, error) {
@@ -69,7 +64,6 @@ func (q *Queries) FindActiveWorkspace(ctx context.Context, id int64) (Workspace,
 		&i.CommissionedTokenSubject,
 		&i.CommissionedToken,
 		&i.LeaseID,
-		&i.TargetID,
 		&i.OomKills,
 		&i.OomScope,
 		&i.QueuedAt,
@@ -104,7 +98,15 @@ func (q *Queries) FindActiveWorkspace(ctx context.Context, id int64) (Workspace,
 }
 
 const findActiveWorkspaceByLabel = `-- name: FindActiveWorkspaceByLabel :one
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb from workspace
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
+from workspace
 where (repository_id = nullif($1::text, '')
        or (repository_project = $2::text and repository_name = $3::text
            and ($1::text = '' or repository_id is null)))
@@ -145,7 +147,6 @@ func (q *Queries) FindActiveWorkspaceByLabel(ctx context.Context, arg FindActive
 		&i.CommissionedTokenSubject,
 		&i.CommissionedToken,
 		&i.LeaseID,
-		&i.TargetID,
 		&i.OomKills,
 		&i.OomScope,
 		&i.QueuedAt,
@@ -180,7 +181,15 @@ func (q *Queries) FindActiveWorkspaceByLabel(ctx context.Context, arg FindActive
 }
 
 const findProjectSlot = `-- name: FindProjectSlot :one
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb from workspace
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
+from workspace
 where (repository_id = nullif($1::text, '')
        or (repository_project = $2::text and repository_name = $3::text
            and ($1::text = '' or repository_id is null)))
@@ -215,7 +224,6 @@ func (q *Queries) FindProjectSlot(ctx context.Context, arg FindProjectSlotParams
 		&i.CommissionedTokenSubject,
 		&i.CommissionedToken,
 		&i.LeaseID,
-		&i.TargetID,
 		&i.OomKills,
 		&i.OomScope,
 		&i.QueuedAt,
@@ -250,7 +258,15 @@ func (q *Queries) FindProjectSlot(ctx context.Context, arg FindProjectSlotParams
 }
 
 const findWorkspaceByLease = `-- name: FindWorkspaceByLease :one
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb from workspace where lease_id = $1::uuid order by id limit 1
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
+from workspace where lease_id = $1::uuid order by id limit 1
 `
 
 func (q *Queries) FindWorkspaceByLease(ctx context.Context, leaseID uuid.UUID) (Workspace, error) {
@@ -272,7 +288,6 @@ func (q *Queries) FindWorkspaceByLease(ctx context.Context, leaseID uuid.UUID) (
 		&i.CommissionedTokenSubject,
 		&i.CommissionedToken,
 		&i.LeaseID,
-		&i.TargetID,
 		&i.OomKills,
 		&i.OomScope,
 		&i.QueuedAt,
@@ -307,7 +322,15 @@ func (q *Queries) FindWorkspaceByLease(ctx context.Context, leaseID uuid.UUID) (
 }
 
 const getWorkspace = `-- name: GetWorkspace :one
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb from workspace where id = $1
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
+from workspace where id = $1
 `
 
 func (q *Queries) GetWorkspace(ctx context.Context, id int64) (Workspace, error) {
@@ -329,7 +352,6 @@ func (q *Queries) GetWorkspace(ctx context.Context, id int64) (Workspace, error)
 		&i.CommissionedTokenSubject,
 		&i.CommissionedToken,
 		&i.LeaseID,
-		&i.TargetID,
 		&i.OomKills,
 		&i.OomScope,
 		&i.QueuedAt,
@@ -372,7 +394,14 @@ select next.id, 'ws-' || next.id, nullif($1::text, ''), 'ACTIVE', 'STOPPED', tru
        $5::text, $6::text,
        case when $6::text is not null then now() end
 from next
-returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb
+returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
 `
 
 type InsertAdhocSlotParams struct {
@@ -411,7 +440,6 @@ func (q *Queries) InsertAdhocSlot(ctx context.Context, arg InsertAdhocSlotParams
 		&i.CommissionedTokenSubject,
 		&i.CommissionedToken,
 		&i.LeaseID,
-		&i.TargetID,
 		&i.OomKills,
 		&i.OomScope,
 		&i.QueuedAt,
@@ -454,7 +482,14 @@ select next.id, 'ws-' || next.id, nullif($1::text, ''), 'ACTIVE', 'STOPPED', tru
        $3::text, $4::text,
        case when $4::text is not null then now() end
 from next
-returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb
+returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
 `
 
 type InsertProjectSlotParams struct {
@@ -489,7 +524,6 @@ func (q *Queries) InsertProjectSlot(ctx context.Context, arg InsertProjectSlotPa
 		&i.CommissionedTokenSubject,
 		&i.CommissionedToken,
 		&i.LeaseID,
-		&i.TargetID,
 		&i.OomKills,
 		&i.OomScope,
 		&i.QueuedAt,
@@ -533,7 +567,14 @@ select next.id, 'ws-' || next.id, nullif($1::text, ''), 'ACTIVE', 'STOPPED',
        $3::text, $4::text,
        case when $4::text is not null then now() end
 from next
-returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb
+returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
 `
 
 type InsertSlotParams struct {
@@ -546,6 +587,9 @@ type InsertSlotParams struct {
 // The workspace rows: WorkspaceRepository of the Java service, and the row reads and writes its
 // services make through Hibernate. A workspace is soft-deleted: a resolved row stays.
 // agents.sql says how a repository is found.
+//
+// Queries name columns explicitly (excluding target_id) so Release 1 neither reads nor writes
+// workspace.target_id before Release 2 drops it (qits-5398).
 // WorkspaceService.createSlot: a new ACTIVE, STOPPED slot named after its own id (`ws-<id>`).
 func (q *Queries) InsertSlot(ctx context.Context, arg InsertSlotParams) (Workspace, error) {
 	row := q.db.QueryRow(ctx, insertSlot,
@@ -571,7 +615,6 @@ func (q *Queries) InsertSlot(ctx context.Context, arg InsertSlotParams) (Workspa
 		&i.CommissionedTokenSubject,
 		&i.CommissionedToken,
 		&i.LeaseID,
-		&i.TargetID,
 		&i.OomKills,
 		&i.OomScope,
 		&i.QueuedAt,
@@ -614,7 +657,14 @@ select next.id, 'ws-' || next.id, nullif($1::text, ''), 'ACTIVE', 'STOPPED', tru
        $3::text, $4::text,
        case when $4::text is not null then now() end
 from next
-returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb
+returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
 `
 
 type InsertStandingSlotParams struct {
@@ -649,7 +699,6 @@ func (q *Queries) InsertStandingSlot(ctx context.Context, arg InsertStandingSlot
 		&i.CommissionedTokenSubject,
 		&i.CommissionedToken,
 		&i.LeaseID,
-		&i.TargetID,
 		&i.OomKills,
 		&i.OomScope,
 		&i.QueuedAt,
@@ -708,7 +757,15 @@ func (q *Queries) ListActiveAdhocWorkspaceIDs(ctx context.Context) ([]int64, err
 }
 
 const listActiveSlots = `-- name: ListActiveSlots :many
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb from workspace where status = 'ACTIVE' order by id
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
+from workspace where status = 'ACTIVE' order by id
 `
 
 // Every ACTIVE workspace: each is a slot.
@@ -737,7 +794,6 @@ func (q *Queries) ListActiveSlots(ctx context.Context) ([]Workspace, error) {
 			&i.CommissionedTokenSubject,
 			&i.CommissionedToken,
 			&i.LeaseID,
-			&i.TargetID,
 			&i.OomKills,
 			&i.OomScope,
 			&i.QueuedAt,
@@ -779,7 +835,15 @@ func (q *Queries) ListActiveSlots(ctx context.Context) ([]Workspace, error) {
 }
 
 const listActiveWorkspacesByIDs = `-- name: ListActiveWorkspacesByIDs :many
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb from workspace where id = any($1::bigint[]) and status = 'ACTIVE' order by id
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
+from workspace where id = any($1::bigint[]) and status = 'ACTIVE' order by id
 `
 
 func (q *Queries) ListActiveWorkspacesByIDs(ctx context.Context, ids []int64) ([]Workspace, error) {
@@ -807,7 +871,6 @@ func (q *Queries) ListActiveWorkspacesByIDs(ctx context.Context, ids []int64) ([
 			&i.CommissionedTokenSubject,
 			&i.CommissionedToken,
 			&i.LeaseID,
-			&i.TargetID,
 			&i.OomKills,
 			&i.OomScope,
 			&i.QueuedAt,
@@ -849,7 +912,15 @@ func (q *Queries) ListActiveWorkspacesByIDs(ctx context.Context, ids []int64) ([
 }
 
 const listActiveWorkspacesByRepository = `-- name: ListActiveWorkspacesByRepository :many
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb from workspace
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
+from workspace
 where (repository_id = nullif($1::text, '')
        or (repository_project = $2::text and repository_name = $3::text
            and ($1::text = '' or repository_id is null)))
@@ -888,7 +959,6 @@ func (q *Queries) ListActiveWorkspacesByRepository(ctx context.Context, arg List
 			&i.CommissionedTokenSubject,
 			&i.CommissionedToken,
 			&i.LeaseID,
-			&i.TargetID,
 			&i.OomKills,
 			&i.OomScope,
 			&i.QueuedAt,
@@ -930,7 +1000,15 @@ func (q *Queries) ListActiveWorkspacesByRepository(ctx context.Context, arg List
 }
 
 const listActiveWorkspacesOfProject = `-- name: ListActiveWorkspacesOfProject :many
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb from workspace
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
+from workspace
 where status = 'ACTIVE' and ($1::text = '' or repository_project = $1::text)
 order by id
 `
@@ -961,7 +1039,6 @@ func (q *Queries) ListActiveWorkspacesOfProject(ctx context.Context, project str
 			&i.CommissionedTokenSubject,
 			&i.CommissionedToken,
 			&i.LeaseID,
-			&i.TargetID,
 			&i.OomKills,
 			&i.OomScope,
 			&i.QueuedAt,
@@ -1003,7 +1080,15 @@ func (q *Queries) ListActiveWorkspacesOfProject(ctx context.Context, project str
 }
 
 const listLeaselessLive = `-- name: ListLeaselessLive :many
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb from workspace
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
+from workspace
 where status = 'ACTIVE' and lease_id is null and container_id is null and runtime_status in ('RUNNING', 'PROVISIONING')
 order by id
 `
@@ -1035,7 +1120,6 @@ func (q *Queries) ListLeaselessLive(ctx context.Context) ([]Workspace, error) {
 			&i.CommissionedTokenSubject,
 			&i.CommissionedToken,
 			&i.LeaseID,
-			&i.TargetID,
 			&i.OomKills,
 			&i.OomScope,
 			&i.QueuedAt,
@@ -1077,7 +1161,15 @@ func (q *Queries) ListLeaselessLive(ctx context.Context) ([]Workspace, error) {
 }
 
 const listWantedProjectWorkspaces = `-- name: ListWantedProjectWorkspaces :many
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb from workspace w
+select w.id, w.workspace_id, w.repository_id, w.status, w.runtime_status, w.runtime_error, w.preamble, w.result,
+  w.created_at, w.resolved_at, w.causation_id, w.commissioned_token_id, w.commissioned_token_subject,
+  w.commissioned_token, w.lease_id, w.oom_kills, w.oom_scope, w.queued_at, w.standing, w.adhoc, w.leader, w.host,
+  w.daemon_api_token, w.project_agents, w.admin_agents, w.repository_project, w.repository_name,
+  w.repository_named_at, w.agent_configuration_error, w.recreate_requested_at, w.recreate_requested_by,
+  w.home, w.container_id, w.node, w.container_generation, w.container_gone_at, w.container_oom_generation,
+  w.daemon_connected_at, w.removed_by_leader_at, w.container_memory_mb, w.container_memory_target_mb,
+  w.container_memory_waits, w.last_oom_at, w.last_oom_memory_mb
+from workspace w
 where w.status = 'ACTIVE' and w.project_agents and not w.adhoc and w.lease_id is null
   and (w.runtime_status in ('QUEUED', 'PROVISIONING', 'RUNNING') or w.queued_at is not null or w.commissioned_token_id is not null
     or exists (select 1 from agent_worktree a where a.workspace_id = w.id and a.state = 'ACTIVE' and a.run_state <> 'STOPPED')
@@ -1115,7 +1207,6 @@ func (q *Queries) ListWantedProjectWorkspaces(ctx context.Context) ([]Workspace,
 			&i.CommissionedTokenSubject,
 			&i.CommissionedToken,
 			&i.LeaseID,
-			&i.TargetID,
 			&i.OomKills,
 			&i.OomScope,
 			&i.QueuedAt,
@@ -1157,7 +1248,15 @@ func (q *Queries) ListWantedProjectWorkspaces(ctx context.Context) ([]Workspace,
 }
 
 const listWorkspacesByIDs = `-- name: ListWorkspacesByIDs :many
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb from workspace where id = any($1::bigint[]) order by id
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
+from workspace where id = any($1::bigint[]) order by id
 `
 
 // Every row among the ids, whatever its status.
@@ -1186,7 +1285,6 @@ func (q *Queries) ListWorkspacesByIDs(ctx context.Context, ids []int64) ([]Works
 			&i.CommissionedTokenSubject,
 			&i.CommissionedToken,
 			&i.LeaseID,
-			&i.TargetID,
 			&i.OomKills,
 			&i.OomScope,
 			&i.QueuedAt,
@@ -1228,7 +1326,15 @@ func (q *Queries) ListWorkspacesByIDs(ctx context.Context, ids []int64) ([]Works
 }
 
 const listWorkspacesByRepository = `-- name: ListWorkspacesByRepository :many
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb from workspace
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
+from workspace
 where (repository_id = nullif($1::text, '')
        or (repository_project = $2::text and repository_name = $3::text
            and ($1::text = '' or repository_id is null)))
@@ -1267,7 +1373,6 @@ func (q *Queries) ListWorkspacesByRepository(ctx context.Context, arg ListWorksp
 			&i.CommissionedTokenSubject,
 			&i.CommissionedToken,
 			&i.LeaseID,
-			&i.TargetID,
 			&i.OomKills,
 			&i.OomScope,
 			&i.QueuedAt,
@@ -1309,7 +1414,15 @@ func (q *Queries) ListWorkspacesByRepository(ctx context.Context, arg ListWorksp
 }
 
 const listWorkspacesWithContainer = `-- name: ListWorkspacesWithContainer :many
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb from workspace where container_id is not null order by id
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
+from workspace where container_id is not null order by id
 `
 
 // Every row that names a container at nodes-control, whatever its status: what the container watch
@@ -1339,7 +1452,6 @@ func (q *Queries) ListWorkspacesWithContainer(ctx context.Context) ([]Workspace,
 			&i.CommissionedTokenSubject,
 			&i.CommissionedToken,
 			&i.LeaseID,
-			&i.TargetID,
 			&i.OomKills,
 			&i.OomScope,
 			&i.QueuedAt,
@@ -1381,7 +1493,15 @@ func (q *Queries) ListWorkspacesWithContainer(ctx context.Context) ([]Workspace,
 }
 
 const listWorkspacesWithLease = `-- name: ListWorkspacesWithLease :many
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb from workspace where lease_id is not null order by id
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
+from workspace where lease_id is not null order by id
 `
 
 // Every row that names a lease, whatever its status: what the lease reconcile compares.
@@ -1410,7 +1530,6 @@ func (q *Queries) ListWorkspacesWithLease(ctx context.Context) ([]Workspace, err
 			&i.CommissionedTokenSubject,
 			&i.CommissionedToken,
 			&i.LeaseID,
-			&i.TargetID,
 			&i.OomKills,
 			&i.OomScope,
 			&i.QueuedAt,
@@ -1481,7 +1600,15 @@ func (q *Queries) LiveWorkspaceTokenIDs(ctx context.Context) ([]string, error) {
 }
 
 const lockWorkspace = `-- name: LockWorkspace :one
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb from workspace where id = $1 for update
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
+from workspace where id = $1 for update
 `
 
 // GetWorkspace, locked for the rest of the transaction.
@@ -1504,7 +1631,6 @@ func (q *Queries) LockWorkspace(ctx context.Context, id int64) (Workspace, error
 		&i.CommissionedTokenSubject,
 		&i.CommissionedToken,
 		&i.LeaseID,
-		&i.TargetID,
 		&i.OomKills,
 		&i.OomScope,
 		&i.QueuedAt,
@@ -1539,7 +1665,15 @@ func (q *Queries) LockWorkspace(ctx context.Context, id int64) (Workspace, error
 }
 
 const lockWorkspaceByContainer = `-- name: LockWorkspaceByContainer :one
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb from workspace where container_id = $1::uuid for update
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
+from workspace where container_id = $1::uuid for update
 `
 
 func (q *Queries) LockWorkspaceByContainer(ctx context.Context, containerID uuid.UUID) (Workspace, error) {
@@ -1561,7 +1695,6 @@ func (q *Queries) LockWorkspaceByContainer(ctx context.Context, containerID uuid
 		&i.CommissionedTokenSubject,
 		&i.CommissionedToken,
 		&i.LeaseID,
-		&i.TargetID,
 		&i.OomKills,
 		&i.OomScope,
 		&i.QueuedAt,
@@ -1596,7 +1729,15 @@ func (q *Queries) LockWorkspaceByContainer(ctx context.Context, containerID uuid
 }
 
 const lockWorkspaceByLease = `-- name: LockWorkspaceByLease :one
-select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result, created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject, commissioned_token, lease_id, target_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host, daemon_api_token, project_agents, admin_agents, repository_project, repository_name, repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by, home, container_id, node, container_generation, container_gone_at, container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb from workspace where lease_id = $1::uuid order by id limit 1 for update
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
+from workspace where lease_id = $1::uuid order by id limit 1 for update
 `
 
 func (q *Queries) LockWorkspaceByLease(ctx context.Context, leaseID uuid.UUID) (Workspace, error) {
@@ -1618,7 +1759,6 @@ func (q *Queries) LockWorkspaceByLease(ctx context.Context, leaseID uuid.UUID) (
 		&i.CommissionedTokenSubject,
 		&i.CommissionedToken,
 		&i.LeaseID,
-		&i.TargetID,
 		&i.OomKills,
 		&i.OomScope,
 		&i.QueuedAt,
@@ -1683,8 +1823,8 @@ type RecordContainerParams struct {
 
 // A start's write once nodes-control took the request of the row's container (qits-5341): the row is
 // placed on nodes, names the node and the generation, and is PROVISIONING until the container runs and
-// its daemon dials home. The OOM reading starts again, as on a new lease, and so do RecordLease's other
-// columns. Only on an ACTIVE row with no lease, that names this container and still holds the token it
+// its daemon dials home. The OOM reading starts again, and so do RecordLease's other columns.
+// Only on an ACTIVE row with no lease, that names this container and still holds the token it
 // was requested with. Answers 0 or 1.
 func (q *Queries) RecordContainer(ctx context.Context, arg RecordContainerParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordContainer,
@@ -1719,25 +1859,23 @@ func (q *Queries) RecordDaemonConnected(ctx context.Context, id int64) (int64, e
 const recordLease = `-- name: RecordLease :execrows
 update workspace set
   lease_id = $1::uuid,
-  target_id = $2,
   runtime_status = 'QUEUED',
-  runtime_error = $3,
-  queued_at = $4,
+  runtime_error = $2,
+  queued_at = $3,
   oom_kills = null,
   oom_scope = null,
-  agent_configuration_error = $5,
+  agent_configuration_error = $4,
   recreate_requested_at = null,
   recreate_requested_by = null,
   daemon_connected_at = null,
   home = 'lease'
-where id = $6 and status = 'ACTIVE' and lease_id is null and container_id is null
+where id = $5 and status = 'ACTIVE' and adhoc and lease_id is null and container_id is null
   and runtime_status in ('STOPPED', 'FAILED', 'QUEUED', 'RUNNING', 'PROVISIONING')
-  and commissioned_token_id = $7::varchar
+  and commissioned_token_id = $6::varchar
 `
 
 type RecordLeaseParams struct {
 	LeaseID                 uuid.UUID
-	TargetID                *uuid.UUID
 	Detail                  *string
 	QueuedAt                *time.Time
 	AgentConfigurationError *string
@@ -1745,15 +1883,12 @@ type RecordLeaseParams struct {
 	TokenID                 string
 }
 
-// A start's write once qits-system answered the lease: the row names the lease and its target and
-// waits QUEUED. The OOM reading starts again. Only on an ACTIVE row with no lease that still holds
-// the token the lease was asked with (qits-2979). It also says why the container has no agent
-// configuration, null when it has one (qits-5154). A request to recreate the container (qits-5215)
-// meant the last one, so it goes. The row is placed on leases from now on (qits-5341). Answers 0 or 1.
+// An ad-hoc start's write once the lease was kept (qits-5350): the row names the lease and
+// waits QUEUED. Only on an ACTIVE ad-hoc row with no lease that still holds the token the lease
+// was asked with. Answers 0 or 1.
 func (q *Queries) RecordLease(ctx context.Context, arg RecordLeaseParams) (int64, error) {
 	result, err := q.db.Exec(ctx, recordLease,
 		arg.LeaseID,
-		arg.TargetID,
 		arg.Detail,
 		arg.QueuedAt,
 		arg.AgentConfigurationError,
@@ -1859,25 +1994,24 @@ update workspace set
   commissioned_token_subject = $8,
   commissioned_token = $9,
   lease_id = $10,
-  target_id = $11,
-  oom_kills = $12,
-  oom_scope = $13,
-  queued_at = $14,
-  recreate_requested_at = $15,
-  recreate_requested_by = $16,
-  home = $17,
-  container_id = $18,
-  node = $19,
-  container_generation = $20,
-  container_gone_at = $21,
-  container_oom_generation = $22,
-  container_memory_mb = $23,
-  container_memory_target_mb = $24,
-  container_memory_waits = $25,
-  last_oom_at = $26,
-  last_oom_memory_mb = $27,
-  removed_by_leader_at = $28
-where id = $29
+  oom_kills = $11,
+  oom_scope = $12,
+  queued_at = $13,
+  recreate_requested_at = $14,
+  recreate_requested_by = $15,
+  home = $16,
+  container_id = $17,
+  node = $18,
+  container_generation = $19,
+  container_gone_at = $20,
+  container_oom_generation = $21,
+  container_memory_mb = $22,
+  container_memory_target_mb = $23,
+  container_memory_waits = $24,
+  last_oom_at = $25,
+  last_oom_memory_mb = $26,
+  removed_by_leader_at = $27
+where id = $28
 `
 
 type UpdateWorkspaceParams struct {
@@ -1891,7 +2025,6 @@ type UpdateWorkspaceParams struct {
 	CommissionedTokenSubject *string
 	CommissionedToken        *string
 	LeaseID                  *uuid.UUID
-	TargetID                 *uuid.UUID
 	OomKills                 *int64
 	OomScope                 *string
 	QueuedAt                 *time.Time
@@ -1913,7 +2046,7 @@ type UpdateWorkspaceParams struct {
 }
 
 // Writes every column that changes after the insert, as a Hibernate flush of a loaded row does.
-// Read the row with LockWorkspace first. Not agent_configuration_error: only RecordLease writes it. Nor
+// Read the row with LockWorkspace first. Not agent_configuration_error: only RecordLease/RecordContainer writes it. Nor
 // daemon_connected_at: a row read before it was set would take it back (RecordDaemonConnected).
 func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateWorkspace,
@@ -1927,7 +2060,6 @@ func (q *Queries) UpdateWorkspace(ctx context.Context, arg UpdateWorkspaceParams
 		arg.CommissionedTokenSubject,
 		arg.CommissionedToken,
 		arg.LeaseID,
-		arg.TargetID,
 		arg.OomKills,
 		arg.OomScope,
 		arg.QueuedAt,

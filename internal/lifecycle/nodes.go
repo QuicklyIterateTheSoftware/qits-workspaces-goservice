@@ -16,23 +16,17 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
-// The second home of a workspace's container (qits-5341): nodes-control places it on a node, and the
-// node's agent runs it with the machine's own Docker. A row is placed there when it names a container
-// (container_id and node), or when it has no placement yet and placement_node lists nodes. A row placed
-// on leases keeps that home until a person gives its volume up or it ends, so existing workspaces finish
-// under the runner. Ad-hoc workspaces never come here.
+// The home of a non-adhoc workspace's container (qits-5341, qits-5398): nodes-control places it on a
+// node, and the node's agent runs it with the machine's own Docker. Ad-hoc workspaces keep their own
+// local leases instead (adhocleases.go).
 
 // Consumer is how this service names itself in its requests to nodes-control.
 const Consumer = "qits-workspaces"
-
-// homeLease is the home of a row placed on leases (the column home), which keeps it there.
-const homeLease = "lease"
 
 // AllNodes, alone in the list, is every node nodes-control has.
 const AllNodes = "*"
@@ -89,6 +83,7 @@ type Containers interface {
 	Logs(ctx context.Context, id string, limit int) (nodescontrol.Logs, error)
 	ListNodes(ctx context.Context) ([]nodescontrol.Node, error)
 	ListResources(ctx context.Context) ([]nodescontrol.Resources, error)
+	ListMirrors(ctx context.Context) ([]nodescontrol.Mirror, error)
 	ListAllotments(ctx context.Context, node string) ([]nodescontrol.ServiceMemory, error)
 }
 
@@ -107,16 +102,16 @@ func nodesUnavailable(rowID int64, verb string, err error) *Refusal {
 
 // --- the list of nodes ---------------------------------------------------------------------------
 
-// PlacementNodes are the nodes a new placement goes to, in the order they are tried. Empty: every new
-// placement is a lease of qits-system.
+// PlacementNodes are the nodes a new placement goes to, in the order they are tried. Empty: new
+// placements are refused with NO_SPACE_AVAILABLE.
 func (s *Service) PlacementNodes(ctx context.Context) ([]store.PlacementNode, error) {
 	return s.q.ListPlacementNodes(ctx)
 }
 
 // SetPlacementNodes replaces the whole list, and answers it. Each name is a node nodes-control knows,
-// by its target's name, or the list is AllNodes alone; an empty list sends every new placement back to
-// leases, and a blank name counts as none. Rows placed on a node before stay there until they are given
-// up or end. A node that stays in the list keeps when and by whom it was added.
+// by its target's name, or the list is AllNodes alone; an empty list refuses new placements with
+// NO_SPACE_AVAILABLE, and a blank name counts as none. Rows placed on a node before stay there until
+// they are given up or end. A node that stays in the list keeps when and by whom it was added.
 func (s *Service) SetPlacementNodes(ctx context.Context, names []string, by string) ([]store.PlacementNode, error) {
 	refuse := func(format string, args ...any) error {
 		return &Refusal{Status: http.StatusBadRequest, Code: codePlacementNodes, Message: fmt.Sprintf(format, args...)}
@@ -179,61 +174,6 @@ func (s *Service) SetPlacementNodes(ctx context.Context, names []string, by stri
 	return out, nil
 }
 
-// --- choosing the home ---------------------------------------------------------------------------
-
-// onNodes tells whether the row's next start goes through nodes-control: it names a container placed
-// on a node, or it has no placement (none yet, or one given up) and placement_node lists nodes. A
-// container id that was claimed but never taken is given up first when the start goes to leases, since
-// its answer may have been lost.
-func (s *Service) onNodes(ctx context.Context, row store.Workspace) (bool, error) {
-	if row.Adhoc || row.LeaseID != nil {
-		return false, nil
-	}
-	if row.ContainerID != nil && row.Node != nil {
-		return true, nil
-	}
-	if deref(row.Home) == homeLease {
-		return false, nil
-	}
-	if s.Containers == nil {
-		return false, nil
-	}
-	// Its container is gone from nodes-control, but its directory is on a node (qits-5400).
-	if _, err := s.q.FindUsedWorkspaceDirectory(ctx, row.ID); err == nil {
-		return true, nil
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return false, err
-	}
-	listed, err := s.q.ListPlacementNodes(ctx)
-	if err != nil {
-		return false, err
-	}
-	if len(listed) > 0 {
-		return true, nil
-	}
-	if row.ContainerID != nil {
-		if err := s.giveUp(ctx, row, "the start goes to a lease", waitsToStart(row)); err != nil {
-			return false, err
-		}
-	}
-	return false, nil
-}
-
-// PlacesOnNodes tells whether a new workspace is placed through nodes-control now: placement_node
-// lists a node. The agent scheduler then does not hold a new workspace back for the slots of qits-system.
-func (s *Service) PlacesOnNodes(ctx context.Context) bool {
-	yes, err := s.placesOnNodes(ctx)
-	return err == nil && yes
-}
-
-func (s *Service) placesOnNodes(ctx context.Context) (bool, error) {
-	if s.Containers == nil {
-		return false, nil
-	}
-	listed, err := s.q.ListPlacementNodes(ctx)
-	return len(listed) > 0, err
-}
-
 // placedOnNodes: the row names a container that nodes-control took.
 func placedOnNodes(row store.Workspace) bool { return row.ContainerID != nil && row.Node != nil }
 
@@ -283,7 +223,7 @@ func directoriesOn(project string) nodeDirectories {
 // the secrets sealed, a managed /srv/qits/qits-workspaces/work-<workKey> directory at /workspace
 // (replaced by a filled directory bind mount when filled from the mirror) and managed
 // /srv/qits/<component>/<name> directories for shared home, caches, mirror routes and project sessions.
-func containerRequest(memoryMb int, rowID int64, spec leases.LeaseSpec, node string, d nodeDirectories) nodescontrol.Request {
+func containerRequest(memoryMb int, rowID int64, spec LeaseSpec, node string, d nodeDirectories) nodescontrol.Request {
 	env, secrets := map[string]string{}, map[string]string{}
 	for k, val := range spec.Env {
 		if secretEnv[k] {
@@ -608,7 +548,7 @@ type placing struct {
 // place runs startOnNodes on its own time: filling a workspace takes minutes, and the start must not end
 // with the request of a browser tab that was closed. The caller gets the outcome when it is there within
 // answerWithin, else the process that goes on telling, as from a start that waits.
-func (s *Service) place(ctx context.Context, row, current store.Workspace, repo RepositoryWithProject, spec leases.LeaseSpec,
+func (s *Service) place(ctx context.Context, row, current store.Workspace, repo RepositoryWithProject, spec LeaseSpec,
 	tokenID, unconfigured string, narrate bool) (string, error) {
 	p := &placing{tokenID: tokenID}
 	if narrate {
@@ -699,7 +639,7 @@ func (s *Service) joinPlacing(row store.Workspace, p *placing, narrate bool) str
 // and node, so its /workspace comes back. When no node takes it, the row stays STOPPED with "no space
 // available" and the start answers CodeNoSpace. Nothing is queued, but for a node whose percentages apply
 // (allotments.go): refused there for memory, the start waits by itself.
-func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace, repo RepositoryWithProject, spec leases.LeaseSpec,
+func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace, repo RepositoryWithProject, spec LeaseSpec,
 	tokenID, unconfigured string, process *Process, narrate bool) (answer string, failure error) {
 	slot := s.expectProvision(row.ID)
 	giveUp := func() {
@@ -721,6 +661,9 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 			process.CompleteNoOp(segQueued, r.Message)
 		}
 		return "", r
+	}
+	if s.Containers == nil {
+		return unavailableNow(errors.New("this service has no nodes-control"))
 	}
 	// Before anything looks for the row's directory: its node can have another name since.
 	if _, err := s.followNodes(ctx); err != nil {
@@ -1069,6 +1012,9 @@ func (s *Service) follow(ctx context.Context, containerID string, rowID int64) {
 
 // stopOnNodes stops a row's container on its node: the row is STOPPED and its volume stays.
 func (s *Service) stopOnNodes(ctx context.Context, row store.Workspace, by string) error {
+	if s.Containers == nil {
+		return nodesUnavailable(row.ID, "stop", errors.New("this service has no nodes-control"))
+	}
 	why := reason("stop-container", by)
 	id := *row.ContainerID
 	err := s.ending(ctx, row, func() error { _, err := s.Containers.StopContainer(ctx, id.String()); return err })

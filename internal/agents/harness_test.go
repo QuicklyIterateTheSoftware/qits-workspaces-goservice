@@ -222,10 +222,12 @@ func (e *env) slotOf(repository, runtime string) int64 {
 	return w.ID
 }
 
-// leaseWaits puts a waiting lease in the way, so a regular agent queues
-// rather than getting a new slot (Java's setUp). It is another
-// repository's: a slot of the agent's own repository would take it.
+// leaseWaits keeps CreateSlot from opening a new workspace, so a regular agent stays QUEUED
+// when no reusable slot exists for its repository.
 func (e *env) leaseWaits() int64 {
+	e.life.mu.Lock()
+	e.life.createErr = errors.New("no slot available")
+	e.life.mu.Unlock()
 	return e.slotOf("other", apigen.WorkspaceRuntimeStatusQueued.String())
 }
 
@@ -234,9 +236,14 @@ func (e *env) up(slot int64) {
 	e.t.Helper()
 	e.setWorkspace(slot, func(w *store.Workspace) {
 		w.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String()
-		if w.LeaseID == nil {
-			l, target := uuid.New(), uuid.New()
-			w.LeaseID, w.TargetID = &l, &target
+		if w.ContainerID == nil && !w.Adhoc {
+			c := uuid.New()
+			home := apigen.WorkspaceHomeNodes.String()
+			w.ContainerID, w.Home = &c, &home
+			if w.Node == nil {
+				node := "node-1"
+				w.Node = &node
+			}
 		}
 	})
 	e.daemon.setLive(slot, true)
@@ -824,8 +831,8 @@ type fakeProjects struct {
 	// byEither: an item is found by its UUID too, and noUUIDs: it is answered without that and its project's (qits-4935).
 	byEither, noUUIDs bool
 	// What ListProjects, Repositories and ListAssignedWork answer.
-	decls    []agents.ProjectDecl
-	repos    []lifecycle.Repository
+	decls       []agents.ProjectDecl
+	repos       []lifecycle.Repository
 	assigned    map[string][]agents.WorkItem
 	workErr     error                        // what ListAssignedWork and ListHeldWork fail with
 	held        map[string][]agents.WorkItem // what ListHeldWork answers, by the agent's id

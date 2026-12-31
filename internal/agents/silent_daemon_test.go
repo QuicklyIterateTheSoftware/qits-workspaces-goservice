@@ -2,19 +2,14 @@ package agents_test
 
 import (
 	"context"
-	"log/slog"
-	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"qits.wohlben.eu/qits-integrations-golib/db"
-	"qits.wohlben.eu/qits-system-golib/leases"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
-	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -154,127 +149,5 @@ func TestAQueuedWorkerHoldsWhileDaemonMayStillClone(t *testing.T) {
 	e.pass()
 	if w := e.workspace(slot); w.Status == apigen.WorkspaceStatusActive.String() {
 		t.Fatalf("worker workspace was not discarded after token cleared")
-	}
-}
-
-func newEnvOnLeases(t *testing.T, l *lt.Env) *env {
-	t.Helper()
-	settings := config.AgentDefaults()
-	settings.SweepInterval, settings.ActivitySweepInterval, settings.StandingReconcileInterval = time.Hour, time.Hour, time.Hour
-	settings.SettleBeforeTurn = 0
-	pool := l.Service.DB.(*db.Pool)
-	e := &env{t: t, db: pool, q: store.New(pool), bus: l.Bus, logs: l.Logs, daemon: newDaemon(), tokens: &fakeTokens{}, projects: newProjects()}
-	e.svc = agents.New(&agents.Service{Settings: settings, Domain: "example.test", DB: pool, Lifecycle: l.Service,
-		Repositories: l.Repos, Projects: e.projects, Daemon: e.daemon, Tokens: e.tokens, Bus: e.bus,
-		Log: l.Logs.Logger(slog.DiscardHandler)})
-	l.Service.Agents = e.svc.Port()
-	ctx, cancel := context.WithCancel(context.Background())
-	e.cancel = cancel
-	e.svc.Run(ctx)
-	t.Cleanup(func() {
-		cancel()
-		e.svc.Wait()
-	})
-	e.idle()
-	return e
-}
-
-// End-to-end on a qits-system lease: a silent daemon is ended after 5 minutes, its token is deleted, and the scheduler
-// retries the workspace on a fresh lease (AC 1 & AC 2).
-func TestASilentDaemonOnALeaseIsEndedAndRetried(t *testing.T) {
-	l := lt.New(t, "")
-	l.Service.Settings.ProvisionConnectTimeout = 10 * time.Second
-	l.Service.Settings.ProvisionTimeout = 200 * time.Millisecond
-	l.Service.Settings.LeaselessGrace = 200 * time.Millisecond
-	e := newEnvOnLeases(t, l)
-	l.Daemons.OnDrop = func(rowID int64) {
-		e.daemon.setLive(rowID, false)
-		e.svc.Listener().DaemonDisconnected(rowID)
-	}
-
-	d := e.dispatch("w-lease-silent", "go")
-	id, slot := d.Agent.AgentID, *d.Agent.WorkspaceRowID
-	// First start succeeds so the agent has a worktree in this slot.
-	e.until("first lease", slot, func(w store.Workspace) bool { return w.LeaseID != nil })
-	firstLease := e.workspace(slot).LeaseID.String()
-	l.System.Set(firstLease, leases.StateRunning)
-	l.Service.ReconcileLeases(context.Background())
-	e.until("PROVISIONING", slot, func(w store.Workspace) bool {
-		return w.RuntimeStatus == apigen.WorkspaceRuntimeStatusProvisioning.String()
-	})
-	l.Daemons.Connect(lifecycle.DaemonInfo{RowID: slot, ConnectedAt: time.Now()})
-	l.Service.DaemonConnected(slot, "2026.1229.1")
-	e.hello(slot, "2026.1229.1")
-	l.Service.Provisioned(slot, true, "")
-	e.until("RUNNING", slot, runs)
-	e.pass()
-	e.setAgent(id, func(a *store.AgentWorktree) { a.SessionID = ptr("session-1") })
-
-	// Container exits, then a person starts it again and the daemon connects but stays silent.
-	l.System.Set(firstLease, leases.StateExited)
-	l.Daemons.Disconnect(slot)
-	e.gone(slot)
-	l.Service.ReconcileLeases(context.Background())
-	l.System.Set(firstLease, leases.StateEnded)
-	l.Service.ReconcileLeases(context.Background())
-	e.idle()
-
-	if _, err := l.Service.Start(context.Background(), slot); err != nil {
-		t.Fatal(err)
-	}
-	silentLease := e.workspace(slot).LeaseID.String()
-	silentToken := deref(e.workspace(slot).CommissionedTokenID)
-	l.System.Set(silentLease, leases.StateRunning)
-	l.Service.ReconcileLeases(context.Background())
-	e.until("PROVISIONING 2", slot, func(w store.Workspace) bool {
-		return w.RuntimeStatus == apigen.WorkspaceRuntimeStatusProvisioning.String()
-	})
-	l.Daemons.Connect(lifecycle.DaemonInfo{RowID: slot, ConnectedAt: time.Now()})
-	l.Service.DaemonConnected(slot, "2026.1229.1")
-	e.hello(slot, "2026.1229.1")
-
-	// Wait for ProvisionTimeout -> FAILED with MayStillClone=true.
-	e.until("FAILED silent", slot, func(w store.Workspace) bool { return lifecycle.MayStillClone(w) })
-	l.Service.Wait()
-
-	// Reconcile records tokenSince; during the grace, no new lease is requested.
-	l.Service.ReconcileLeases(context.Background())
-	e.pass()
-	if got := e.workspace(slot); got.LeaseID == nil || got.LeaseID.String() != silentLease {
-		t.Fatalf("lease changed during grace: %+v", got)
-	}
-
-	// After LeaselessGrace: reconcile ends the lease, clears token on row and at qits-idp, and kicks scheduler to retry.
-	time.Sleep(l.Service.Settings.LeaselessGrace + 50*time.Millisecond)
-	l.Service.ReconcileLeases(context.Background())
-	e.until("token deleted at qits-idp", slot, func(store.Workspace) bool {
-		return slices.Contains(l.Tokens.DeletedIDs(), silentToken)
-	})
-	if l.System.Lease(silentLease).State == leases.StateRunning {
-		t.Fatalf("silent lease still running after grace")
-	}
-	// Mark old lease ended so the retry can proceed cleanly.
-	l.System.Set(silentLease, leases.StateEnded)
-	l.Service.ReconcileLeases(context.Background())
-	e.pass()
-
-	// A new lease is requested by the scheduler retry.
-	e.until("retried on new lease", slot, func(w store.Workspace) bool {
-		return w.LeaseID != nil && w.LeaseID.String() != silentLease
-	})
-	retriedLease := e.workspace(slot).LeaseID.String()
-	l.System.Set(retriedLease, leases.StateRunning)
-	l.Service.ReconcileLeases(context.Background())
-	e.until("PROVISIONING 3", slot, func(w store.Workspace) bool {
-		return w.RuntimeStatus == apigen.WorkspaceRuntimeStatusProvisioning.String()
-	})
-	l.Daemons.Connect(lifecycle.DaemonInfo{RowID: slot, ConnectedAt: time.Now()})
-	l.Service.DaemonConnected(slot, "2026.1229.1")
-	e.hello(slot, "2026.1229.1")
-	l.Service.Provisioned(slot, true, "")
-	e.until("RUNNING after retry", slot, runs)
-	e.pass()
-	if !e.svc.IsStarted(uuid.MustParse(id)) {
-		t.Fatalf("agent did not restart after retry succeeded")
 	}
 }

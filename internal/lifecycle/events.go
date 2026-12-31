@@ -179,6 +179,9 @@ func (s *Service) forgetProvision(rowID int64) {
 	s.mu.Unlock()
 }
 
+// overlap is longer than two processes of this service run at once during a deploy.
+const overlap = 2 * time.Minute
+
 // slotForgotten is awaitProvision's answer when the row's slot went while it waited.
 const slotForgotten = "the provision is not waited for any more"
 

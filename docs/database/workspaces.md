@@ -456,7 +456,7 @@ erDiagram
     text state "not null"
     boolean waiting_for_room "not null"
   }
-  %% workspace: qits.wohlben.eu/qits-workspaces-goservice/internal/store.Workspace (service)
+  %% workspace:  (service)
   workspace {
     bigint id PK "not null"
     boolean adhoc "not null"

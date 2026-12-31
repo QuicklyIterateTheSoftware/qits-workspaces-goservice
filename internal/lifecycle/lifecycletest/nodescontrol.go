@@ -1,7 +1,6 @@
 package lifecycletest
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -100,6 +99,9 @@ type NodesControl struct {
 	PullTakes time.Duration
 	PullFails string
 	OnNode    map[string]time.Time
+	// Mirrors are each node's mirror state as GET /nodes/api/mirrors answers; MirrorsErr answers 503.
+	Mirrors    []nodescontrol.Mirror
+	MirrorsErr bool
 	// ended are the ids given up.
 	ended map[string]bool
 }
@@ -239,6 +241,19 @@ func NewNodesControl(t testing.TB) *NodesControl {
 			}
 		}
 		answer(w, 200, list)
+	})
+	mux.HandleFunc("GET /nodes/api/mirrors", func(w http.ResponseWriter, _ *http.Request) {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		if n.MirrorsErr {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		out := append([]nodescontrol.Mirror{}, n.Mirrors...)
+		if out == nil {
+			out = []nodescontrol.Mirror{}
+		}
+		answer(w, 200, out)
 	})
 	mux.HandleFunc("GET /nodes/api/allotments", n.allotments)
 	mux.HandleFunc("PUT /nodes/api/containers/{id}", n.put)
@@ -725,24 +740,6 @@ func (n *NodesControl) PullPuts() []Put { return n.putsOf(isPulling) }
 
 func isPulling(r nodescontrol.Request) bool {
 	return strings.HasSuffix(r.Reference, " image preparation")
-}
-
-// Volumes is a fake of qits-system's credential volumes, by target id.
-type Volumes map[string]string
-
-// CredentialVolumes answers the map.
-func (v Volumes) CredentialVolumes(context.Context) (map[string]string, error) { return v, nil }
-
-// Reserves is a fake of qits-system's targets' reserves: none of the fake's nodes is a target unless
-// a test puts it in List; Err answers every read with an error.
-type Reserves struct {
-	List []lifecycle.TargetReserve
-	Err  error
-}
-
-// TargetReserves answers the list, or Err.
-func (r *Reserves) TargetReserves(context.Context) ([]lifecycle.TargetReserve, error) {
-	return r.List, r.Err
 }
 
 // Itoa is strconv.Itoa, for the tests' references.

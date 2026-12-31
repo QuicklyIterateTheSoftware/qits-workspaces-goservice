@@ -169,38 +169,31 @@ func TestARefusedPreparationKeepsItsID(t *testing.T) {
 	startsNow(t, e, store.Workspace{ID: w.ID})
 }
 
-// The row of this service decides alone: neither the split nor the targets of qits-system count, and the percentage is a limit.
+// The row of this service decides alone, and the percentage is a limit.
 func TestTheRowReplacesTheSplit(t *testing.T) {
-	for name, noTargets := range map[string]bool{"a split without room": false, "qits-system away": true} {
-		t.Run(name, func(t *testing.T) {
-			e := shared(t, 50)
-			if noTargets {
-				e.Reserves.Err = http.ErrServerClosed
-			}
-			c, err := e.Service.Capacity(ctx)
-			if err != nil || c.Grantable != 3 {
-				t.Fatalf("%+v %v", c, err)
-			}
-			n := c.Targets[len(c.Targets)-1]
-			if n.PartitionMb != nil || n.ReleaseReserveMb != nil || n.FreeMb == nil || *n.FreeMb != 40000 {
-				t.Fatalf("%+v", n)
-			}
-			startedOnNodes(t, e)
-			ours(e, "c1", 6144)
-			ours(e, "c2", 6144)
-			if c, err = e.Service.Capacity(ctx); err != nil || c.Grantable != 0 || c.Held != 3 {
-				t.Fatalf("%+v %v", c, err)
-			}
-			if d := c.Targets[len(c.Targets)-1].Detail; !strings.Contains(d, percentIs) || !strings.Contains(d, "is 50 %, which is 20000 MiB") {
-				t.Fatal(d)
-			}
-			startRefused(t, e, percentIs)
-			// The memory of the node, not the percentage.
-			share(e, func(s *lt.Share) { s.Percent, s.OthersMb = 100, 18000 })
-			if c, err = e.Service.Capacity(ctx); err != nil || c.Grantable != 0 || !strings.Contains(c.Targets[len(c.Targets)-1].Detail, memoryIs) {
-				t.Fatalf("%+v %v", c, err)
-			}
-		})
+	e := shared(t, 50)
+	c, err := e.Service.Capacity(ctx)
+	if err != nil || c.Grantable != 3 {
+		t.Fatalf("%+v %v", c, err)
+	}
+	n := c.Targets[len(c.Targets)-1]
+	if n.PartitionMb != nil || n.ReleaseReserveMb != nil || n.FreeMb == nil || *n.FreeMb != 40000 {
+		t.Fatalf("%+v", n)
+	}
+	startedOnNodes(t, e)
+	ours(e, "c1", 6144)
+	ours(e, "c2", 6144)
+	if c, err = e.Service.Capacity(ctx); err != nil || c.Grantable != 0 || c.Held != 3 {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if d := c.Targets[len(c.Targets)-1].Detail; !strings.Contains(d, percentIs) || !strings.Contains(d, "is 50 %, which is 20000 MiB") {
+		t.Fatal(d)
+	}
+	startRefused(t, e, percentIs)
+	// The memory of the node, not the percentage.
+	share(e, func(s *lt.Share) { s.Percent, s.OthersMb = 100, 18000 })
+	if c, err = e.Service.Capacity(ctx); err != nil || c.Grantable != 0 || !strings.Contains(c.Targets[len(c.Targets)-1].Detail, memoryIs) {
+		t.Fatalf("%+v %v", c, err)
 	}
 }
 
@@ -293,9 +286,9 @@ func TestAStopEndsTheWaitForAPercentage(t *testing.T) {
 	waitsNoMore(t, e, w.ID, 1)
 }
 
-// On a node that is off, the split keeps the memory of the releases, whatever another node does, and nothing is queued: also when
+// On a node without percentages, the node's free memory decides, whatever another node does, and nothing is queued: also when
 // the percentages are switched off between two reads.
-func TestWithoutPercentagesTheSplitStays(t *testing.T) {
+func TestWithoutPercentagesFreeMemoryDecides(t *testing.T) {
 	for name, set := range map[string]func(e *lt.Env){
 		"no node has them": func(e *lt.Env) { delete(e.Nodes.Shares, lt.NodeNas) },
 		"another node has": func(e *lt.Env) {
@@ -309,19 +302,19 @@ func TestWithoutPercentagesTheSplitStays(t *testing.T) {
 			set(e)
 			w := slot(t, e)
 			_, err := e.Service.Start(ctx, w.ID)
-			if r := refusal(t, err, http.StatusConflict, lifecycle.CodeNoSpace); !strings.Contains(r.Message, "its partition is 0 MiB") || strings.Contains(r.Message, "percentage") {
+			if r := refusal(t, err, http.StatusConflict, lifecycle.CodeNoSpace); !strings.Contains(r.Message, "has free is 0 MiB") || strings.Contains(r.Message, "percentage") {
 				t.Fatal(r.Message)
 			}
 			waitsNoMoreButSays(t, e, w.ID)
 			wantRequests(t, e, 0, 0)
 			c, err := e.Service.Capacity(ctx)
-			if err != nil || c.Grantable != 0 || c.Targets[len(c.Targets)-1].PartitionMb == nil {
+			if err != nil || c.Grantable != 0 || c.Targets[len(c.Targets)-1].PartitionMb != nil || c.Targets[len(c.Targets)-1].ReleaseReserveMb != nil {
 				t.Fatalf("%+v %v", c, err)
 			}
 			if name == "no node has them" && e.Nodes.AllotmentReads != 0 {
 				t.Fatal("a nodes-control that does not know the call was asked for the percentages")
 			}
-			// With room in the split it starts, and only the preparation says that it is a job.
+			// With free memory on the node it starts, and only the preparation says that it is a job.
 			roomFor(e, 1)
 			startedOnNodes(t, e)
 			if e.Nodes.WorkspacePuts()[0].Request.Job || !slices.ContainsFunc(e.Nodes.PreparePuts(), func(p lt.Put) bool { return p.Request.Job }) {
