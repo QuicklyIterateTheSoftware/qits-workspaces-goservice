@@ -8,6 +8,7 @@ import (
 
 	"qits.wohlben.eu/qits-integrations-golib/apicall"
 	"qits.wohlben.eu/qits-integrations-golib/apidocs"
+	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-workspaces-goservice/docs"
@@ -87,6 +88,23 @@ func registerDaemons(mux app.Mux, d *app.Deps, ids *refs.Resolver) {
 	watched := &refusal.Mux{Next: mux, Log: d.Log, Routes: []string{daemonhost.ControlSocketPath,
 		daemonhost.StreamPathPrefix, daemonhost.ContainerPrefix, daemonproxy.AgentPrefix}}
 	proxies := daemonproxy.New(d.Daemons, d.DB, d.Log)
+	tokenCheck := d.TokenCheck
+	if tokenCheck == nil {
+		if v, ok := d.Auth.(*auth.Validator); ok && v != nil {
+			tokenCheck = (&auth.Normalizer{Validator: v, Log: d.Log}).Check
+		}
+	}
+	proxies.ConfigureTUI(daemonproxy.TUIOptions{
+		Domain:        d.Config.Lifecycle.Domain,
+		Binary:        d.Config.TUI.Binary,
+		MaxSessions:   d.Config.TUI.MaxSessions,
+		ShutdownGrace: d.Config.TUI.ShutdownGrace,
+		ShutdownCtx:   d.ShutdownCtx,
+		WaitGroup:     d.TUIWait,
+		TrustAnchors:  d.TrustAnchors,
+		TokenCheck:    tokenCheck,
+		Command:       d.TUICommand,
+	})
 	behind := func(pattern string, next http.Handler) http.Handler {
 		return tokenProject(ids, ids.Wrap(pattern, refusal.Admitted(next)))
 	}

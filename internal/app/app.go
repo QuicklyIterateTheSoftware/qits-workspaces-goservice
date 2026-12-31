@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"sync"
 
 	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
@@ -78,6 +80,16 @@ type Deps struct {
 	Waits *waits.Service
 	// SignIn is the container-backed harness sign-in plane and live egress login status (qits-5829).
 	SignIn *signin.Service
+	// Web TUI dependencies (qits-6045): ShutdownCtx terminates active browser TUI
+	// sessions on server shutdown, TUIWait tracks them for clean reaping,
+	// TokenCheck verifies refreshed viewer credentials (auth.Normalizer.Check),
+	// TrustAnchors supplies the platform CA bundle, and TUICommand optionally
+	// overrides the spawned binary/args in tests.
+	ShutdownCtx  context.Context
+	TUIWait      *sync.WaitGroup
+	TokenCheck   func(ctx context.Context, authorization string) (string, *auth.Claims, error)
+	TrustAnchors func() string
+	TUICommand   func(agentID string) (string, []string)
 }
 
 // Problem is the error body: a message, and a code where the refusal has a

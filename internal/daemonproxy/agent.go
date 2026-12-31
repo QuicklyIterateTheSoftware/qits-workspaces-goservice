@@ -24,6 +24,7 @@ type kind int
 
 const (
 	kindTerminal kind = iota // WS terminal: the running command's terminal
+	kindTUI                  // WS tui: per-viewer qits agents open --web <agentId> in a server PTY
 	kindChat                 // WS chat: the running command's chat
 	kindAudio                // WS audio: the running agent's local audio bridge
 	kindLog                  // log: any command's log, on a live workspace
@@ -32,8 +33,8 @@ const (
 	kindImage                // POST images: a person pastes an image into the agent's terminal
 )
 
-func (k kind) webSocket() bool    { return k == kindTerminal || k == kindChat || k == kindAudio }
-func (k kind) needsRunning() bool { return k == kindTerminal || k == kindChat || k == kindAudio }
+func (k kind) webSocket() bool    { return k == kindTerminal || k == kindTUI || k == kindChat || k == kindAudio }
+func (k kind) needsRunning() bool { return k == kindTerminal || k == kindTUI || k == kindChat || k == kindAudio }
 
 // targetOf is the route a sub-path names, or false. The WebSocket routes are upgrades only, the
 // others never.
@@ -41,6 +42,8 @@ func targetOf(rest string, upgrade bool) (kind, bool) {
 	switch rest {
 	case "terminal":
 		return kindTerminal, upgrade
+	case "tui":
+		return kindTUI, upgrade
 	case "chat":
 		return kindChat, upgrade
 	case "audio":
@@ -76,6 +79,7 @@ func cleanSegments(escaped string) bool {
 //
 // The sub-paths map onto the daemon of the workspace the agent is placed in now:
 //   - WS terminal, WS chat: terminal/commands/<command>, chat/commands/<command>; RUNNING only
+//   - WS tui: per-viewer `qits agents open --web <agent>` in a server PTY; RUNNING only
 //   - WS audio: audio/agent-worktrees/<agent>; RUNNING only
 //   - log: commands/<command>/log, any command of the agent
 //   - files[/…], detection, component-map: agent-worktrees/<agent>/…
@@ -176,6 +180,10 @@ func (p *Proxies) place(w http.ResponseWriter, r *http.Request, agent store.Agen
 	if (k.needsRunning() && !running) ||
 		(k != kindWorktree && k != kindImage && k != kindRefine && agent.CommandID == nil) {
 		notRunning(w, agent)
+		return
+	}
+	if k == kindTUI {
+		p.serveTUI(w, r, agent)
 		return
 	}
 	base := daemonhost.ContainerBase(*agent.WorkspaceID)

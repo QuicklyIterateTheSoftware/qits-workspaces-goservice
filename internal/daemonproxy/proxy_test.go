@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -19,7 +20,12 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
 
-func TestMain(m *testing.M) { testkit.Main(m) }
+func TestMain(m *testing.M) {
+	if len(os.Args) >= 3 && os.Args[1] == tuiHelperFlag {
+		os.Exit(runTUIHelper(os.Args[2:]))
+	}
+	testkit.Main(m)
+}
 
 // fixture is a running service with workspaces whose fake daemons are connected.
 type fixture struct {
