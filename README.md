@@ -1092,12 +1092,11 @@ verb on them is their leader's, but for those in its own workspace, see below.
   (`agent_worktree.adhoc_number`) is the lowest that no ACTIVE agent has, in any project. A stopped agent keeps it, a
   removed one frees it. The API answers it as `displayName`; the name stays the identifier everywhere. A removed
   agent is answered with its name in place of the number, also in its `sessionName`; its row keeps both.
-- **The session name** (qits-5063) of its Claude session shows its assigned work, the counter first (qits-5785):
-  `<done>/<all> <display name>`, or with the item (`1/2 qits-12 Fix the login`) when only one is not done, and the
-  display name alone without any. VERIFIED counts as done. With all done the item stays
+- **The session name** (qits-5063, qits-6107) of its Claude session shows its assigned work, the counter first (qits-5785):
+  `<done>/<all> <display name>`, also with one item left, and the display name alone without any. VERIFIED counts as done
   (`agent_worktree.session_name`). The API answers the name as `sessionName` of the agent. The daemon gets it with the start and, on a change or a
   new connection, from `POST agent-worktrees/{agentId}/session-name` (`internal/agents/session_name.go`).
-  A worker's is `<done>/<all> <worker>`, as `1/12 worker-5`, also with one item left, and `worker-5` without
+  A worker's follows the same rule: `<done>/<all> <worker>`, as `1/12 worker-5`, and `worker-5` without
   any (qits-5619). A daemon from before qits-5619 refuses it, and the session keeps the name it has.
   A refinement session is named for its work item by its daemon, as an item's own agent is (qits-4854,
   `internal/agents/room_name.go`): the start reads the item, and `POST /agent-dispatches/entity` passes

@@ -143,9 +143,9 @@ type AgentDto struct {
 	// names an agent to the platform takes `name`. Left out for any other agent.
 	DisplayName string `json:"displayName,omitempty"`
 	// What the session of an ad-hoc agent or a worker is called: how much of its assigned work is
-	// done, then its display name, or for an ad-hoc agent with one item left that item (`1/2
-	// qits-12 Fix the login`). Its name alone while it holds nothing. Left out for any other
-	// agent, and until it is worked out.
+	// done, then its display name (`1/2 Ad hoc 1`, `1/12 worker-5`), also with one item left. Its
+	// display name alone while it holds nothing. Left out for any other agent, and until it is
+	// worked out.
 	SessionName string `json:"sessionName,omitempty"`
 	ProjectSlug string `json:"projectSlug,omitempty"`
 	Surface     string `json:"surface,omitempty"`
@@ -244,9 +244,9 @@ type AdhocAgentDto struct {
 	// names an agent to the platform takes `name`. Left out for any other agent.
 	DisplayName string `json:"displayName,omitempty"`
 	// What the session of an ad-hoc agent or a worker is called: how much of its assigned work is
-	// done, then its display name, or for an ad-hoc agent with one item left that item (`1/2
-	// qits-12 Fix the login`). Its name alone while it holds nothing. Left out for any other
-	// agent, and until it is worked out.
+	// done, then its display name (`1/2 Ad hoc 1`, `1/12 worker-5`), also with one item left. Its
+	// display name alone while it holds nothing. Left out for any other agent, and until it is
+	// worked out.
 	SessionName string `json:"sessionName,omitempty"`
 	ProjectSlug string `json:"projectSlug,omitempty"`
 	Surface     string `json:"surface,omitempty"`
@@ -2280,9 +2280,9 @@ type RenewedToken struct {
 	// names an agent to the platform takes `name`. Left out for any other agent.
 	DisplayName string `json:"displayName,omitempty"`
 	// What the session of an ad-hoc agent or a worker is called: how much of its assigned work is
-	// done, then its display name, or for an ad-hoc agent with one item left that item (`1/2
-	// qits-12 Fix the login`). Its name alone while it holds nothing. Left out for any other
-	// agent, and until it is worked out.
+	// done, then its display name (`1/2 Ad hoc 1`, `1/12 worker-5`), also with one item left. Its
+	// display name alone while it holds nothing. Left out for any other agent, and until it is
+	// worked out.
 	SessionName string `json:"sessionName,omitempty"`
 	ProjectSlug string `json:"projectSlug,omitempty"`
 	Surface     string `json:"surface,omitempty"`

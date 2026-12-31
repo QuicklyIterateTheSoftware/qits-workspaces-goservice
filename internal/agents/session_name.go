@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
@@ -17,17 +16,16 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
 
-// The session name of an ad-hoc agent (qits-5063) or a worker (qits-5619): what its session is called says how
-// much of its assigned work is done, and for an ad-hoc agent also which item is the last one open.
+// The session name of an ad-hoc agent (qits-5063, qits-6107) or a worker (qits-5619): what its session is
+// called says how much of its assigned work is done, followed by its display name (<done>/<all> <name>, or
+// <name> alone without items).
 //
 // An event only marks the agent. The scheduler pass reads the work from qits-projects, keeps the name
 // on the row and tells the agent's daemon, which keeps nothing over its own restart: again on every
 // connection. No failure reaches an event or a start. The standing reconcile marks every one of them,
-// so it makes good a failed read, a missed event and a changed title, which has no event of its own.
+// so it makes good a failed read or a missed event.
 
 const (
-	// sessionTitleMax is the title's length in a session name, as the daemon's own names have it.
-	sessionTitleMax = 120
 	// sessionNameWait bounds each network call for a name: a pass has other agents to see to.
 	sessionNameWait = 10 * time.Second
 )
@@ -47,7 +45,7 @@ func doneWork(status string) bool {
 func namedForWork(a store.AgentWorktree) bool { return isAdhoc(a) || isWorker(a) }
 
 // counted is name behind how many of items are done, <done>/<all>, so that the agents can be compared at a
-// glance; name alone without items. A worker's session is called so, also with one item left.
+// glance; name alone without items. Both ad-hoc agents and workers are named so, also with one item left.
 func counted(items []WorkItem, name string) string {
 	if len(items) == 0 {
 		return name
@@ -63,51 +61,6 @@ func counted(items []WorkItem, name string) string {
 
 // counterOf is the counter a session name begins with; the names from before qits-5785 have none there.
 var counterOf = regexp.MustCompile(`^\d+/\d+ `)
-
-// sessionName is what the session of the ad-hoc agent is called: agent is its display name, items are all the
-// items it holds, and last is the name it had, "" when that is not known.
-func sessionName(agent string, items []WorkItem, last string) string {
-	var open []WorkItem
-	for _, i := range items {
-		if !doneWork(i.Status) {
-			open = append(open, i)
-		}
-	}
-	name := agent
-	switch {
-	case len(open) == 1:
-		name = itemName(agent, open[0])
-	case len(open) == 0 && len(items) == 1:
-		name = itemName(agent, items[0])
-	case len(open) == 0: // the last open one still names it
-		last = counterOf.ReplaceAllString(last, "")
-		for _, i := range items {
-			if i.QualifiedID != "" && strings.HasPrefix(last+" ", i.QualifiedID+" ") {
-				name = itemName(agent, i)
-				break
-			}
-		}
-	}
-	return counted(items, name)
-}
-
-func itemName(agent string, i WorkItem) string {
-	name := trimSpace(trimSpace(i.QualifiedID) + " " + sessionTitle(i.Title))
-	if name == "" {
-		return agent
-	}
-	return name
-}
-
-// sessionTitle is a title as one line of at most sessionTitleMax characters (the daemon's SanitisedTitle).
-func sessionTitle(title string) string {
-	words := strings.FieldsFunc(title, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) })
-	line := []rune(strings.Join(words, " "))
-	if len(line) <= sessionTitleMax {
-		return string(line)
-	}
-	return strings.TrimRightFunc(string(line[:sessionTitleMax-1]), unicode.IsSpace) + "…"
-}
 
 // sessionNameDue has the next pass work out the agent's session name.
 func (s *Service) sessionNameDue(id uuid.UUID) {
@@ -179,10 +132,7 @@ func (s *Service) workOutSessionName(ctx context.Context, a store.AgentWorktree)
 			held = append(held, w)
 		}
 	}
-	name := sessionName(agent, held, deref(a.SessionName))
-	if isWorker(a) {
-		name = counted(held, agent)
-	}
+	name := counted(held, agent)
 	if a.SessionName == nil || *a.SessionName != name {
 		s.warn("session name", s.q.SetAgentSessionName(ctx, store.SetAgentSessionNameParams{ID: a.ID, SessionName: name}))
 	}

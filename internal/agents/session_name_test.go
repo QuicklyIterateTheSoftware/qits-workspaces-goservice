@@ -91,11 +91,11 @@ func TestTheSessionNameFollowsTheWork(t *testing.T) {
 	one, two, three := workItem("201", "READY"), workItem("202", "READY"), workItem("203", "READY")
 	e.holds(a, one)
 	e.assigned(one, nil, &a)
-	e.namesTold("0/1 qits-201 Item 201")
+	e.namesTold("0/1 fox")
 	e.holds(a, one, two, three)
 	e.assigned(two, nil, &a)
 	e.assigned(three, nil, &a)
-	e.namesTold("0/1 qits-201 Item 201", "0/3 fox") // the same name is not told twice
+	e.namesTold("0/1 fox", "0/3 fox") // the same name is not told twice
 
 	one.Status = "VERIFIED" // the claim stays open
 	e.holds(a, one, two, three)
@@ -105,10 +105,10 @@ func TestTheSessionNameFollowsTheWork(t *testing.T) {
 	e.transitioned(two, "VERIFIED")
 	three.Status = "DROPPED"
 	e.holds(a, one, two, three)
-	e.transitioned(three, "READY") // none left: its name stays
-	want := []string{"0/1 qits-201 Item 201", "0/3 fox", "1/3 fox", "2/3 qits-203 Item 203", "3/3 qits-203 Item 203"}
+	e.transitioned(three, "READY")
+	want := []string{"0/1 fox", "0/3 fox", "1/3 fox", "2/3 fox", "3/3 fox"}
 	e.namesTold(want...)
-	if got := e.row(a.AgentID).SessionName; got == nil || *got != "3/3 qits-203 Item 203" {
+	if got := e.row(a.AgentID).SessionName; got == nil || *got != "3/3 fox" {
 		t.Fatalf("kept %v", got)
 	}
 	id, listed := uuid.MustParse(a.AgentID), []agents.Agent(nil)
@@ -116,7 +116,7 @@ func TestTheSessionNameFollowsTheWork(t *testing.T) {
 	if err == nil {
 		listed, err = e.svc.List(context.Background(), nil, nil, nil, "")
 	}
-	if err != nil || got.SessionName != "3/3 qits-203 Item 203" || len(listed) != 1 || listed[0].SessionName != got.SessionName {
+	if err != nil || got.SessionName != "3/3 fox" || len(listed) != 1 || listed[0].SessionName != got.SessionName {
 		t.Fatalf("answered %q %+v %v", got.SessionName, listed, err)
 	}
 
@@ -127,7 +127,9 @@ func TestTheSessionNameFollowsTheWork(t *testing.T) {
 	e.transitioned(two, "DONE")
 	e.holds(a, one, three)
 	e.assigned(two, &a, nil)
-	want = append(want, "1/3 fox", "1/2 qits-201 Item 201")
+	e.holds(a)
+	e.assigned(one, &a, nil)
+	want = append(want, "1/3 fox", "1/2 fox", "fox")
 	e.namesTold(want...)
 	if n := len(e.daemon.starts()); n != 1 {
 		t.Fatalf("%d starts", n)
@@ -155,11 +157,11 @@ func TestAStartCarriesTheKeptName(t *testing.T) {
 	}
 	e.idle()
 	// A stopped agent's name goes on, and no daemon hears it. qits-projects is away at the start.
-	one.Title = "Renamed"
+	one.Status = "DONE"
 	e.holds(a, one)
 	e.svc.ReconcileStandingAgents(ctx)
 	e.idle()
-	e.namesTold("0/1 qits-201 Item 201")
+	e.namesTold("0/1 fox")
 	e.workFails(errors.New("away"))
 	if _, err := e.svc.StartAdhoc(ctx, agents.AdhocPerson(alice), "fox", "alice"); err != nil {
 		t.Fatal(err)
@@ -168,11 +170,11 @@ func TestAStartCarriesTheKeptName(t *testing.T) {
 	e.claimed(a.Workspace.ID)
 	e.pass()
 	starts := e.daemon.starts()
-	if len(starts) != 2 || starts[1].body["sessionName"] != "0/1 qits-201 Renamed" {
+	if len(starts) != 2 || starts[1].body["sessionName"] != "1/1 fox" {
 		t.Fatalf("starts %+v", starts)
 	}
 	e.pass()
-	e.namesTold("0/1 qits-201 Item 201")
+	e.namesTold("0/1 fox")
 }
 
 func TestAFailedReadIsMadeGood(t *testing.T) {
@@ -191,7 +193,34 @@ func TestAFailedReadIsMadeGood(t *testing.T) {
 	e.svc.ReconcileStandingAgents(ctx)
 	e.idle()
 	e.pass()
-	e.namesTold("0/1 qits-201 Item 201")
+	e.namesTold("0/1 fox")
+}
+
+func TestStandingReconcileReplacesTicketTitledSessionName(t *testing.T) {
+	e := newAdhocEnv(t)
+	ctx := context.Background()
+	a := e.runningAdhoc("")
+	if a.DisplayName != "Ad hoc 1" {
+		t.Fatalf("displayName %q", a.DisplayName)
+	}
+	one, two := workItem("201", "DONE"), workItem("202", "IMPLEMENTING")
+	e.holds(a, one, two)
+	e.exec(`update agent_worktree set session_name = $2 where id = $1`, a.AgentID, "1/2 qits-202 Item 202")
+	if got := e.row(a.AgentID).SessionName; got == nil || *got != "1/2 qits-202 Item 202" {
+		t.Fatalf("seeded %v", got)
+	}
+
+	e.svc.ReconcileStandingAgents(ctx)
+	e.idle()
+	e.pass()
+
+	if got := e.row(a.AgentID).SessionName; got == nil || *got != "1/2 Ad hoc 1" {
+		t.Fatalf("reconciled row %v, want 1/2 Ad hoc 1", got)
+	}
+	if got, err := e.svc.Get(ctx, uuid.MustParse(a.AgentID)); err != nil || got.SessionName != "1/2 Ad hoc 1" {
+		t.Fatalf("answered %q %v, want 1/2 Ad hoc 1", got.SessionName, err)
+	}
+	e.namesTold("1/2 Ad hoc 1")
 }
 
 func TestADaemonIsToldAgainOnlyWhenItMust(t *testing.T) {
@@ -233,7 +262,7 @@ func TestADaemonIsToldAgainOnlyWhenItMust(t *testing.T) {
 	if row := e.row(a.AgentID); row.RunState != apigen.AgentRunStateRunning.String() || row.StartRefusal != nil {
 		t.Fatalf("row %+v", row)
 	}
-	says(answer(200, `{"name":"0/1 qits-201 Item 201"}`), nil)
+	says(answer(200, `{"name":"0/1 fox"}`), nil)
 	passes("nothing new", 2, 0)
 	before := told()
 	e.svc.Listener().DaemonConnected(daemonhost.Info{WorkspaceID: a.Workspace.ID})
