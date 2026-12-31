@@ -4367,7 +4367,7 @@ paths:
           state: {}
         output:
           rows: agents
-          columns: [agentId, workspaceRowId, entityId, name, sessionName, runState, phase, waitingOn, attention.reason,
+          columns: [agentId, workspaceRowId, entityId, name, displayName, sessionName, runState, phase, waitingOn, attention.reason,
             entityTitle]
       parameters:
       - name: projectId
