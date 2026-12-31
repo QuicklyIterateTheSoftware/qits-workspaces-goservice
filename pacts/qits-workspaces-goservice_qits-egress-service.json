@@ -23,7 +23,7 @@
         {
           "name": "a claude credential is held",
           "params": {
-            "authorization": "Bearer contract-qits-target-runner"
+            "authorization": "Bearer contract-qits-workspaces"
           }
         }
       ],
@@ -38,7 +38,7 @@
         },
         "headers": {
           "Authorization": [
-            "Bearer contract-qits-target-runner"
+            "Bearer contract-qits-workspaces"
           ]
         },
         "matchingRules": {
@@ -159,7 +159,7 @@
         {
           "name": "an agy credential is held",
           "params": {
-            "authorization": "Bearer contract-qits-target-runner"
+            "authorization": "Bearer contract-qits-workspaces"
           }
         }
       ],
@@ -174,7 +174,7 @@
         },
         "headers": {
           "Authorization": [
-            "Bearer contract-qits-target-runner"
+            "Bearer contract-qits-workspaces"
           ]
         },
         "matchingRules": {
@@ -302,7 +302,7 @@
         {
           "name": "a claude credential is held",
           "params": {
-            "authorization": "Bearer contract-qits-target-runner"
+            "authorization": "Bearer contract-qits-workspaces"
           }
         }
       ],
@@ -317,7 +317,7 @@
         },
         "headers": {
           "Authorization": [
-            "Bearer contract-qits-target-runner"
+            "Bearer contract-qits-workspaces"
           ]
         },
         "matchingRules": {
@@ -446,7 +446,7 @@
         {
           "name": "no agy credential is held",
           "params": {
-            "authorization": "Bearer contract-qits-target-runner"
+            "authorization": "Bearer contract-qits-workspaces"
           }
         }
       ],
@@ -470,7 +470,7 @@
         },
         "headers": {
           "Authorization": [
-            "Bearer contract-qits-target-runner"
+            "Bearer contract-qits-workspaces"
           ],
           "Content-Type": [
             "application/json"
@@ -522,7 +522,7 @@
         {
           "name": "no claude credential is held",
           "params": {
-            "authorization": "Bearer contract-qits-target-runner"
+            "authorization": "Bearer contract-qits-workspaces"
           }
         }
       ],
@@ -546,7 +546,7 @@
         },
         "headers": {
           "Authorization": [
-            "Bearer contract-qits-target-runner"
+            "Bearer contract-qits-workspaces"
           ],
           "Content-Type": [
             "application/json"
