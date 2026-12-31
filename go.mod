@@ -11,13 +11,14 @@ require (
 	go.opentelemetry.io/otel v1.46.0
 	go.opentelemetry.io/otel/metric v1.46.0
 	go.opentelemetry.io/otel/trace v1.46.0
+	golang.org/x/sys v0.48.0
 	qits.wohlben.eu/qits-certificates-golden-masters v0.20261225.61051
 	qits.wohlben.eu/qits-egress-golden-masters v0.20261231.2126
 	qits.wohlben.eu/qits-events-golden-masters v0.20261228.192007
 	qits.wohlben.eu/qits-eventstream-golib v0.20261229.91918
 	qits.wohlben.eu/qits-githost-golden-masters v0.20261230.190134
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261228.175516
-	qits.wohlben.eu/qits-integrations-golib v0.20261230.183332
+	qits.wohlben.eu/qits-integrations-golib v0.20261231.81455
 	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261231.11253
 	qits.wohlben.eu/qits-release-golden-masters v0.20261230.194939
 	qits.wohlben.eu/qits-system-golden-masters v0.20261231.950
@@ -59,7 +60,6 @@ require (
 	go.opentelemetry.io/proto/otlp v1.11.0 // indirect
 	golang.org/x/net v0.60.0 // indirect
 	golang.org/x/sync v0.23.0 // indirect
-	golang.org/x/sys v0.48.0 // indirect
 	golang.org/x/text v0.42.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20260819154853-08b0e4226688 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260819154853-08b0e4226688 // indirect
