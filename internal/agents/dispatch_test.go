@@ -232,8 +232,35 @@ func TestAMachineDeliveryLeavesAStoppedAgentStopped(t *testing.T) {
 	if err != nil || !d.Delivered || !strings.Contains(d.Detail, "STOPPED") {
 		t.Fatalf("%+v %v", d, err)
 	}
-	if r := e.row(id); r.RunState != apigen.AgentRunStateStopped.String() || r.PendingText == nil || *r.PendingText != "news" {
+	if r := e.row(id); r.RunState != apigen.AgentRunStateStopped.String() || r.PendingText == nil || *r.PendingText != "<q.n>news</q.n>" {
 		t.Fatalf("row %+v", r)
+	}
+}
+
+func TestDeliverWrapsPlatformOnlyAndIsIdempotent(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	id, _ := e.placed("w-wrap", "go")
+	_, _ = e.svc.Stop(ctx, uuid.MustParse(id), "alice")
+	if _, err := e.svc.Deliver(ctx, uuid.MustParse(id), "platform notice", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := deref(e.row(id).PendingText); got != "<q.n>platform notice</q.n>" {
+		t.Fatalf("platform notice = %q", got)
+	}
+	e.setAgent(id, func(a *store.AgentWorktree) { a.PendingText = nil })
+	if _, err := e.svc.Deliver(ctx, uuid.MustParse(id), "<q.n>already wrapped</q.n>", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := deref(e.row(id).PendingText); got != "<q.n>already wrapped</q.n>" {
+		t.Fatalf("idempotent platform notice = %q", got)
+	}
+	e.setAgent(id, func(a *store.AgentWorktree) { a.PendingText = nil })
+	if _, err := e.svc.Deliver(ctx, uuid.MustParse(id), "human prompt", false, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if got := deref(e.row(id).PendingText); got != "human prompt" {
+		t.Fatalf("human prompt = %q, want unwrapped", got)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -216,7 +217,7 @@ func TestAWorkerHandsOverBeforeItEnds(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	e.pass()
-	if turns := e.daemon.turns(); len(turns) != 1 || turns[0] != agents.WorkerHandoverText {
+	if turns := e.daemon.turns(); len(turns) != 1 || turns[0] != notify.WrapNotification(agents.WorkerHandoverText) {
 		t.Fatalf("%q", turns)
 	}
 	e.frame(slot, w.ID, "BUSY", "UserPromptSubmit", ptr(false))
@@ -375,7 +376,7 @@ func TestDiscardWithoutForceIsTheOrderlyEnd(t *testing.T) {
 		t.Fatalf("%+v %v", a, err)
 	}
 	e.pass()
-	if e.worker(w.ID).State != apigen.WorkerStateEnding || !slices.Contains(e.daemon.turns(), agents.WorkerHandoverText) {
+	if e.worker(w.ID).State != apigen.WorkerStateEnding || !slices.Contains(e.daemon.turns(), notify.WrapNotification(agents.WorkerHandoverText)) {
 		t.Fatalf("%+v %q", e.worker(w.ID), e.daemon.turns())
 	}
 }

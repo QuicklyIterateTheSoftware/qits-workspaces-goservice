@@ -7,6 +7,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -350,7 +351,7 @@ func (s *Service) wake(ctx context.Context, a store.AgentWorktree) error {
 	}
 	return s.changeLimit(ctx, a, func(q *store.Queries, row *store.AgentWorktree) error {
 		if row.PendingText == nil && row.State == apigen.AgentStateActive.String() {
-			row.PendingText = ptr(QuotaWakeText)
+			row.PendingText = ptr(notify.WrapNotification(QuotaWakeText))
 		}
 		if err := endLimit(ctx, q, row); err != nil {
 			return err

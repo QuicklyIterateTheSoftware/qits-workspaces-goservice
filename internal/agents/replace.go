@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -169,7 +170,7 @@ func (s *Service) restartOnNewDaemon(ctx context.Context, rowID int64, by string
 			row.PlacedAt, row.StartedAt = ptr(s.now()), nil
 			row.WaitingSince, row.StartRefusal, row.StartRefusedAt = nil, nil, nil
 			if s.wasCutOff(rowID, a.ID) {
-				s.appendTurn(&row, cutOffTurn, false)
+				s.appendTurn(&row, notify.WrapNotification(cutOffTurn), false)
 			}
 			a, restarted = row, true
 			return update(ctx, q, row)

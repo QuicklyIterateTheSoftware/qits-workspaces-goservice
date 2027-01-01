@@ -13,6 +13,7 @@ import (
 	eventstream "qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -77,6 +78,9 @@ func (e *env) itemNow(item, status string, holder who) {
 
 func (e *env) wantPending(id, want string) {
 	e.t.Helper()
+	if want != "" {
+		want = notify.WrapNotification(want)
+	}
 	if got := deref(e.row(id).PendingText); got != want {
 		e.t.Fatalf("the agent was told %q, want %q", got, want)
 	}

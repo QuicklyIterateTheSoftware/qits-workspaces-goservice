@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -170,7 +171,7 @@ func (s *Service) ResolveAdhoc(ctx context.Context, caller AdhocCaller, ref, by 
 	if found == "" {
 		found = foundBy(answer.check)
 	}
-	prompt := adhocRemovalPrompt(deref(a.WrapperBranch), found, a.Harness)
+	prompt := notify.WrapNotification(adhocRemovalPrompt(deref(a.WrapperBranch), found, a.Harness))
 	begun := false
 	if err := s.tx(ctx, func(q *store.Queries) error {
 		row, err := lockedLive(ctx, q, a.ID)
@@ -259,7 +260,7 @@ func (s *Service) stopRemoving(a *store.AgentWorktree, tell bool) {
 	}
 	unheard := strings.Contains(deref(a.PendingText), deref(a.RemovalPrompt))
 	if withdrawn := unheard && withdraw(a); !withdrawn && (unheard || tell) {
-		s.appendTurn(a, removalCalledOff, false)
+		s.appendTurn(a, notify.WrapNotification(removalCalledOff), false)
 	}
 }
 

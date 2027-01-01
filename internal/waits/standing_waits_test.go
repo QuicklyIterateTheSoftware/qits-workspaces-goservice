@@ -51,8 +51,8 @@ func TestStandingAgentWaitCloseAndJoinDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(deref(got.PendingText), `Timer up: "check back" (qits-77)`) {
-		t.Fatalf("expected direct WAIT turn on standing agent, got: %q", deref(got.PendingText))
+	if !strings.Contains(deref(got.PendingText), `<q.n>Timer up: "check back" (qits-77)</q.n>`) {
+		t.Fatalf("expected wrapped direct WAIT turn on standing agent, got: %q", deref(got.PendingText))
 	}
 
 	// Create a preset wait on a release request and notify a JOINED branch.

@@ -288,7 +288,7 @@ func TestAnAskedRemovalIsCalledOff(t *testing.T) {
 		if row := r.row(r.a.AgentID); row.State != apigen.AgentStateActive.String() {
 			t.Fatal("removed all the same")
 		}
-		if said := r.daemon.turns(); len(said) != 2 || !strings.HasPrefix(said[1], "The removal is called off") {
+		if said := r.daemon.turns(); len(said) != 2 || !strings.HasPrefix(said[1], "<q.n>The removal is called off") || !strings.HasSuffix(said[1], "</q.n>") {
 			t.Fatalf("told %q", said)
 		}
 	})

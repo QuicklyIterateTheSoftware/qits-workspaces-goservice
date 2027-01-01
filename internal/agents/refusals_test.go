@@ -9,6 +9,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -104,7 +105,7 @@ func TestAStandingAgentIsToldOfARefusedPush(t *testing.T) {
 		e.sent(slot, refusedPush(id, "ticket/qits-100", "aaaa"))
 	}
 	turns := e.daemon.turns()
-	if len(turns) == 0 || turns[0] != agents.PushRefusedText(daemonproto.PushRefused, "invoices", "ticket/qits-100", "aaaa", hostSays) {
+	if len(turns) == 0 || turns[0] != notify.WrapNotification(agents.PushRefusedText(daemonproto.PushRefused, "invoices", "ticket/qits-100", "aaaa", hostSays)) {
 		t.Fatalf("said %q, pending %q", turns, deref(e.row(id).PendingText))
 	}
 	if n := e.heard(id, "at aaaa was not pushed"); n > 1 {
