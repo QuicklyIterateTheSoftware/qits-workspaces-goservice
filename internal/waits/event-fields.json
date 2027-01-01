@@ -56,7 +56,8 @@
     "the pages hear them on the live streams of the services.",
     "On 2026-12-30 (nodes-104): NodesChanged is in \"unsent\" as well, before nodes-control-goservice stops to send it. A wait on it from",
     "before is not closed: it still fires while the event is sent, and else times out, 24 hours after its declaration at the latest.",
-    "On 2026-12-30 (qits-4989): qits-network-access and the old private edge are retired, so PeerRegistered, PeerRevoked and PrivateEdgeAnnounced are gone."
+    "On 2026-12-30 (qits-4989): qits-network-access and the old private edge are retired, so PeerRegistered, PeerRevoked and PrivateEdgeAnnounced are gone.",
+    "On 2027-01-01 (qits-6096): PitchChanged is in \"unsent\": legacy UI Builder pitches are retired in favour of the unified element-picker and F7 pitch workflow."
   ],
   "unsent": {
     "AgentCleanupDeferred": "The clean-up tries again by itself. To wait until the agent is gone, name AgentRemoved.",
@@ -71,6 +72,7 @@
     "EnvironmentDeleted": "The environments are read: qits deployments environments.",
     "NamedAgentStateChanged": "The state of a named agent is read: qits projects agents list. To wait for the end of its turn, name AgentActivityChanged with its agentId.",
     "NodesChanged": "How the nodes are is read: qits nodes list. For a target that is renamed or deleted, name TargetRenamed or TargetDeleted.",
+    "PitchChanged": "Legacy UI Builder pitches are retired (qits-6096) in favour of the unified element-picker and F7 pitch workflow (qits agents images list / qits agents images pitch). To wait for an agent's turn, name AgentActivityChanged.",
     "ProcessRunStepChanged": "The steps of a run are read: GET /orchestrator/api/runs/{id}?bodies=false. To wait for the end of a run, name ProcessRunChanged with its runId and status.",
     "ProjectAgentWaitClosed": "The agent that holds the wait is told directly. Its waits are read: qits wait list.",
     "ProjectAgentWaitNotice": "The agent that holds the wait is told directly. Its waits are read: qits wait list.",
@@ -802,18 +804,6 @@
       "releaseRequestQualifiedId": "scalar",
       "resultSha": "scalar",
       "state": "scalar"
-    },
-    "PitchChanged": {
-      "agentName": "scalar",
-      "change": "scalar",
-      "changedAt": "scalar",
-      "pitchId": "scalar",
-      "projectId": "scalar",
-      "repositoryId": "scalar",
-      "repositoryName": "scalar",
-      "route": "scalar",
-      "screenshot": "scalar",
-      "version": "scalar"
     },
     "ToggleChanged": {
       "change": "scalar",

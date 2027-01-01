@@ -276,6 +276,20 @@ func TestAWaitOnNodesChangedIsRefused(t *testing.T) {
 	}
 }
 
+// qits-6096: legacy UI Builder pitches are retired in favour of the element picker and F7 pitch workflow.
+func TestAWaitOnPitchChangedIsRefused(t *testing.T) {
+	log := &fakeRecent{}
+	log.add("e1", "PitchChanged", lNow.Add(-5*time.Minute), `{"pitchId":"p","projectId":"qits"}`)
+	want := "'PitchChanged' is not sent any more. Legacy UI Builder pitches are retired (qits-6096)" +
+		" in favour of the unified element-picker and F7 pitch workflow (qits agents images list / qits agents images pitch)." +
+		" To wait for an agent's turn, name AgentActivityChanged."
+	pEq(t, lCheck(t, log, "PitchChanged"), want)
+	pEq(t, lCheck(t, log, "PitchChanged", pEx("pitchId", "p")), want)
+	if !ShippedCatalog().Knows("AgentActivityChanged") {
+		t.Error("nobody can wait for AgentActivityChanged")
+	}
+}
+
 // The end of a turn can still be waited for, by its state or by any; only its begin is sent no more (qits-5603).
 func TestOnlyTheBeginOfATurnIsRefused(t *testing.T) {
 	check := func(activity string, when ...selection.Condition) string {
