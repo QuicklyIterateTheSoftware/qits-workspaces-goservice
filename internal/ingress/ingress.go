@@ -72,6 +72,10 @@ func Wrap(h http.Handler, o Options) http.Handler {
 	if o.Gate != nil {
 		o.Gate.HealthPaths = append(append([]string{}, HealthPaths...), OpenPaths...)
 		o.Gate.AnonymousPaths = append([]string{}, AnonymousPrefixes...)
+		if o.Gate.Domain == "" && o.Domain != "" {
+			o.Gate.Domain = o.Domain
+		}
+		o.Gate.AllowPrivateSubdomainsWebSocketBearer = true
 		gated := o.Gate.Middleware(h)
 		out = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if isOpenPrefix(r.URL) {
@@ -87,7 +91,10 @@ func Wrap(h http.Handler, o Options) http.Handler {
 		})
 	}
 	if o.CORS {
-		out = cors.Middleware(o.Domain)(out)
+		out = cors.MiddlewareWithOptions(cors.Options{
+			Domain:                           o.Domain,
+			AllowPrivateSubdomainsBearerOnly: true,
+		})(out)
 	}
 	return out
 }

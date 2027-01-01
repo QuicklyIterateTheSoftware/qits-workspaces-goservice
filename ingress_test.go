@@ -310,6 +310,54 @@ func TestDirectIngressAdmitsEveryCaller(t *testing.T) {
 		if foreign.code != http.StatusOK || foreign.header.Get("Access-Control-Allow-Origin") != "" {
 			t.Fatalf("%s foreign origin: %d %v", base, foreign.code, foreign.header)
 		}
+
+		// Private sibling project subdomains get bearer-only CORS (no credentials)
+		// and WebSocket qits.bearer admission for agent terminal/audio sockets (qits-6140).
+		const missingAgent = "00000000-0000-0000-0000-000000000001"
+		for _, sibling := range []string{"https://shop." + domain, "https://app.shop." + domain} {
+			pre := send(t, "OPTIONS", base+"/workspaces/api/agents?state=ACTIVE", map[string]string{
+				"Origin": sibling, "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization"})
+			if pre.code != http.StatusNoContent || pre.header.Get("Access-Control-Allow-Origin") != sibling ||
+				pre.header.Get("Access-Control-Allow-Credentials") != "" {
+				t.Fatalf("%s sibling preflight %s: %d %v", base, sibling, pre.code, pre.header)
+			}
+			got := send(t, "GET", base+"/workspaces/api/agents?state=ACTIVE", map[string]string{
+				"Authorization": "Bearer " + person, "Origin": sibling})
+			if got.code != http.StatusOK || got.header.Get("Access-Control-Allow-Origin") != sibling ||
+				got.header.Get("Access-Control-Allow-Credentials") != "" {
+				t.Fatalf("%s sibling GET %s: %d %v %s", base, sibling, got.code, got.header, got.body)
+			}
+			for _, wsPath := range []string{"/workspaces/agent/" + missingAgent + "/terminal", "/workspaces/agent/" + missingAgent + "/audio"} {
+				if code := dial(t, base+wsPath, http.Header{"Origin": {sibling}}, auth.WebSocketBearerMarker, person); code == http.StatusUnauthorized || code == http.StatusForbidden {
+					t.Fatalf("%s sibling WS %s from %s: %d", base, wsPath, sibling, code)
+				}
+			}
+		}
+		for _, blocked := range []string{
+			"https://public." + domain,
+			"https://app.public." + domain,
+			"https://public.qits." + domain,
+			"https://web1.nodes." + domain,
+			"https://nodes." + domain,
+			"https://node." + domain,
+			"https://" + domain,
+			"null",
+			"http://app.shop." + domain,
+			"https://app.shop." + domain + ":8443",
+			"https://evil.example",
+		} {
+			got := send(t, "GET", base+"/workspaces/api/agents?state=ACTIVE", map[string]string{
+				"Authorization": "Bearer " + person, "Origin": blocked})
+			if got.code != http.StatusOK || got.header.Get("Access-Control-Allow-Origin") != "" ||
+				got.header.Get("Access-Control-Allow-Credentials") != "" {
+				t.Fatalf("%s blocked GET %s: %d %v", base, blocked, got.code, got.header)
+			}
+			for _, wsPath := range []string{"/workspaces/agent/" + missingAgent + "/terminal", "/workspaces/agent/" + missingAgent + "/audio"} {
+				if code := dial(t, base+wsPath, http.Header{"Origin": {blocked}}, auth.WebSocketBearerMarker, person); code != http.StatusForbidden {
+					t.Fatalf("%s blocked WS %s from %s: got %d, want 403", base, wsPath, blocked, code)
+				}
+			}
+		}
 	}
 
 	// TLS: HTTP/2 is offered, and a name this service does not serve gets 421.
