@@ -288,7 +288,7 @@ func TestAttentionBlockedNoDesk(t *testing.T) {
 		source  string
 		minutes int
 		needs   bool
-	}{{"EXPLICIT", 50, true}, {"BOTH", 50, true}, {"explicit", 30, true}, {"EXPLICIT", 29, false}, {"AGENT_WAITING", 50, false}} {
+	}{{"EXPLICIT", 50, true}, {"BOTH", 50, true}, {"explicit", 30, true}, {"EXPLICIT", 29, false}, {"AGENT_WAITING", 50, false}, {"UNMET_NEEDS", 50, false}, {"unmet_needs", 50, false}} {
 		got := judge(attBlocked(c.source, c.minutes))
 		if !c.needs {
 			if got != nil {
@@ -363,10 +363,12 @@ func TestAttentionIdleNoWait(t *testing.T) {
 	if judge(attIdle(90), attWait("OTHER", nil, "[]", nil, nil)) != nil {
 		t.Error("an open wait excuses idleness")
 	}
-	derived := attIdle(90)
-	derived.EntityBlocked, derived.BlockSource = ptr(true), ptr("AGENT_WAITING")
-	if code(judge(derived)) != apigen.AttentionCodeIdleNoWait.String() {
-		t.Error("the derived block alone is the stall itself")
+	for _, src := range []string{"AGENT_WAITING", "UNMET_NEEDS"} {
+		derived := attIdle(90)
+		derived.EntityBlocked, derived.BlockSource = ptr(true), ptr(src)
+		if code(judge(derived)) != apigen.AttentionCodeIdleNoWait.String() {
+			t.Errorf("blockSource %s should not exempt from IDLE_NO_WAIT", src)
+		}
 	}
 	for _, s := range []string{apigen.AgentStateObsolete.String(), apigen.AgentStateRemoved.String()} {
 		a := attIdle(90)
@@ -479,5 +481,104 @@ func TestMinutesText(t *testing.T) {
 		if got := minutesText(time.Duration(s) * time.Second); got != want {
 			t.Errorf("%d s: %q, want %q", s, got, want)
 		}
+	}
+}
+
+func TestBlockSourceRules(t *testing.T) {
+	unmet := []Need{{QualifiedID: ptr("qits-9"), Status: "REPORTED", Met: false}}
+	workItem := func(source *string, itemNeeds []Need) WorkItem {
+		return WorkItem{
+			QualifiedID: "qits-1",
+			Status:      "IMPLEMENTING",
+			Archetype:   "TICKET",
+			Blocked:     ptr(true),
+			BlockSource: source,
+			Needs:       itemNeeds,
+		}
+	}
+
+	// UNMET_NEEDS is not keptBack; outlookOf pauses it and records its unmet needs for needsNote.
+	unmetItem := workItem(ptr("UNMET_NEEDS"), unmet)
+	if keptBack(unmetItem) {
+		t.Fatal("UNMET_NEEDS should not be keptBack")
+	}
+	if o := outlookOf([]WorkItem{unmetItem}, nil); len(o.goOn) != 0 || len(o.paused) != 1 || o.needs["qits-1"] != "qits-9 at REPORTED" {
+		t.Fatalf("UNMET_NEEDS outlook = %+v", o)
+	}
+
+	// EXPLICIT and BOTH (including when combined with unmet needs) remain keptBack and suppress needsNote.
+	for _, src := range []string{"EXPLICIT", "BOTH"} {
+		w := workItem(ptr(src), unmet)
+		if !keptBack(w) {
+			t.Fatalf("%s should be keptBack", src)
+		}
+		if o := outlookOf([]WorkItem{w}, nil); len(o.goOn) != 0 || len(o.paused) != 1 || len(o.needs) != 0 {
+			t.Fatalf("%s outlook = %+v", src, o)
+		}
+	}
+
+	// A block with no source remains keptBack.
+	if !keptBack(workItem(nil, unmet)) {
+		t.Fatal("nil blockSource should be keptBack")
+	}
+
+	// AGENT_WAITING is not keptBack and can go on when no needs are unmet.
+	waitingItem := workItem(ptr("AGENT_WAITING"), nil)
+	if keptBack(waitingItem) {
+		t.Fatal("AGENT_WAITING should not be keptBack")
+	}
+	if o := outlookOf([]WorkItem{waitingItem}, nil); len(o.goOn) != 1 || len(o.paused) != 0 || len(o.needs) != 0 {
+		t.Fatalf("AGENT_WAITING outlook = %+v", o)
+	}
+
+	// Scheduler and attention block predicates.
+	agentWithBlock := func(source *string, author string) store.AgentWorktree {
+		a := attAgent()
+		a.EntityBlocked = ptr(true)
+		a.BlockSource = source
+		a.CommissionedTokenSubject = ptr("agent:worker-1")
+		if author != "" {
+			a.BlockAuthor = ptr(author)
+		}
+		return a
+	}
+
+	for _, c := range []struct {
+		name             string
+		source           *string
+		author           string
+		wantSelf         bool
+		wantExplicit     bool
+		wantByAnother    bool
+		wantAttentionExp bool
+		wantExemptingBlk bool
+	}{
+		{"UNMET_NEEDS with no author", ptr("UNMET_NEEDS"), "", false, false, false, false, false},
+		{"UNMET_NEEDS with self author", ptr("UNMET_NEEDS"), "agent:worker-1", false, false, false, false, false},
+		{"AGENT_WAITING with self author", ptr("AGENT_WAITING"), "agent:worker-1", false, false, false, false, false},
+		{"EXPLICIT by self", ptr("EXPLICIT"), "agent:worker-1", true, true, false, true, true},
+		{"EXPLICIT by another", ptr("EXPLICIT"), "anna", false, true, true, true, true},
+		{"BOTH by self", ptr("BOTH"), "agent:worker-1", true, true, false, true, true},
+		{"BOTH by another", ptr("BOTH"), "anna", false, true, true, true, true},
+		{"nil source", nil, "anna", false, true, true, false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := agentWithBlock(c.source, c.author)
+			if got := selfBlocked(a); got != c.wantSelf {
+				t.Errorf("selfBlocked = %v, want %v", got, c.wantSelf)
+			}
+			if got := explicitlyBlocked(a); got != c.wantExplicit {
+				t.Errorf("explicitlyBlocked = %v, want %v", got, c.wantExplicit)
+			}
+			if got := blockedByAnother(a); got != c.wantByAnother {
+				t.Errorf("blockedByAnother = %v, want %v", got, c.wantByAnother)
+			}
+			if got := explicitlyBlockedForAttention(a); got != c.wantAttentionExp {
+				t.Errorf("explicitlyBlockedForAttention = %v, want %v", got, c.wantAttentionExp)
+			}
+			if got := exemptingBlock(a); got != c.wantExemptingBlk {
+				t.Errorf("exemptingBlock = %v, want %v", got, c.wantExemptingBlk)
+			}
+		})
 	}
 }

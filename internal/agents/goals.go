@@ -46,6 +46,7 @@ const (
 	tagReserved       = "RESERVED_FOR_HUMAN"
 	tagCondition      = "CONDITION"
 	blockAgentWaiting = "AGENT_WAITING"
+	blockUnmetNeeds   = "UNMET_NEEDS"
 
 	// toldNeeds is what agent_goal.told says of an item whose unmet need the agent was told of.
 	toldNeeds = "NEEDS"
@@ -259,7 +260,7 @@ func (s *Service) goalDropped(ctx context.Context, agentID, id uuid.UUID) {
 // keptBack: nobody but a person, or what blocks it, moves the item on.
 func keptBack(w WorkItem) bool {
 	return slices.Contains(w.Tags, tagReserved) || slices.Contains(w.Tags, tagCondition) ||
-		(w.Blocked != nil && *w.Blocked && deref(w.BlockSource) != blockAgentWaiting)
+		(w.Blocked != nil && *w.Blocked && deref(w.BlockSource) != blockAgentWaiting && deref(w.BlockSource) != blockUnmetNeeds)
 }
 
 // waitedFor: the agent has an open wait for the item, or one that names no item, which may be for any.

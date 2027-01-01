@@ -101,11 +101,14 @@ func TestAWaitForAReleaseEndsTheGoal(t *testing.T) {
 func TestWhatElseEndsTheGoal(t *testing.T) {
 	reserved := item("qits-1", "IMPLEMENTING")
 	reserved.Tags = []string{"RESERVED_FOR_HUMAN"}
+	unmetBlocked := needs("qits-1", "IMPLEMENTING", agents.Need{QualifiedID: ptr("qits-9"), Status: "DONE"})
+	unmetBlocked.Blocked, unmetBlocked.BlockSource = ptr(true), ptr("UNMET_NEEDS")
 	for name, c := range map[string]struct {
 		left []agents.WorkItem
 		ends bool
 	}{
 		"an unmet need":          {[]agents.WorkItem{needs("qits-1", "IMPLEMENTING", agents.Need{QualifiedID: ptr("qits-9"), Status: "DONE"})}, true},
+		"blocked by unmet needs": {[]agents.WorkItem{unmetBlocked}, true},
 		"a block":                {[]agents.WorkItem{blocked("qits-1", "IMPLEMENTING", "EXPLICIT")}, true},
 		"a tag":                  {[]agents.WorkItem{reserved}, true},
 		"a tag, and the rest is": {[]agents.WorkItem{reserved, item("qits-2", "VERIFIED"), item("qits-3", "REFINED")}, true},

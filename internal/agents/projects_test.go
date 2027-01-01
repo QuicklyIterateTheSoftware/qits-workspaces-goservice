@@ -223,3 +223,50 @@ func TestReassignWork(t *testing.T) {
 		t.Fatal("503 should return error")
 	}
 }
+
+func TestWorkItemDecodesUnmetNeedsAndMultiSourceBlocks(t *testing.T) {
+	body := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+
+	c := &agents.ProjectsClient{URL: srv.URL}
+	ctx := t.Context()
+
+	for _, tc := range []struct {
+		name       string
+		payload    string
+		wantSource string
+	}{
+		{
+			name:       "UNMET_NEEDS only",
+			payload:    `{"id":"w-1","qualifiedId":"qits-1","projectId":"p-1","projectSlug":"qits","status":"IMPLEMENTING","archetype":"TICKET","blocked":true,"blockSource":"UNMET_NEEDS","blockSources":["UNMET_NEEDS"],"blockReason":"Waiting on unmet needs: qits-9 at REPORTED"}`,
+			wantSource: "UNMET_NEEDS",
+		},
+		{
+			name:       "EXPLICIT combined with UNMET_NEEDS",
+			payload:    `{"id":"w-2","qualifiedId":"qits-2","projectId":"p-1","projectSlug":"qits","status":"IMPLEMENTING","archetype":"TICKET","blocked":true,"blockSource":"EXPLICIT","blockSources":["EXPLICIT","UNMET_NEEDS"],"blockReason":"waiting on review"}`,
+			wantSource: "EXPLICIT",
+		},
+		{
+			name:       "AGENT_WAITING",
+			payload:    `{"id":"w-3","qualifiedId":"qits-3","projectId":"p-1","projectSlug":"qits","status":"IMPLEMENTING","archetype":"TICKET","blocked":true,"blockSource":"AGENT_WAITING","blockSources":["AGENT_WAITING"]}`,
+			wantSource: "AGENT_WAITING",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body = tc.payload
+			w, found, err := c.WorkItem(ctx, "qits-1")
+			if err != nil || !found {
+				t.Fatalf("WorkItem: found=%v err=%v", found, err)
+			}
+			if w.Blocked == nil || !*w.Blocked {
+				t.Fatalf("Blocked = %v, want true", w.Blocked)
+			}
+			if w.BlockSource == nil || *w.BlockSource != tc.wantSource {
+				t.Fatalf("BlockSource = %v, want %q", w.BlockSource, tc.wantSource)
+			}
+		})
+	}
+}

@@ -348,6 +348,52 @@ func TestAnAgentThatBlockedItsOwnItemWithNoWaitIsNudgedToDeclareOne(t *testing.T
 	}
 }
 
+func TestUnmetNeedsBlockIsNotTreatedAsExplicitOrSelfBlock(t *testing.T) {
+	e := newEnv(t)
+	id, _ := e.placed("w-unmet-needs", "go")
+	e.setAgent(id, func(a *store.AgentWorktree) { a.EntityStatus = ptr("IMPLEMENTING") })
+	subject := *e.row(id).CommissionedTokenSubject
+
+	// UNMET_NEEDS never stamps BlockedAt, never triggers BLOCKED_NO_DESK, and never triggers SelfBlockedNudgeText.
+	if _, err := e.svc.MarkBlocked(context.Background(), "w-unmet-needs", true, ptr("UNMET_NEEDS"), &subject); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.row(id); r.BlockedAt != nil || r.AttentionCode != nil {
+		t.Fatalf("UNMET_NEEDS should not stamp BlockedAt or set attention: %+v", r)
+	}
+	e.quiet(id, time.Hour)
+	e.pass()
+	if slices.Contains(e.daemon.turns(), agents.SelfBlockedNudgeText("w-unmet-needs")) {
+		t.Fatalf("UNMET_NEEDS must not emit SelfBlockedNudgeText: %v", e.daemon.turns())
+	}
+	if p := e.payloads(agents.EventNudged); len(p) != 1 || p[0]["reason"] != agents.NudgedIdle {
+		t.Fatalf("expected ordinary idle nudge, got AgentNudged %v", p)
+	}
+	if r := e.row(id); deref(r.AttentionCode) == apigen.AttentionCodeBlockedNoDesk.String() {
+		t.Fatalf("UNMET_NEEDS must not trigger BLOCKED_NO_DESK: %+v", r)
+	}
+
+	// Moving from EXPLICIT (with BlockedAt) to UNMET_NEEDS clears BlockedAt and BLOCKED_NO_DESK.
+	if _, err := e.svc.MarkBlocked(context.Background(), "w-unmet-needs", true, ptr("EXPLICIT"), ptr("anna")); err != nil {
+		t.Fatal(err)
+	}
+	if e.row(id).BlockedAt == nil {
+		t.Fatal("EXPLICIT block did not stamp BlockedAt")
+	}
+	old := time.Now().Add(-time.Hour)
+	e.setAgent(id, func(a *store.AgentWorktree) { a.BlockedAt = &old })
+	e.svc.ReevaluateAll(context.Background())
+	if got := deref(e.row(id).AttentionCode); got != apigen.AttentionCodeBlockedNoDesk.String() {
+		t.Fatalf("EXPLICIT block attention = %q, want BLOCKED_NO_DESK", got)
+	}
+	if _, err := e.svc.MarkBlocked(context.Background(), "w-unmet-needs", true, ptr("UNMET_NEEDS"), nil); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.row(id); r.BlockedAt != nil || deref(r.AttentionCode) == apigen.AttentionCodeBlockedNoDesk.String() {
+		t.Fatalf("transitioning EXPLICIT -> UNMET_NEEDS should clear BlockedAt and BLOCKED_NO_DESK: %+v", r)
+	}
+}
+
 func TestAnIdleAgentWithNoTurnEndedReportIsRepaired(t *testing.T) {
 	e := newEnv(t)
 	id, slot := e.placed("w-stale", "go")

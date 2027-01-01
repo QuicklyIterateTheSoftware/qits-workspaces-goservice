@@ -239,6 +239,8 @@ func TestTheGoalsText(t *testing.T) {
 func TestWhatBringsAGoal(t *testing.T) {
 	reserved, condition, feature := item("qits-1", "READY_FOR_DEV"), item("qits-1", "READY_FOR_DEV"), item("qits-1", "READY_FOR_DEV")
 	reserved.Tags, condition.Tags, feature.Archetype = []string{"RESERVED_FOR_HUMAN"}, []string{"CONDITION"}, "FEATURE"
+	unmetBlocked := needs("qits-1", "VERIFYING", agents.Need{QualifiedID: ptr("qits-9"), Status: "DONE"})
+	unmetBlocked.Blocked, unmetBlocked.BlockSource = ptr(true), ptr("UNMET_NEEDS")
 	for name, c := range map[string]struct {
 		item agents.WorkItem
 		goal bool
@@ -247,11 +249,12 @@ func TestWhatBringsAGoal(t *testing.T) {
 		"ready": {item("qits-1", "READY_FOR_DEV"), true}, "implementing": {item("qits-1", "IMPLEMENTING"), true},
 		"implemented": {item("qits-1", "IMPLEMENTED"), true}, "verifying": {item("qits-1", "VERIFYING"), true},
 		"verified": {item("qits-1", "VERIFIED"), false}, "dropped": {item("qits-1", "DROPPED"), false},
-		"an agent that waits": {blocked("qits-1", "VERIFYING", "AGENT_WAITING"), true},
-		"a block":             {blocked("qits-1", "VERIFYING", "EXPLICIT"), false},
-		"a met need":          {needs("qits-1", "VERIFYING", agents.Need{QualifiedID: ptr("qits-9"), Status: "DONE", Met: true}), true},
-		"an unmet need":       {needs("qits-1", "VERIFYING", agents.Need{QualifiedID: ptr("qits-9"), Status: "DONE"}), false},
-		"reserved":            {reserved, false}, "a condition": {condition, false}, "a feature": {feature, false},
+		"an agent that waits":    {blocked("qits-1", "VERIFYING", "AGENT_WAITING"), true},
+		"a block":                {blocked("qits-1", "VERIFYING", "EXPLICIT"), false},
+		"a met need":             {needs("qits-1", "VERIFYING", agents.Need{QualifiedID: ptr("qits-9"), Status: "DONE", Met: true}), true},
+		"an unmet need":          {needs("qits-1", "VERIFYING", agents.Need{QualifiedID: ptr("qits-9"), Status: "DONE"}), false},
+		"blocked by unmet needs": {unmetBlocked, false},
+		"reserved":               {reserved, false}, "a condition": {condition, false}, "a feature": {feature, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := newGoals(t)
@@ -417,6 +420,31 @@ func TestAnUnmetNeedIsNamedOnce(t *testing.T) {
 	g.again()
 	named(2)
 	g.want(3)
+}
+
+// An item blocked solely by UNMET_NEEDS still emits needsNote, while EXPLICIT (even with unmet needs) suppresses it.
+func TestUnmetNeedsBlockSourceEmitsNeedsNote(t *testing.T) {
+	t.Run("UNMET_NEEDS emits needsNote", func(t *testing.T) {
+		g := newGoals(t)
+		w := needs("qits-1", "READY_FOR_DEV", agents.Need{QualifiedID: ptr("qits-7"), Status: "VERIFIED"})
+		w.Blocked, w.BlockSource = ptr(true), ptr("UNMET_NEEDS")
+		g.has(w)
+		g.want(0)
+		if said := g.h.said(); len(said) != 1 || !strings.Contains(said[0], "What these items need is not met yet: qits-1 (needs qits-7 at VERIFIED)") {
+			t.Fatalf("said %q", said)
+		}
+	})
+
+	t.Run("EXPLICIT with unmet needs suppresses needsNote", func(t *testing.T) {
+		g := newGoals(t)
+		w := needs("qits-1", "READY_FOR_DEV", agents.Need{QualifiedID: ptr("qits-7"), Status: "VERIFIED"})
+		w.Blocked, w.BlockSource = ptr(true), ptr("EXPLICIT")
+		g.has(w)
+		g.want(0)
+		if said := g.h.said(); len(said) != 0 {
+			t.Fatalf("explicitly blocked item should not emit needsNote, said %q", said)
+		}
+	})
 }
 
 // Many needs stay below the length a harness takes.
