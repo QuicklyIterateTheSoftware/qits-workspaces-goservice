@@ -5427,6 +5427,104 @@
           }
         }
       ]
+    },
+    {
+      "name": "a workspace slot whose daemon holds an agent image",
+      "slug": "a-workspace-slot-whose-daemon-holds-an-agent-image",
+      "params": {
+        "project": "contract-qits",
+        "repository": "invoices",
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "imageId": "00000000-0000-4000-8000-000000000101.png"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "putAgentImageHtml",
+          "method": "PUT",
+          "path": "/workspaces/agent/{agentId}/images/{imageId}/html",
+          "body": {
+            "html": "<div>Original</div>",
+            "width": 120,
+            "height": 44,
+            "backdropColor": "#ffffff",
+            "colorScheme": "light"
+          },
+          "status": 200,
+          "file": "a-workspace-slot-whose-daemon-holds-an-agent-image/putAgentImageHtml.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [
+              "$.id",
+              "$.htmlPath"
+            ],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "createAgentImagePitch",
+          "method": "POST",
+          "path": "/workspaces/agent/{agentId}/images/{imageId}/pitches",
+          "body": {
+            "html": "<div>Proposed</div>",
+            "note": "Tighter spacing"
+          },
+          "status": 201,
+          "file": "a-workspace-slot-whose-daemon-holds-an-agent-image/createAgentImagePitch.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.createdAt"
+            ],
+            "strings": [
+              "$.imagePath",
+              "$.htmlPath"
+            ],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a workspace slot whose daemon holds a pitched agent image",
+      "slug": "a-workspace-slot-whose-daemon-holds-a-pitched-agent-image",
+      "params": {
+        "project": "contract-qits",
+        "repository": "invoices",
+        "agentId": "00000000-0000-4000-8000-0000000000a1",
+        "imageId": "00000000-0000-4000-8000-000000000101.png"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listAgentImages",
+          "method": "GET",
+          "path": "/workspaces/agent/{agentId}/images",
+          "status": 200,
+          "file": "a-workspace-slot-whose-daemon-holds-a-pitched-agent-image/listAgentImages.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.images[*].createdAt",
+              "$.images[*].latestPitchAt",
+              "$.images[*].pitches[*].createdAt"
+            ],
+            "strings": [
+              "$.images[*].id",
+              "$.images[*].filename",
+              "$.images[*].path",
+              "$.images[*].htmlPath",
+              "$.images[*].pitches[*].imagePath",
+              "$.images[*].pitches[*].htmlPath"
+            ],
+            "numbers": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
     }
   ],
   "scenarios": [

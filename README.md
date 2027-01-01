@@ -253,11 +253,14 @@ Who reaches what, beyond the roles:
 - **Container proxy**: `qits:system`, `qits:admin` and `qits:admin-agent` any workspace; an agent
   the workspace bound to its subject, or the one its live agent runs in.
 - **Agent proxy**: an agent only itself; the desk (`qits:desk`, `qits:desk-admin`) only GET, and no
-  WebSocket. `POST …/images` (a person pastes an image into the terminal, qits-5041) is for those who
-  may open the terminal; `GET …/images` and `GET …/images/<id>` (qits-6094) also admit the desk on
-  platform agents, while ad-hoc agents stay limited to their leader, the platform and themselves. The
-  daemon checks the image: at most 20 MB, a PNG or a JPEG. An older daemon answers it 404 with the
-  message `No such endpoint` (or 405 on GET); a missing agent is another message or has a `code`.
+  WebSocket. `POST …/images` (a person pastes an image into the terminal, qits-5041), `PUT …/images/<id>/html`
+  and `POST …/images/<id>/pitches` (capture HTML and versioned pitches, qits-6095) are for those who
+  may open the terminal; `GET …/images`, `GET …/images/<id>` (qits-6094), `GET …/images/<id>/html`,
+  and `GET …/images/<id>/pitches/<version>/(image|html)` (qits-6095) also admit the desk on platform
+  agents, while ad-hoc agents stay limited to their leader, the platform and themselves. The daemon
+  checks images and scriptless HTML; raw HTML responses always carry `Content-Security-Policy: sandbox; default-src 'none'`.
+  An older daemon answers 404 with the message `No such endpoint` (or 405 on GET); a missing agent is
+  another message or has a `code`.
 - **No Origin check** on the control socket or the tunnel, as in Java. The daemon sends Origin
   `https://<the host it dialled>`, and behind the edge Host was the service's own address, so the
   check refused every daemon (qits-3342).

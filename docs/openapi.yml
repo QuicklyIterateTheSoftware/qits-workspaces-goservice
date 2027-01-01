@@ -1087,6 +1087,157 @@ components:
           type: string
           pattern: "^/[A-Za-z0-9/._-]+$"
           description: The image's absolute path in the agent's container.
+        hasHtml:
+          type: boolean
+          description: True when redacted scriptless capture HTML is stored alongside the image.
+        htmlPath:
+          type: string
+          pattern: "^/[A-Za-z0-9/._-]+$"
+          description: Container path of the stored capture HTML when present.
+        cssWidth:
+          type: integer
+          format: int32
+          description: Captured element CSS width in pixels from metadata, when present.
+        cssHeight:
+          type: integer
+          format: int32
+          description: Captured element CSS height in pixels from metadata, when present.
+        backdropColor:
+          type: string
+          description: Resolved ancestor backdrop CSS color from capture metadata, when present.
+        colorScheme:
+          type: string
+          enum:
+          - light
+          - dark
+          description: Resolved color scheme (`light` or `dark`) from capture metadata, when present.
+        pitches:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentImagePitchEntry"
+          description: Versioned pitches submitted for this capture, ordered oldest to newest (`v1..vN`).
+        latestPitchVersion:
+          type: integer
+          format: int32
+          description: Version number of the newest pitch when at least one pitch exists.
+        latestPitchAt:
+          type: string
+          format: date-time
+          description: Creation timestamp (UTC RFC3339) of the newest pitch when at least one pitch exists.
+    AgentImageHtmlPut:
+      type: object
+      required: [html]
+      properties:
+        html:
+          type: string
+          description: Redacted, scriptless frozen capture HTML (UTF-8, at most 4 MiB).
+        width:
+          type: integer
+          format: int32
+          description: Optional captured CSS width in pixels.
+        height:
+          type: integer
+          format: int32
+          description: Optional captured CSS height in pixels.
+        backdropColor:
+          type: string
+          description: Optional resolved ancestor backdrop CSS color.
+        colorScheme:
+          type: string
+          enum:
+          - light
+          - dark
+          description: Optional resolved color scheme (`light` or `dark`).
+    AgentImageHtmlStored:
+      type: object
+      required: [id, htmlPath, htmlBytes]
+      properties:
+        id:
+          type: string
+          pattern: "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.(png|jpg)$"
+          description: Capture image identifier (`<uuidv7>.png` or `<uuidv7>.jpg`).
+        htmlPath:
+          type: string
+          pattern: "^/[A-Za-z0-9/._-]+$"
+          description: Absolute container path of the stored capture HTML file.
+        htmlBytes:
+          type: integer
+          format: int64
+          description: Byte length of the stored capture HTML.
+    AgentImagePitchCreate:
+      type: object
+      description: |
+        Request to add a versioned pitch revision. At least one of `html` or `imageBase64` is
+        required.
+      properties:
+        html:
+          type: string
+          description: Scriptless HTML document or fragment (UTF-8, at most 4 MiB).
+        imageBase64:
+          type: string
+          description: Optional base64-encoded PNG image (at most 20 MB decoded).
+        note:
+          type: string
+          description: Optional human-readable pitch note (trimmed, capped at 500 characters).
+        width:
+          type: integer
+          format: int32
+          description: Optional rasterization viewport width in CSS pixels (clamped to 16..2048).
+        height:
+          type: integer
+          format: int32
+          description: Optional rasterization viewport height in CSS pixels (clamped to 16..2048).
+        backdropColor:
+          type: string
+          description: Optional CSS backdrop color override for rasterization.
+        colorScheme:
+          type: string
+          enum:
+          - light
+          - dark
+          description: Optional color scheme override (`light` or `dark`).
+    AgentImagePitchEntry:
+      type: object
+      required: [version, hasHtml, imageSize, createdAt, imagePath]
+      properties:
+        version:
+          type: integer
+          format: int32
+          description: 1-based monotonic version number (`1..50`).
+        note:
+          type: string
+          description: Optional trimmed pitch note (at most 500 characters).
+        hasHtml:
+          type: boolean
+          description: True when scriptless HTML was stored for this pitch version.
+        width:
+          type: integer
+          format: int32
+          description: Rendered PNG width in pixels, when decodable.
+        height:
+          type: integer
+          format: int32
+          description: Rendered PNG height in pixels, when decodable.
+        imageSize:
+          type: integer
+          format: int64
+          description: Stored PNG size in bytes.
+        htmlBytes:
+          type: integer
+          format: int64
+          description: Stored HTML size in bytes, present when `hasHtml` is true.
+        createdAt:
+          type: string
+          format: date-time
+          description: Pitch creation timestamp in UTC (RFC3339).
+        imagePath:
+          type: string
+          pattern: "^/[A-Za-z0-9/._-]+$"
+          description: Absolute container path of the stored pitch PNG (`v<N>.png`).
+        htmlPath:
+          type: string
+          pattern: "^/[A-Za-z0-9/._-]+$"
+          description: Absolute container path of the stored pitch HTML (`v<N>.html`), when `hasHtml` is true.
     AgentImageList:
       type: object
       required: [images]
@@ -9086,6 +9237,466 @@ paths:
         - qits:system
         - qits:desk
         - qits:agent
+  /workspaces/agent/{agentId}/images/{imageId}/html:
+    put:
+      summary: Store redacted scriptless capture HTML for an agent image
+      description: |
+        The daemon of the agent's slot validates and stores redacted scriptless capture HTML and
+        optional viewport/theme metadata alongside an existing capture image (qits-6095). Whoever
+        may open the agent's terminal may call it; the desk is refused.
+      operationId: putAgentImageHtml
+      x-qits-in-subtree: "the agent proxy hands it on to the workspace's daemon"
+      parameters:
+      - name: agentId
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: imageId
+        description: "The image's filename identifier (`<uuidv7>.(png|jpg)`)."
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.(png|jpg)$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentImageHtmlPut"
+      responses:
+        "200":
+          description: The capture HTML is stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentImageHtmlStored"
+        "400":
+          description: Invalid JSON, invalid metadata, or disallowed/oversized HTML.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:agent` caller that is not this agent, the desk, or for an ad-hoc agent anyone
+            but its leader, the platform and the agent itself.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such agent, no such image, the daemon has not started the agent, or the daemon is
+            older than this operation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "405":
+          description: Method not allowed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: The agent waits for a slot; it has no daemon to ask.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: The request body is too large.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: The container cannot be reached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: The daemon is not connected, or its coding agents are not ready yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Proxy
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:system
+        - qits:agent
+    get:
+      summary: Read stored capture HTML for an agent image
+      description: |
+        The daemon of the agent's slot streams the stored capture HTML (`text/html; charset=utf-8`)
+        with `Content-Security-Policy: sandbox; default-src 'none'`, `Cache-Control: private, no-store`,
+        and `X-Content-Type-Options: nosniff`.
+      operationId: getAgentImageHtml
+      x-qits-in-subtree: "the agent proxy hands it on to the workspace's daemon"
+      x-qits-raw: "capture HTML"
+      parameters:
+      - name: agentId
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: imageId
+        description: "The image's filename identifier (`<uuidv7>.(png|jpg)`)."
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.(png|jpg)$"
+      responses:
+        "200":
+          description: The stored capture HTML document.
+          content:
+            text/html: {}
+        "403":
+          description: A `qits:agent` caller that is not this agent, or for an ad-hoc agent anyone but its
+            leader, the platform and the agent itself.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such agent, no such image or capture HTML, the daemon has not started the agent, or
+            the daemon is older than this operation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "405":
+          description: Method not allowed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: The agent waits for a slot; it has no daemon to ask.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: The container cannot be reached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: The daemon is not connected, or its coding agents are not ready yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Proxy
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+        - qits:agent
+  /workspaces/agent/{agentId}/images/{imageId}/pitches:
+    post:
+      summary: Submit a versioned pitch revision for an agent image
+      description: |
+        The daemon of the agent's slot validates scriptless HTML (rasterizing it to PNG when
+        `imageBase64` is omitted) and persists version `v<N>` under the capture image's pitch store
+        (capped at 50 pitches per image; qits-6095). Whoever may open the agent's terminal may call
+        it; the desk is refused.
+      operationId: createAgentImagePitch
+      x-qits-in-subtree: "the agent proxy hands it on to the workspace's daemon"
+      parameters:
+      - name: agentId
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: imageId
+        description: "The image's filename identifier (`<uuidv7>.(png|jpg)`)."
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.(png|jpg)$"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentImagePitchCreate"
+      responses:
+        "201":
+          description: The versioned pitch is stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentImagePitchEntry"
+        "400":
+          description: Invalid JSON, missing html/imageBase64, invalid PNG, invalid metadata, or disallowed HTML.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "403":
+          description: A `qits:agent` caller that is not this agent, the desk, or for an ad-hoc agent anyone
+            but its leader, the platform and the agent itself.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such agent, no such image, the daemon has not started the agent, or the daemon is
+            older than this operation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "405":
+          description: Method not allowed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: The agent waits for a slot, or the capture already reached the 50-pitch limit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: The request body or decoded PNG is too large.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "500":
+          description: Pitch rasterization or storage failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: The container cannot be reached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: The daemon is not connected, or its coding agents are not ready yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Proxy
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:system
+        - qits:agent
+  /workspaces/agent/{agentId}/images/{imageId}/pitches/{version}/image:
+    get:
+      summary: Read the rendered PNG image of one pitch version
+      description: |
+        The daemon of the agent's slot streams the stored PNG bytes of pitch `version` (positive
+        integer or `latest`) with `Content-Type: image/png`, `Cache-Control: private, no-store`, and
+        `X-Content-Type-Options: nosniff`.
+      operationId: getAgentImagePitchImage
+      x-qits-in-subtree: "the agent proxy hands it on to the workspace's daemon"
+      x-qits-raw: "a pitch PNG image"
+      parameters:
+      - name: agentId
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: imageId
+        description: "The image's filename identifier (`<uuidv7>.(png|jpg)`)."
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.(png|jpg)$"
+      - name: version
+        description: "Pitch version number (1-based positive integer) or `latest`."
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: "^(latest|[1-9][0-9]*)$"
+      responses:
+        "200":
+          description: The pitch PNG bytes.
+          content:
+            image/png: {}
+        "403":
+          description: A `qits:agent` caller that is not this agent, or for an ad-hoc agent anyone but its
+            leader, the platform and the agent itself.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such agent, no such image or pitch, the daemon has not started the agent, or the
+            daemon is older than this operation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "405":
+          description: Method not allowed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: The agent waits for a slot; it has no daemon to ask.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: The container cannot be reached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: The daemon is not connected, or its coding agents are not ready yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Proxy
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+        - qits:agent
+  /workspaces/agent/{agentId}/images/{imageId}/pitches/{version}/html:
+    get:
+      summary: Read the scriptless HTML source of one pitch version
+      description: |
+        The daemon of the agent's slot streams the stored pitch HTML (`text/html; charset=utf-8`)
+        for `version` (positive integer or `latest`) with
+        `Content-Security-Policy: sandbox; default-src 'none'`, `Cache-Control: private, no-store`,
+        and `X-Content-Type-Options: nosniff`. Returns `404` for PNG-only pitches.
+      operationId: getAgentImagePitchHtml
+      x-qits-in-subtree: "the agent proxy hands it on to the workspace's daemon"
+      x-qits-raw: "pitch HTML"
+      parameters:
+      - name: agentId
+        description: "The agent: a work item (qits-123), or the agent's own id, as `qits agents list` shows
+          it. A work item means the one ACTIVE agent that was dispatched on it, else the one it is assigned
+          to; none is HTTP 404."
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: imageId
+        description: "The image's filename identifier (`<uuidv7>.(png|jpg)`)."
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\.(png|jpg)$"
+      - name: version
+        description: "Pitch version number (1-based positive integer) or `latest`."
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: "^(latest|[1-9][0-9]*)$"
+      responses:
+        "200":
+          description: The pitch HTML document.
+          content:
+            text/html: {}
+        "403":
+          description: A `qits:agent` caller that is not this agent, or for an ad-hoc agent anyone but its
+            leader, the platform and the agent itself.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: No such agent, no such image, pitch or pitch HTML, the daemon has not started the agent,
+            or the daemon is older than this operation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "405":
+          description: Method not allowed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: The agent waits for a slot; it has no daemon to ask.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: The container cannot be reached.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: The daemon is not connected, or its coding agents are not ready yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+      tags:
+      - Agent Proxy
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:system
+        - qits:desk
+        - qits:agent
   /workspaces/agent/{agentId}/files:
     get:
       summary: The agent's worktree
@@ -10500,6 +11111,10 @@ x-qits-subtrees:
       - SecurityScheme: [qits:admin, qits:admin-agent, qits:desk-admin, qits:system, qits:desk, qits:agent]
     post:
       operationId: writeAgentDaemon
+      security:
+      - SecurityScheme: [qits:admin, qits:admin-agent, qits:system, qits:agent]
+    put:
+      operationId: putAgentDaemon
       security:
       - SecurityScheme: [qits:admin, qits:admin-agent, qits:system, qits:agent]
 info:

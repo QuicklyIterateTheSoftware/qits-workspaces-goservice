@@ -121,10 +121,16 @@ func TestRoles(t *testing.T) {
 		},
 		Exceptions: map[string]string{
 			// The route admits the desk for its reads; the handler refuses the rest, once it found the agent.
-			"writeAgentDaemon qits:desk":       "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
-			"writeAgentDaemon qits:desk-admin": "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
-			"uploadAgentImage qits:desk":       "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
-			"uploadAgentImage qits:desk-admin": "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
+			"writeAgentDaemon qits:desk":            "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
+			"writeAgentDaemon qits:desk-admin":      "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
+			"putAgentDaemon qits:desk":              "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
+			"putAgentDaemon qits:desk-admin":        "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
+			"uploadAgentImage qits:desk":            "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
+			"uploadAgentImage qits:desk-admin":      "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
+			"putAgentImageHtml qits:desk":           "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
+			"putAgentImageHtml qits:desk-admin":     "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
+			"createAgentImagePitch qits:desk":       "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
+			"createAgentImagePitch qits:desk-admin": "the agent proxy refuses a desk's write itself, after the 404 of an unknown agent",
 			// A person holds an ad-hoc lease; a token with the agent role alone is an agent's.
 			"claimAdhocLease qits:agent":        "only the lease's holder claims it, with their own sign-in",
 			"reportAdhocLease qits:agent":       "only the lease's holder reports on it, with their own sign-in",

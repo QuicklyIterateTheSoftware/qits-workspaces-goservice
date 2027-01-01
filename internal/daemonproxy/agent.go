@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -19,23 +21,63 @@ import (
 // AgentPrefix is the agent proxy's path: /workspaces/agent/<agent id>/….
 const AgentPrefix = "/workspaces/agent/"
 
+// Request body caps matching qits-workspace-godaemon's capture HTML and pitch endpoints (qits-6095).
+const (
+	maxImageHTMLBodyBytes  int64 = 6*(4<<20) + (64 << 10)
+	maxImagePitchBodyBytes int64 = 32 << 20
+)
+
+var (
+	agentImageIDPattern = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(png|jpg)$`)
+	pitchVersionPattern = regexp.MustCompile(`^[1-9][0-9]*$`)
+)
+
 // kind is what a sub-path of the agent proxy asks for.
 type kind int
 
 const (
-	kindTerminal kind = iota // WS terminal: the running command's terminal
-	kindTUI                  // WS tui: per-viewer qits agents open --web <agentId> in a server PTY
-	kindChat                 // WS chat: the running command's chat
-	kindAudio                // WS audio: the running agent's local audio bridge
-	kindLog                  // log: any command's log, on a live workspace
-	kindWorktree             // files[/…], detection, component-map: the agent's worktree
-	kindRefine               // prompt-refinements: the container's harness rewrites a draft
-	kindImage                // GET, POST images: list or paste an image for the agent
-	kindImageItem            // GET images/<id>: read one stored image of the agent
+	kindTerminal        kind = iota // WS terminal: the running command's terminal
+	kindTUI                         // WS tui: per-viewer qits agents open --web <agentId> in a server PTY
+	kindChat                        // WS chat: the running command's chat
+	kindAudio                       // WS audio: the running agent's local audio bridge
+	kindLog                         // log: any command's log, on a live workspace
+	kindWorktree                    // files[/…], detection, component-map: the agent's worktree
+	kindRefine                      // prompt-refinements: the container's harness rewrites a draft
+	kindImage                       // GET, POST images: list or paste an image for the agent
+	kindImageItem                   // GET images/<id>: read one stored image of the agent
+	kindImageHTML                   // GET, PUT images/<id>/html: read or store capture HTML for an image
+	kindImagePitches                // POST images/<id>/pitches: create a versioned pitch for an image
+	kindImagePitchImage             // GET images/<id>/pitches/<version>/image: read pitch PNG bytes
+	kindImagePitchHTML              // GET images/<id>/pitches/<version>/html: read pitch HTML bytes
 )
 
-func (k kind) webSocket() bool    { return k == kindTerminal || k == kindTUI || k == kindChat || k == kindAudio }
-func (k kind) needsRunning() bool { return k == kindTerminal || k == kindTUI || k == kindChat || k == kindAudio }
+func (k kind) webSocket() bool {
+	return k == kindTerminal || k == kindTUI || k == kindChat || k == kindAudio
+}
+
+func (k kind) needsRunning() bool {
+	return k == kindTerminal || k == kindTUI || k == kindChat || k == kindAudio
+}
+
+func (k kind) isImageRoute() bool {
+	return k == kindImage || k == kindImageItem || k == kindImageHTML ||
+		k == kindImagePitches || k == kindImagePitchImage || k == kindImagePitchHTML
+}
+
+func validImageID(id string) bool {
+	return agentImageIDPattern.MatchString(id)
+}
+
+func validPitchVersion(v string) bool {
+	if v == "latest" {
+		return true
+	}
+	if !pitchVersionPattern.MatchString(v) {
+		return false
+	}
+	n, err := strconv.Atoi(v)
+	return err == nil && n > 0
+}
 
 // targetOf is the route a sub-path names, or false. The WebSocket routes are upgrades only, the
 // others never.
@@ -61,10 +103,30 @@ func targetOf(rest string, upgrade bool) (kind, bool) {
 	if !upgrade && strings.HasPrefix(rest, "files/") && cleanSegments(rest) {
 		return kindWorktree, true
 	}
-	if !upgrade && strings.HasPrefix(rest, "images/") {
-		id := strings.TrimPrefix(rest, "images/")
-		if !strings.Contains(id, "/") && cleanSegments(rest) {
+	if !upgrade && strings.HasPrefix(rest, "images/") && cleanSegments(rest) {
+		parts := strings.Split(strings.TrimPrefix(rest, "images/"), "/")
+		if len(parts) == 0 || !validImageID(parts[0]) {
+			return 0, false
+		}
+		switch len(parts) {
+		case 1:
 			return kindImageItem, true
+		case 2:
+			switch parts[1] {
+			case "html":
+				return kindImageHTML, true
+			case "pitches":
+				return kindImagePitches, true
+			}
+		case 4:
+			if parts[1] == "pitches" && validPitchVersion(parts[2]) {
+				switch parts[3] {
+				case "image":
+					return kindImagePitchImage, true
+				case "html":
+					return kindImagePitchHTML, true
+				}
+			}
 		}
 	}
 	return 0, false
@@ -91,8 +153,9 @@ func cleanSegments(escaped string) bool {
 //   - log: commands/<command>/log, any command of the agent
 //   - files[/…], detection, component-map: agent-worktrees/<agent>/…
 //   - prompt-refinements: prompt-refinements
-//   - GET, POST images; GET images/<id>: agent-worktrees/<agent>/images[/<id>]
-//     (POST for those who may open the terminal; GET also for the desk on platform agents)
+//   - GET, POST images; GET images/<id>; GET, PUT images/<id>/html; POST images/<id>/pitches;
+//     GET images/<id>/pitches/<version>/(image|html): agent-worktrees/<agent>/images[…]
+//     (writes for those who may open the terminal; GET also for the desk on platform agents)
 //
 // qits:system, qits:admin and qits:admin-agent reach every agent. A qits:agent caller reaches its
 // own agent (its subject is the agent's token subject). qits:desk and qits:desk-admin read the
@@ -113,15 +176,31 @@ func (p *Proxies) Agent() http.Handler {
 			respond(w, http.StatusNotFound, msgNoRoute)
 			return
 		}
-		if k == kindImage && r.Method != http.MethodGet && r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodGet+", "+http.MethodPost)
-			respond(w, http.StatusMethodNotAllowed, msgMethod)
-			return
-		}
-		if k == kindImageItem && r.Method != http.MethodGet {
-			w.Header().Set("Allow", http.MethodGet)
-			respond(w, http.StatusMethodNotAllowed, msgMethod)
-			return
+		switch k {
+		case kindImage:
+			if r.Method != http.MethodGet && r.Method != http.MethodPost {
+				w.Header().Set("Allow", http.MethodGet+", "+http.MethodPost)
+				respond(w, http.StatusMethodNotAllowed, msgMethod)
+				return
+			}
+		case kindImageItem, kindImagePitchImage, kindImagePitchHTML:
+			if r.Method != http.MethodGet {
+				w.Header().Set("Allow", http.MethodGet)
+				respond(w, http.StatusMethodNotAllowed, msgMethod)
+				return
+			}
+		case kindImageHTML:
+			if r.Method != http.MethodGet && r.Method != http.MethodPut {
+				w.Header().Set("Allow", http.MethodGet+", "+http.MethodPut)
+				respond(w, http.StatusMethodNotAllowed, msgMethod)
+				return
+			}
+		case kindImagePitches:
+			if r.Method != http.MethodPost {
+				w.Header().Set("Allow", http.MethodPost)
+				respond(w, http.StatusMethodNotAllowed, msgMethod)
+				return
+			}
 		}
 		claims := auth.ClaimsFrom(r.Context())
 		if claims == nil {
@@ -191,7 +270,7 @@ func (p *Proxies) place(w http.ResponseWriter, r *http.Request, agent store.Agen
 		return
 	}
 	if (k.needsRunning() && !running) ||
-		(k != kindWorktree && k != kindImage && k != kindImageItem && k != kindRefine && agent.CommandID == nil) {
+		(k != kindWorktree && !k.isImageRoute() && k != kindRefine && agent.CommandID == nil) {
 		notRunning(w, agent)
 		return
 	}
@@ -205,6 +284,7 @@ func (p *Proxies) place(w http.ResponseWriter, r *http.Request, agent store.Agen
 		command = url.PathEscape(*agent.CommandID)
 	}
 	var path string
+	var opts forwardOptions
 	switch k {
 	case kindTerminal:
 		path = base + "terminal/commands/" + command
@@ -216,6 +296,22 @@ func (p *Proxies) place(w http.ResponseWriter, r *http.Request, agent store.Agen
 		path = base + "commands/" + command + "/log"
 	case kindWorktree, kindImage, kindImageItem:
 		path = base + "agent-worktrees/" + agent.ID.String() + "/" + sub
+	case kindImageHTML:
+		path = base + "agent-worktrees/" + agent.ID.String() + "/" + sub
+		if r.Method == http.MethodPut {
+			opts.maxBodyBytes = maxImageHTMLBodyBytes
+		} else if r.Method == http.MethodGet {
+			opts.sandboxHTML = true
+		}
+	case kindImagePitches:
+		path = base + "agent-worktrees/" + agent.ID.String() + "/" + sub
+		opts.maxBodyBytes = maxImagePitchBodyBytes
+	case kindImagePitchImage:
+		path = base + "agent-worktrees/" + agent.ID.String() + "/" + sub
+		opts.nosniffAsset = true
+	case kindImagePitchHTML:
+		path = base + "agent-worktrees/" + agent.ID.String() + "/" + sub
+		opts.sandboxHTML = true
 	case kindRefine:
 		path = base + "prompt-refinements"
 	}
@@ -224,7 +320,7 @@ func (p *Proxies) place(w http.ResponseWriter, r *http.Request, agent store.Agen
 		respond(w, http.StatusNotFound, msgNoRoute)
 		return
 	}
-	p.forwardMapped(w, r, *agent.WorkspaceID, agent.Kind == apigen.AgentKindAdhoc.String(), unescaped, path)
+	p.forwardMapped(w, r, *agent.WorkspaceID, agent.Kind == apigen.AgentKindAdhoc.String(), unescaped, path, opts)
 }
 
 func notRunning(w http.ResponseWriter, agent store.AgentWorktree) {

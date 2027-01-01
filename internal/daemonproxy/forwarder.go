@@ -10,11 +10,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
@@ -39,6 +41,7 @@ const (
 	msgMethod        = "Method not allowed"
 	msgWaiting       = "The agent is waiting for a workspace"
 	msgAgentLookup   = "Agent lookup failed."
+	msgBodyTooLarge  = "Request body is too large"
 )
 
 // Roles that reach any workspace and any agent, whatever else they hold. Never the desk.
@@ -76,21 +79,67 @@ func respond(w http.ResponseWriter, status int, msg string) {
 	app.JSON(w, status, app.Problem{Message: msg})
 }
 
+// forwardOptions tunes body limits and response hardening for mapped proxy routes.
+type forwardOptions struct {
+	maxBodyBytes int64
+	sandboxHTML  bool
+	nosniffAsset bool
+}
+
+// limitedBody enforces a streaming byte cap on a proxied request body and records when it trips.
+type limitedBody struct {
+	rc       io.ReadCloser
+	limit    int64
+	read     int64
+	exceeded atomic.Bool
+}
+
+func (b *limitedBody) Read(p []byte) (int, error) {
+	if b.exceeded.Load() {
+		return 0, &http.MaxBytesError{Limit: b.limit}
+	}
+	rem := b.limit - b.read
+	if int64(len(p)) > rem+1 {
+		p = p[:rem+1]
+	}
+	n, err := b.rc.Read(p)
+	b.read += int64(n)
+	if b.read > b.limit {
+		b.exceeded.Store(true)
+		return 0, &http.MaxBytesError{Limit: b.limit}
+	}
+	return n, err
+}
+
+func (b *limitedBody) Close() error { return b.rc.Close() }
+
 // forward carries r verbatim to the workspace's daemon.
 func (p *Proxies) forward(w http.ResponseWriter, r *http.Request, workspaceID int64, adhoc bool) {
-	p.forwardTo(w, r, workspaceID, adhoc, nil)
+	p.forwardTo(w, r, workspaceID, adhoc, nil, forwardOptions{})
 }
 
 // forwardMapped carries r to the daemon path a route mapped it to (path unescaped and escaped),
 // with the inbound query.
-func (p *Proxies) forwardMapped(w http.ResponseWriter, r *http.Request, workspaceID int64, adhoc bool, path, rawPath string) {
-	p.forwardTo(w, r, workspaceID, adhoc, &url.URL{Path: path, RawPath: rawPath, RawQuery: r.URL.RawQuery})
+func (p *Proxies) forwardMapped(w http.ResponseWriter, r *http.Request, workspaceID int64, adhoc bool, path, rawPath string, opts forwardOptions) {
+	p.forwardTo(w, r, workspaceID, adhoc, &url.URL{Path: path, RawPath: rawPath, RawQuery: r.URL.RawQuery}, opts)
 }
 
 // forwardTo carries r to the workspace's daemon, at target's path and query when set, or
 // answers why it cannot (DaemonForwarder.resolve and route). With no tunnel the row says which
 // absence it is: no ACTIVE workspace is 404, otherwise 503.
-func (p *Proxies) forwardTo(w http.ResponseWriter, r *http.Request, workspaceID int64, adhoc bool, target *url.URL) {
+func (p *Proxies) forwardTo(w http.ResponseWriter, r *http.Request, workspaceID int64, adhoc bool, target *url.URL, opts forwardOptions) {
+	var bodyLimit *limitedBody
+	if opts.maxBodyBytes > 0 {
+		if r.ContentLength > opts.maxBodyBytes {
+			respond(w, http.StatusRequestEntityTooLarge, msgBodyTooLarge)
+			return
+		}
+		if r.Body != nil {
+			bodyLimit = &limitedBody{rc: r.Body, limit: opts.maxBodyBytes}
+			r = r.Clone(r.Context())
+			r.Body = bodyLimit
+		}
+	}
 	transport, err := p.host.Tunnels.Transport(r.Context(), workspaceID)
 	if err != nil {
 		_, err := p.queries.FindActiveWorkspace(r.Context(), workspaceID)
@@ -127,6 +176,20 @@ func (p *Proxies) forwardTo(w http.ResponseWriter, r *http.Request, workspaceID 
 			if adhoc {
 				withoutCookies(res.Header)
 			}
+			if res.StatusCode == http.StatusOK {
+				if opts.sandboxHTML {
+					res.Header.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+					res.Header.Set("X-Content-Type-Options", "nosniff")
+					if res.Header.Get("Cache-Control") == "" {
+						res.Header.Set("Cache-Control", "private, no-store")
+					}
+				} else if opts.nosniffAsset {
+					res.Header.Set("X-Content-Type-Options", "nosniff")
+					if res.Header.Get("Cache-Control") == "" {
+						res.Header.Set("Cache-Control", "private, no-store")
+					}
+				}
+			}
 			return nil
 		},
 		// Streams (a command's log, a terminal) are written as they come. An upgrade is spliced
@@ -135,6 +198,11 @@ func (p *Proxies) forwardTo(w http.ResponseWriter, r *http.Request, workspaceID 
 		// TestContainerASlowTLSReaderHoldsABound).
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			var maxErr *http.MaxBytesError
+			if (bodyLimit != nil && bodyLimit.exceeded.Load()) || errors.As(err, &maxErr) {
+				respond(w, http.StatusRequestEntityTooLarge, msgBodyTooLarge)
+				return
+			}
 			if errors.Is(err, context.Canceled) {
 				return
 			}

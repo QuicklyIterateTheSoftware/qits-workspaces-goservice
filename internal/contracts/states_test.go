@@ -325,6 +325,14 @@ var stateSetups = map[string]stateSetup{
 	"a-workspace-slot-with-its-daemon-connected": seed(func(t testing.TB, b *backend) {
 		b.connectDaemon(t, agentInARunningSlot(t, b))
 	}),
+	"a-workspace-slot-whose-daemon-holds-an-agent-image": seed(func(t testing.TB, b *backend) {
+		slot := agentInARunningSlot(t, b)
+		b.connectDaemonForState(t, slot, daemonImageState, imageFallbackRecordings(slot))
+	}),
+	"a-workspace-slot-whose-daemon-holds-a-pitched-agent-image": seed(func(t testing.TB, b *backend) {
+		slot := agentInARunningSlot(t, b)
+		b.connectDaemonForState(t, slot, daemonPitchedImageState, pitchedImageFallbackRecordings(slot))
+	}),
 	"an-agent-named-by-its-work-item": seed(func(t testing.TB, b *backend) {
 		b.items.byID[bugTicket.id] = agents.WorkItem{ID: bugTicket.id, QualifiedID: bugTicket.qualified, ProjectID: projectID}
 		b.connectDaemon(t, agentInARunningSlot(t, b))

@@ -1239,6 +1239,47 @@ type AgentImage struct {
 	Path string `json:"path"`
 }
 
+// AgentImageEntryColorScheme: Resolved color scheme (`light` or `dark`) from capture
+// metadata, when present.
+type AgentImageEntryColorScheme struct{ isAgentImageEntryColorScheme string }
+
+// The values of AgentImageEntryColorScheme. There are no others: the zero AgentImageEntryColorScheme is no value, and is not written.
+var (
+	AgentImageEntryColorSchemeLight = AgentImageEntryColorScheme{"light"}
+	AgentImageEntryColorSchemeDark  = AgentImageEntryColorScheme{"dark"}
+)
+
+// ParseAgentImageEntryColorScheme is the AgentImageEntryColorScheme that s names, or an *apicall.EnumError.
+func ParseAgentImageEntryColorScheme(s string) (AgentImageEntryColorScheme, error) {
+	switch s {
+	case "light":
+		return AgentImageEntryColorSchemeLight, nil
+	case "dark":
+		return AgentImageEntryColorSchemeDark, nil
+	}
+	return AgentImageEntryColorScheme{}, &apicall.EnumError{Enum: "AgentImageEntryColorScheme", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero AgentImageEntryColorScheme.
+func (e AgentImageEntryColorScheme) String() string { return e.isAgentImageEntryColorScheme }
+
+// IsZero reports whether e is no value.
+func (e AgentImageEntryColorScheme) IsZero() bool { return e == AgentImageEntryColorScheme{} }
+
+// MarshalText refuses the zero AgentImageEntryColorScheme.
+func (e AgentImageEntryColorScheme) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "AgentImageEntryColorScheme"}
+	}
+	return []byte(e.isAgentImageEntryColorScheme), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *AgentImageEntryColorScheme) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseAgentImageEntryColorScheme(string(text))
+	return err
+}
+
 // AgentImageEntry is the document's schema.
 type AgentImageEntry struct {
 	// The image's filename identifier (`<uuidv7>.(png|jpg)`).
@@ -1257,6 +1298,175 @@ type AgentImageEntry struct {
 	Height *int32 `json:"height,omitempty"`
 	// The image's absolute path in the agent's container.
 	Path string `json:"path"`
+	// True when redacted scriptless capture HTML is stored alongside the image.
+	HasHtml *bool `json:"hasHtml,omitempty"`
+	// Container path of the stored capture HTML when present.
+	HtmlPath string `json:"htmlPath,omitempty"`
+	// Captured element CSS width in pixels from metadata, when present.
+	CssWidth *int32 `json:"cssWidth,omitempty"`
+	// Captured element CSS height in pixels from metadata, when present.
+	CssHeight *int32 `json:"cssHeight,omitempty"`
+	// Resolved ancestor backdrop CSS color from capture metadata, when present.
+	BackdropColor string `json:"backdropColor,omitempty"`
+	// Resolved color scheme (`light` or `dark`) from capture metadata, when present.
+	ColorScheme AgentImageEntryColorScheme `json:"colorScheme,omitzero"`
+	// Versioned pitches submitted for this capture, ordered oldest to newest (`v1..vN`).
+	Pitches []AgentImagePitchEntry `json:"pitches,omitempty"`
+	// Version number of the newest pitch when at least one pitch exists.
+	LatestPitchVersion *int32 `json:"latestPitchVersion,omitempty"`
+	// Creation timestamp (UTC RFC3339) of the newest pitch when at least one pitch exists.
+	LatestPitchAt *time.Time `json:"latestPitchAt,omitempty"`
+}
+
+// AgentImageHtmlPutColorScheme: Optional resolved color scheme (`light` or `dark`).
+type AgentImageHtmlPutColorScheme struct{ isAgentImageHtmlPutColorScheme string }
+
+// The values of AgentImageHtmlPutColorScheme. There are no others: the zero AgentImageHtmlPutColorScheme is no value, and is not written.
+var (
+	AgentImageHtmlPutColorSchemeLight = AgentImageHtmlPutColorScheme{"light"}
+	AgentImageHtmlPutColorSchemeDark  = AgentImageHtmlPutColorScheme{"dark"}
+)
+
+// ParseAgentImageHtmlPutColorScheme is the AgentImageHtmlPutColorScheme that s names, or an *apicall.EnumError.
+func ParseAgentImageHtmlPutColorScheme(s string) (AgentImageHtmlPutColorScheme, error) {
+	switch s {
+	case "light":
+		return AgentImageHtmlPutColorSchemeLight, nil
+	case "dark":
+		return AgentImageHtmlPutColorSchemeDark, nil
+	}
+	return AgentImageHtmlPutColorScheme{}, &apicall.EnumError{Enum: "AgentImageHtmlPutColorScheme", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero AgentImageHtmlPutColorScheme.
+func (e AgentImageHtmlPutColorScheme) String() string { return e.isAgentImageHtmlPutColorScheme }
+
+// IsZero reports whether e is no value.
+func (e AgentImageHtmlPutColorScheme) IsZero() bool { return e == AgentImageHtmlPutColorScheme{} }
+
+// MarshalText refuses the zero AgentImageHtmlPutColorScheme.
+func (e AgentImageHtmlPutColorScheme) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "AgentImageHtmlPutColorScheme"}
+	}
+	return []byte(e.isAgentImageHtmlPutColorScheme), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *AgentImageHtmlPutColorScheme) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseAgentImageHtmlPutColorScheme(string(text))
+	return err
+}
+
+// AgentImageHtmlPut is the document's schema.
+type AgentImageHtmlPut struct {
+	// Redacted, scriptless frozen capture HTML (UTF-8, at most 4 MiB).
+	Html string `json:"html"`
+	// Optional captured CSS width in pixels.
+	Width *int32 `json:"width,omitempty"`
+	// Optional captured CSS height in pixels.
+	Height *int32 `json:"height,omitempty"`
+	// Optional resolved ancestor backdrop CSS color.
+	BackdropColor string `json:"backdropColor,omitempty"`
+	// Optional resolved color scheme (`light` or `dark`).
+	ColorScheme AgentImageHtmlPutColorScheme `json:"colorScheme,omitzero"`
+}
+
+// AgentImageHtmlStored is the document's schema.
+type AgentImageHtmlStored struct {
+	// Capture image identifier (`<uuidv7>.png` or `<uuidv7>.jpg`).
+	ID string `json:"id"`
+	// Absolute container path of the stored capture HTML file.
+	HtmlPath string `json:"htmlPath"`
+	// Byte length of the stored capture HTML.
+	HtmlBytes int64 `json:"htmlBytes"`
+}
+
+// AgentImagePitchCreateColorScheme: Optional color scheme override (`light` or `dark`).
+type AgentImagePitchCreateColorScheme struct{ isAgentImagePitchCreateColorScheme string }
+
+// The values of AgentImagePitchCreateColorScheme. There are no others: the zero AgentImagePitchCreateColorScheme is no value, and is not written.
+var (
+	AgentImagePitchCreateColorSchemeLight = AgentImagePitchCreateColorScheme{"light"}
+	AgentImagePitchCreateColorSchemeDark  = AgentImagePitchCreateColorScheme{"dark"}
+)
+
+// ParseAgentImagePitchCreateColorScheme is the AgentImagePitchCreateColorScheme that s names, or an *apicall.EnumError.
+func ParseAgentImagePitchCreateColorScheme(s string) (AgentImagePitchCreateColorScheme, error) {
+	switch s {
+	case "light":
+		return AgentImagePitchCreateColorSchemeLight, nil
+	case "dark":
+		return AgentImagePitchCreateColorSchemeDark, nil
+	}
+	return AgentImagePitchCreateColorScheme{}, &apicall.EnumError{Enum: "AgentImagePitchCreateColorScheme", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero AgentImagePitchCreateColorScheme.
+func (e AgentImagePitchCreateColorScheme) String() string {
+	return e.isAgentImagePitchCreateColorScheme
+}
+
+// IsZero reports whether e is no value.
+func (e AgentImagePitchCreateColorScheme) IsZero() bool {
+	return e == AgentImagePitchCreateColorScheme{}
+}
+
+// MarshalText refuses the zero AgentImagePitchCreateColorScheme.
+func (e AgentImagePitchCreateColorScheme) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "AgentImagePitchCreateColorScheme"}
+	}
+	return []byte(e.isAgentImagePitchCreateColorScheme), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *AgentImagePitchCreateColorScheme) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseAgentImagePitchCreateColorScheme(string(text))
+	return err
+}
+
+// AgentImagePitchCreate: Request to add a versioned pitch revision. At least one of `html` or
+// `imageBase64` is required.
+type AgentImagePitchCreate struct {
+	// Scriptless HTML document or fragment (UTF-8, at most 4 MiB).
+	Html string `json:"html,omitempty"`
+	// Optional base64-encoded PNG image (at most 20 MB decoded).
+	ImageBase64 string `json:"imageBase64,omitempty"`
+	// Optional human-readable pitch note (trimmed, capped at 500 characters).
+	Note string `json:"note,omitempty"`
+	// Optional rasterization viewport width in CSS pixels (clamped to 16..2048).
+	Width *int32 `json:"width,omitempty"`
+	// Optional rasterization viewport height in CSS pixels (clamped to 16..2048).
+	Height *int32 `json:"height,omitempty"`
+	// Optional CSS backdrop color override for rasterization.
+	BackdropColor string `json:"backdropColor,omitempty"`
+	// Optional color scheme override (`light` or `dark`).
+	ColorScheme AgentImagePitchCreateColorScheme `json:"colorScheme,omitzero"`
+}
+
+// AgentImagePitchEntry is the document's schema.
+type AgentImagePitchEntry struct {
+	// 1-based monotonic version number (`1..50`).
+	Version int32 `json:"version"`
+	// Optional trimmed pitch note (at most 500 characters).
+	Note string `json:"note,omitempty"`
+	// True when scriptless HTML was stored for this pitch version.
+	HasHtml bool `json:"hasHtml"`
+	// Rendered PNG width in pixels, when decodable.
+	Width *int32 `json:"width,omitempty"`
+	// Rendered PNG height in pixels, when decodable.
+	Height *int32 `json:"height,omitempty"`
+	// Stored PNG size in bytes.
+	ImageSize int64 `json:"imageSize"`
+	// Stored HTML size in bytes, present when `hasHtml` is true.
+	HtmlBytes *int64 `json:"htmlBytes,omitempty"`
+	// Pitch creation timestamp in UTC (RFC3339).
+	CreatedAt time.Time `json:"createdAt"`
+	// Absolute container path of the stored pitch PNG (`v<N>.png`).
+	ImagePath string `json:"imagePath"`
+	// Absolute container path of the stored pitch HTML (`v<N>.html`), when `hasHtml` is true.
+	HtmlPath string `json:"htmlPath,omitempty"`
 }
 
 // AgentImageList is the document's schema.
