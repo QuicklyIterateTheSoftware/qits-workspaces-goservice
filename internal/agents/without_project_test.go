@@ -21,7 +21,7 @@ const (
 	kindAdhoc     = "adhoc"
 	kindDeveloper = "developer"
 	kindDesk      = "desk"
-	kindUIBuilder = "ui-builder"
+	kindRefiner   = "refiner"
 	kindRoom      = "room"
 )
 
@@ -89,9 +89,9 @@ func (c *claims) everyKind() map[uuid.UUID]string {
 		c.insertStanding().ID:                  kindDeveloper,
 		c.projectAgent("desk", "project.work", "desk-delivery", projectID, ""):           kindDesk,
 		c.projectAgent("session", "project.work", "desk-session", projectID, ""):         kindDesk,
-		c.projectAgent("ui-builder", "project.ui-builder", "named-agent", projectID, ""): kindUIBuilder,
+		c.projectAgent("refiner", "project.refiner", "named-agent", projectID, ""):       kindRefiner,
 		c.projectAgent("refinement-nodes-12", "epic.chat", "refinement", "8", nodesItem): kindRoom,
-		c.projectAgent("without-context", "project.ui-builder", "named-agent", "", ""):   kindUIBuilder,
+		c.projectAgent("without-context", "project.refiner", "named-agent", "", ""):      kindRefiner,
 		c.projectAgent("refinement-qits-9", "epic.chat", "refinement", "7", "qits-9"):    kindRoom,
 	}
 	c.exec(`update agent_worktree set admin_agent = true where id = $1`, admin)

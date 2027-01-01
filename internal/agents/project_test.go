@@ -41,12 +41,12 @@ func (e *env) agentRow(id uuid.UUID) store.AgentWorktree {
 func TestProjectAgentsShareOneWorkspaceAndNobodyElseJoins(t *testing.T) {
 	e := newEnv(t)
 	desk := e.projectAgent("desk", "project.work", "desk-delivery", projectID, "")
-	builder := e.projectAgent("ui-builder", "project.ui-builder", "named-agent", projectID, "")
+	refiner := e.projectAgent("refiner", "project.refiner", "named-agent", projectID, "")
 	e.pass()
 
-	a, b := e.agentRow(desk), e.agentRow(builder)
+	a, b := e.agentRow(desk), e.agentRow(refiner)
 	if a.WorkspaceID == nil || b.WorkspaceID == nil || *a.WorkspaceID != *b.WorkspaceID {
-		t.Fatalf("the desk is in %v, the ui-builder in %v: they share one workspace", a.WorkspaceID, b.WorkspaceID)
+		t.Fatalf("the desk is in %v, the refiner in %v: they share one workspace", a.WorkspaceID, b.WorkspaceID)
 	}
 	slot := e.workspace(*a.WorkspaceID)
 	if !slot.ProjectAgents || slot.Standing || slot.Adhoc {
@@ -256,9 +256,9 @@ func TestAProjectAgentStartsWithoutAWorktreeOnItsOwnSurface(t *testing.T) {
 	if got := req.Env["QITS_DESK_PROJECT"]; got != projectID {
 		t.Fatalf("the desk is told it is the desk of %q", got)
 	}
-	builder := e.projectAgent("ui-builder", "project.ui-builder", "named-agent", projectID, "")
+	refiner := e.projectAgent("refiner", "project.refiner", "named-agent", projectID, "")
 	e.pass()
-	if got, ok := e.startRequest(builder.String()).Env["QITS_DESK_PROJECT"]; ok {
-		t.Fatalf("the ui-builder is told it is the desk of %q", got)
+	if got, ok := e.startRequest(refiner.String()).Env["QITS_DESK_PROJECT"]; ok {
+		t.Fatalf("the refiner is told it is the desk of %q", got)
 	}
 }

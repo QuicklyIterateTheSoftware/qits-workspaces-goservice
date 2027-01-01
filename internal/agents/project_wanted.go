@@ -74,6 +74,24 @@ type ProjectAgentToken struct {
 // kindRefinement is the token kind of a refinement session.
 const kindRefinement = "refinement"
 
+const (
+	refinerAgentName   = "refiner"
+	uiBuilderAgentName = "ui-builder"
+)
+
+// renamedProjectAgent returns the counterpart name for bidirectional in-place adoption
+// during the ui-builder <-> refiner rename (qits-6153).
+func renamedProjectAgent(name string) (string, bool) {
+	switch name {
+	case refinerAgentName:
+		return uiBuilderAgentName, true
+	case uiBuilderAgentName:
+		return refinerAgentName, true
+	default:
+		return "", false
+	}
+}
+
 // ProjectAgentView is a project agent as its project reads it back.
 type ProjectAgentView = apigen.ProjectAgentView
 
@@ -277,11 +295,25 @@ func (s *Service) WantProjectAgents(ctx context.Context, projectID string, want 
 	for _, a := range rows {
 		known[deref(a.AgentName)] = a
 	}
+	wantedNames := map[string]bool{}
+	for _, w := range want.Agents {
+		wantedNames[w.Name] = true
+	}
 	applied := 0
 	var failed error // of a write that failed for no reason of its entry
 	for _, w := range usable {
 		if a, ok := known[w.Name]; ok {
 			err = s.updateProjectAgent(ctx, project, a, want, w)
+		} else if oldName, ok := renamedProjectAgent(w.Name); ok && !wantedNames[oldName] {
+			if a, exists := known[oldName]; exists {
+				err = s.updateProjectAgent(ctx, project, a, want, w)
+				if err == nil {
+					s.log().Info("a project agent was renamed in place", "agent", a.ID, "project", want.ProjectSlug, "from", oldName, "to", w.Name)
+				}
+				delete(known, oldName)
+			} else {
+				err = s.insertProjectAgent(ctx, want, w)
+			}
 		} else {
 			err = s.insertProjectAgent(ctx, want, w)
 		}
@@ -301,6 +333,9 @@ func (s *Service) WantProjectAgents(ctx context.Context, projectID string, want 
 	}
 	for _, w := range want.Agents {
 		delete(known, w.Name) // named, also by an entry that was skipped
+		if oldName, ok := renamedProjectAgent(w.Name); ok && !wantedNames[oldName] {
+			delete(known, oldName)
+		}
 	}
 	for _, a := range known {
 		s.removeProjectAgent(ctx, a)
@@ -401,11 +436,11 @@ func startState(wanted string) string {
 
 func (s *Service) updateProjectAgent(ctx context.Context, project projectRef, a store.AgentWorktree, want ProjectAgents, w ProjectAgent) error {
 	newToken, newItem := tokenChange(a, w.Token, project)
-	if newToken || !a.Repository().Is(want.repository) || deref(a.ProjectSlug) != want.ProjectSlug || deref(a.Surface) != w.Surface ||
+	if newToken || !a.Repository().Is(want.repository) || deref(a.ProjectSlug) != want.ProjectSlug || deref(a.AgentName) != w.Name || deref(a.Surface) != w.Surface ||
 		deref(a.Description) != strings.TrimSpace(w.Description) || (a.TokenEntityQualifiedID == nil && w.Token.entityQualifiedID != "") {
 		repoProject, repoName := want.repository.Names()
 		if _, err := s.q.UpdateProjectAgent(ctx, store.UpdateProjectAgentParams{ID: a.ID, RepositoryID: want.repository.RepositoryID,
-			RepositoryProject: repoProject, RepositoryName: repoName, ProjectSlug: &want.ProjectSlug, Surface: &w.Surface, Description: trimmed(&w.Description), TokenKind: &w.Token.Kind,
+			RepositoryProject: repoProject, RepositoryName: repoName, ProjectSlug: &want.ProjectSlug, AgentName: &w.Name, Surface: &w.Surface, Description: trimmed(&w.Description), TokenKind: &w.Token.Kind,
 			TokenContext: &w.Token.Context, TokenEntity: trimmed(&w.Token.Entity),
 			TokenEntityQualifiedID: trimmed(&w.Token.entityQualifiedID), NewItem: newItem, DropToken: newToken}); err != nil {
 			return err

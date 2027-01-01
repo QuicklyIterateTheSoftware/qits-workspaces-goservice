@@ -2,6 +2,7 @@ package sessionapi_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -75,8 +76,9 @@ func (h *hints) topics() []string {
 
 func options(env *lt.Env, st *transcripthost.Store, h *hints) sessionapi.API {
 	return sessionapi.API{DB: env.Service.DB, Transcripts: st, Repositories: env.Repos,
-		Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Prompts: &prompts.Service{DB: env.Service.DB, Hint: h.hint}}
+		ProjectSlug: func(_ context.Context, id string) (string, error) { return lt.SlugOf(id), nil },
+		Log:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Prompts:     &prompts.Service{DB: env.Service.DB, Hint: h.hint}}
 }
 
 func start(t *testing.T) *server {
@@ -1038,4 +1040,57 @@ func TestARefinementSessionIsOfItsItemsProject(t *testing.T) {
 		}
 	}
 	s.reads(t, "a third project", room("00000000-0000-4000-8000-0000000000e3"), http.StatusForbidden, append(theirs, ours...)...)
+}
+
+// During the ui-builder <-> refiner cutover, last-answer falls back between the two names (qits-6153).
+func TestProjectAgentLastAnswerFallsBackBetweenRefinerAndUiBuilder(t *testing.T) {
+	s := start(t)
+	q := store.New(s.env.Service.DB)
+	system := s.idp.Mint(t, api.System)
+	text := func(v string) *string { return &v }
+	slug := lt.SlugOf(lt.ProjectID)
+	lastAnswer := func(name string) (int, apigen.ProjectAgentAnswer) {
+		t.Helper()
+		code, body, _ := s.do(t, http.MethodGet, "/workspaces/api/projects/"+lt.ProjectID+"/agents/"+name+"/last-answer", system, nil)
+		var out apigen.ProjectAgentAnswer
+		if code == http.StatusOK {
+			if err := json.Unmarshal(body, &out); err != nil {
+				t.Fatalf("unmarshal %s: %v", body, err)
+			}
+		}
+		return code, out
+	}
+
+	// Neither exists yet.
+	for _, name := range []string{"refiner", "ui-builder", "other"} {
+		if code, _ := lastAnswer(name); code != http.StatusNotFound {
+			t.Fatalf("%s before insert: got %d, want 404", name, code)
+		}
+	}
+
+	// Legacy ui-builder row: querying "refiner" falls back to it.
+	if _, err := q.InsertProjectAgent(t.Context(), store.InsertProjectAgentParams{ID: agentID, RepositoryID: lt.RepoID,
+		ProjectSlug: &slug, AgentName: text("ui-builder"), Surface: text("project.ui-builder"), TokenKind: text("named-agent"),
+		TokenContext: text(lt.ProjectID), SessionID: text(sessionID), Harness: apigen.AgentHarnessClaude.String(),
+		RunState: apigen.AgentRunStateStopped.String(), CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"ui-builder", "refiner"} {
+		code, ans := lastAnswer(name)
+		if code != http.StatusOK || ans.AgentID != agentID.String() || ans.SessionID == nil || *ans.SessionID != sessionID {
+			t.Fatalf("with ui-builder row, GET %s: code=%d ans=%+v", name, code, ans)
+		}
+	}
+
+	// Renamed to refiner: querying legacy "ui-builder" falls back to it.
+	s.exec(t, `update agent_worktree set agent_name = 'refiner', surface = 'project.refiner' where id = $1`, agentID)
+	for _, name := range []string{"refiner", "ui-builder"} {
+		code, ans := lastAnswer(name)
+		if code != http.StatusOK || ans.AgentID != agentID.String() || ans.SessionID == nil || *ans.SessionID != sessionID {
+			t.Fatalf("with refiner row, GET %s: code=%d ans=%+v", name, code, ans)
+		}
+	}
+	if code, _ := lastAnswer("other"); code != http.StatusNotFound {
+		t.Fatalf("other: got %d, want 404", code)
+	}
 }

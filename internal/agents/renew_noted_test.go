@@ -508,7 +508,7 @@ func TestARenewalThatFailsIsTriedAgain(t *testing.T) {
 func TestARenewalThatCannotBeReadStopsNothing(t *testing.T) {
 	b := newBusy(t)
 	// Before the renewal is noted: a pass that has listed the agent goes on with the row as it was (qits-5963).
-	b.exec(`update agent_worktree set kind = 'PROJECT', work_id = null, entity_id = null, ticket_id = null, epic_id = null, wrapper_branch = null, work_qualified_id = null, agent_name = 'ui-builder', surface = 'project.ui-builder', token_kind = 'named-agent', token_context = null, project_slug = 'qits' where id = $1`, b.id)
+	b.exec(`update agent_worktree set kind = 'PROJECT', work_id = null, entity_id = null, ticket_id = null, epic_id = null, wrapper_branch = null, work_qualified_id = null, agent_name = 'refiner', surface = 'project.refiner', token_kind = 'named-agent', token_context = null, project_slug = 'qits' where id = $1`, b.id)
 	b.projects.set(func(f *fakeProjects) { f.slugsDown = true })
 	b.ask(false)
 	b.rests()

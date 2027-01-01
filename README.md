@@ -120,7 +120,7 @@ and takes each caller's credential form through the gate on both ports.
 
 | `QITS_WORKSPACES_NODES_URL` | Required (or `QITS_DOMAIN`). nodes-control's origin (qits-5341, qits-5398). Default `https://nodes.<domain>`, the landing host of the project nodes; with neither the start stops. Which nodes a workspace goes to is no setting: see "Placement through nodes-control". |
 | `QITS_WORKSPACES_CONTAINER_MEMORY_MB` | The memory of a workspace container on a node, swap included, in MiB. Default `6144`. |
-| `QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB` | The same for a project workspace, the one with the desk, the UI builder and the refinement rooms (qits-5402). Default `3072`. |
+| `QITS_WORKSPACES_PROJECT_CONTAINER_MEMORY_MB` | The same for a project workspace, the one with the desk, the Refiner and the refinement rooms (qits-5402). Default `3072`. |
 | `QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB` | The same for a worker's workspace (qits-5421). Default `10240`. |
 | `QITS_WORKSPACES_CONTAINER_RECONCILE_INTERVAL`, `_PREPARE_TIMEOUT` | The container watch, and how long the preparation container before a start may take. Default `10s`, `2m`. |
 | `QITS_WORKSPACES_FILL_MEMORY_MB`, `_FILL_TIMEOUT`, `_DIRECTORY_SWEEP_INTERVAL` | The filling container's memory and time, and how often ended directories are cleaned up. Default `1024`, `8m`, `10m`. The filling waits up to 4 minutes for others on its node, so the time has to be well above that. It begins once the node has the image. 10 minutes or more are refused at the start: the container watch gives a container up that no row names 20 minutes after its request, and the pull may take 9 of them. |

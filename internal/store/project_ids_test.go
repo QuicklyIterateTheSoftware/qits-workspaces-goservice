@@ -112,8 +112,8 @@ func TestAProjectsRowsAreFoundByItsSlug(t *testing.T) {
 		n    int
 		list func() (int, error)
 	}{
-		"desk, UI builder, room": {3, func() (int, error) { l, err := q.ListActiveProjectAgents(ctx, "qits"); return len(l), err }},
-		"developer and ad-hoc":   {2, func() (int, error) { l, err := q.ListActiveNamedAgentsByProject(ctx, "qits"); return len(l), err }},
+		"desk, refiner, room":  {3, func() (int, error) { l, err := q.ListActiveProjectAgents(ctx, "qits"); return len(l), err }},
+		"developer and ad-hoc": {2, func() (int, error) { l, err := q.ListActiveNamedAgentsByProject(ctx, "qits"); return len(l), err }},
 		"desk's waits": {1, func() (int, error) {
 			l, err := q.ListWaitsOfDesk(ctx, store.ListWaitsOfDeskParams{ProjectSlug: "qits"})
 			return len(l), err
@@ -133,6 +133,33 @@ func TestAProjectsRowsAreFoundByItsSlug(t *testing.T) {
 		if a, err := q.FindActiveProjectAgent(ctx, store.FindActiveProjectAgentParams{ProjectSlug: "qits", AgentName: agent}); err != nil || *a.ProjectSlug != "qits" {
 			t.Errorf("%s: %v", agent, err)
 		}
+	}
+	// UpdateProjectAgent renames agent_name in place when non-blank, and keeps it when nil (qits-6153).
+	named, err := q.FindActiveProjectAgent(ctx, store.FindActiveProjectAgentParams{ProjectSlug: "qits", AgentName: "named-agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.UpdateProjectAgent(ctx, store.UpdateProjectAgentParams{
+		ID: named.ID, RepositoryID: named.Repository().RepositoryID,
+		RepositoryProject: named.RepositoryProject, RepositoryName: named.RepositoryName,
+		ProjectSlug: named.ProjectSlug, AgentName: ptr("refiner"), Surface: ptr("project.refiner"),
+		TokenKind: named.TokenKind, TokenContext: named.TokenContext,
+	}); err != nil {
+		t.Fatalf("rename agent_name: %v", err)
+	}
+	if got, err := q.FindActiveProjectAgent(ctx, store.FindActiveProjectAgentParams{ProjectSlug: "qits", AgentName: "refiner"}); err != nil || got.ID != named.ID {
+		t.Fatalf("after rename: got=%+v err=%v", got, err)
+	}
+	if _, err := q.UpdateProjectAgent(ctx, store.UpdateProjectAgentParams{
+		ID: named.ID, RepositoryID: named.Repository().RepositoryID,
+		RepositoryProject: named.RepositoryProject, RepositoryName: named.RepositoryName,
+		ProjectSlug: named.ProjectSlug, Surface: ptr("project.refiner"),
+		TokenKind: named.TokenKind, TokenContext: named.TokenContext,
+	}); err != nil {
+		t.Fatalf("keep agent_name when nil: %v", err)
+	}
+	if got, err := q.FindActiveProjectAgent(ctx, store.FindActiveProjectAgentParams{ProjectSlug: "qits", AgentName: "refiner"}); err != nil || got.ID != named.ID {
+		t.Fatalf("after nil AgentName update: got=%+v err=%v", got, err)
 	}
 	// The desk's row tells the two ids of its project; a room's context is no project.
 	if slug, err := q.FindProjectSlug(ctx, project.String()); err != nil || slug != "qits" {

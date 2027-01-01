@@ -63,8 +63,8 @@ func TestARefinementSessionStartsWithoutTheFacts(t *testing.T) {
 func TestARefinementSessionStartsInTheProjectOfItsItem(t *testing.T) {
 	e := newEnv(t)
 	desk := e.projectAgent("desk", "project.work", "desk-delivery", projectID, "")
-	builder := e.projectAgent("ui-builder", "project.ui-builder", "named-agent", projectID, "")
-	want := map[uuid.UUID]string{desk: "", builder: ""}
+	refiner := e.projectAgent("refiner", "project.refiner", "named-agent", projectID, "")
+	want := map[uuid.UUID]string{desk: "", refiner: ""}
 	// A row may have the item's UUID alone: qits-projects tells the rest.
 	e.projects.items[roomItem] = agents.WorkItem{ID: roomItem, QualifiedID: "nodes-9", ProjectID: projectID}
 	want[e.projectAgent("refinement-nodes-9", "epic.chat", "refinement", "7", roomItem)] = "nodes"

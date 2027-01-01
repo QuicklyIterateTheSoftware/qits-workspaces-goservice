@@ -189,8 +189,8 @@ func TestNoOtherClaudeAgentIsToldToGoOn(t *testing.T) {
 			all, slot := e.wantedUp(wantRoom())
 			return all["refinement-qits-9"].AgentID, slot
 		},
-		"the UI builder": func(e *env) (string, int64) {
-			id := e.projectAgent("ui-builder", "project.ui-builder", "named-agent", projectID, "")
+		"the Refiner": func(e *env) (string, int64) {
+			id := e.projectAgent("refiner", "project.refiner", "named-agent", projectID, "")
 			e.pass()
 			slot := *e.agentRow(id).WorkspaceID
 			e.up(slot)
@@ -213,7 +213,7 @@ func TestNoOtherClaudeAgentIsToldToGoOn(t *testing.T) {
 			e.connected(slot, 0) // a new container
 			e.pass()
 			want := ""
-			if name == "the UI builder" {
+			if name == "the Refiner" {
 				want = agents.ResumeText
 			}
 			if req := e.startRequest(id); len(e.daemon.starts()) != n+1 || deref(req.SessionID) != "session-1" || deref(req.Instruction) != want {

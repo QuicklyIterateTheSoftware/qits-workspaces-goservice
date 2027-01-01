@@ -37,9 +37,9 @@ func TestAnAgentsRecreateOfItsOwnWorkspaceIsRecorded(t *testing.T) {
 			e := onNodes(t, lt.NodeNas)
 			w := startedOnNodes(t, e)
 			desk, subject := e.ProjectAgent(t, w.ID, "desk")
-			builder, _ := e.ProjectAgent(t, w.ID, "ui-builder")
+			refiner, _ := e.ProjectAgent(t, w.ID, "refiner")
 			check := lifecycle.CleanupCheck{Clean: true, Busy: busy}
-			answers(e, map[uuid.UUID]lifecycle.CleanupCheck{desk: check, builder: check})
+			answers(e, map[uuid.UUID]lifecycle.CleanupCheck{desk: check, refiner: check})
 			now := time.Now()
 			lifecycle.SetClock(e.Service, func() time.Time { return now })
 
@@ -74,11 +74,11 @@ func TestAnAgentsRecreateOfItsOwnWorkspaceStillGuardsTheWork(t *testing.T) {
 	e := onNodes(t, lt.NodeNas)
 	w := startedOnNodes(t, e)
 	desk, subject := e.ProjectAgent(t, w.ID, "desk")
-	builder, _ := e.ProjectAgent(t, w.ID, "ui-builder")
+	refiner, _ := e.ProjectAgent(t, w.ID, "refiner")
 	// Busy as well: the work is what counts.
-	answers(e, map[uuid.UUID]lifecycle.CleanupCheck{desk: {Clean: true, Busy: true}, builder: {Busy: true, Dirty: []string{"invoices"}}})
+	answers(e, map[uuid.UUID]lifecycle.CleanupCheck{desk: {Clean: true, Busy: true}, refiner: {Busy: true, Dirty: []string{"invoices"}}})
 	_, err := e.Service.Recreate(ctx, w.ID, subject, "desk")
-	if r := refusal(t, err, 400, "AGENT_HAS_LEFTOVER_WORK"); !strings.Contains(r.Message, "standing agent ui-builder: uncommitted changes in invoices") {
+	if r := refusal(t, err, 400, "AGENT_HAS_LEFTOVER_WORK"); !strings.Contains(r.Message, "standing agent refiner: uncommitted changes in invoices") {
 		t.Fatalf("message %q", r.Message)
 	}
 	notAsked(t, e, w.ID)
@@ -123,7 +123,7 @@ func TestTheRefusalSaysWhatRuns(t *testing.T) {
 	e := onNodes(t, lt.NodeNas)
 	w := startedOnNodes(t, e)
 	checks, works := map[uuid.UUID]lifecycle.CleanupCheck{}, map[uuid.UUID]lifecycle.Work{}
-	for name, work := range map[string]lifecycle.Work{"desk": lifecycle.WorkTurn, "ui-builder": lifecycle.WorkBackground, "mole": lifecycle.WorkUnknown} {
+	for name, work := range map[string]lifecycle.Work{"desk": lifecycle.WorkTurn, "refiner": lifecycle.WorkBackground, "mole": lifecycle.WorkUnknown} {
 		id, _ := e.ProjectAgent(t, w.ID, name)
 		checks[id], works[id] = lifecycle.CleanupCheck{Clean: true, Busy: true}, work
 	}
@@ -134,7 +134,7 @@ func TestTheRefusalSaysWhatRuns(t *testing.T) {
 	for _, want := range []string{
 		"Cannot recreate workspace '" + w.WorkspaceID + "': ",
 		"standing agent desk is in a turn",
-		"standing agent ui-builder has background work running (a subagent, a monitor or a background shell)",
+		"standing agent refiner has background work running (a subagent, a monitor or a background shell)",
 		"standing agent mole is busy (a turn or background work)",
 		". Wait for it to finish first.",
 	} {
@@ -234,15 +234,15 @@ func TestARecreateLooksForWorkInTheWholeWorkspace(t *testing.T) {
 	e := onNodes(t, lt.NodeNas)
 	w := startedOnNodes(t, e)
 	desk, subject := e.ProjectAgent(t, w.ID, "desk")
-	builder, _ := e.ProjectAgent(t, w.ID, "ui-builder")
+	refiner, _ := e.ProjectAgent(t, w.ID, "refiner")
 	whole := func(c lifecycle.CleanupCheck) { // either of them can be asked first
 		c.Whole = true
 		e.Daemons.WholeAnswers = map[string]lifecycle.CleanupAnswer{}
-		for _, id := range []uuid.UUID{desk, builder} {
+		for _, id := range []uuid.UUID{desk, refiner} {
 			e.Daemons.WholeAnswers[id.String()] = lifecycle.CleanupAnswer{Found: true, Check: c}
 		}
 	}
-	whole(lifecycle.CleanupCheck{Dirty: []string{"/workspace/base/nodes", "billing (agent " + desk.String() + ")", "billing (agent " + builder.String() + ")", "billing (agent gone)"},
+	whole(lifecycle.CleanupCheck{Dirty: []string{"/workspace/base/nodes", "billing (agent " + desk.String() + ")", "billing (agent " + refiner.String() + ")", "billing (agent gone)"},
 		Unpushed: []lifecycle.Unpushed{{Repository: "/workspace/base/qits", Branch: "main", Commits: 2}}})
 	_, err := e.Service.Recreate(ctx, w.ID, "alice", "alice")
 	r := refusal(t, err, 400, "AGENT_HAS_LEFTOVER_WORK")
@@ -270,7 +270,7 @@ func TestARecreateWithAnOlderDaemonIsServedAndSaidInTheLog(t *testing.T) {
 	e := onNodes(t, lt.NodeNas)
 	w := startedOnNodes(t, e)
 	e.ProjectAgent(t, w.ID, "desk")
-	e.ProjectAgent(t, w.ID, "ui-builder")
+	e.ProjectAgent(t, w.ID, "refiner")
 	log := logging(e)
 	if done, err := e.Service.Recreate(ctx, w.ID, "alice", "alice"); err != nil || done.ProcessID == "" {
 		t.Fatalf("%+v %v", done, err)

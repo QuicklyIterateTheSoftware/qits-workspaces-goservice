@@ -469,14 +469,14 @@ func TestAGoalGoesOutAlone(t *testing.T) {
 	}
 }
 
-// The dispatch tells its agent the phases, and the desk and the UI builder hold no items: none gets a goal,
+// The dispatch tells its agent the phases, and the desk and the Refiner hold no items: none gets a goal,
 // whatever claims it may have.
 func TestWhoGetsNoGoal(t *testing.T) {
 	g := newGoals(t)
 	dispatched, _ := g.placed("w-1", "go")
 	g.claim(dispatched, "qits-1")
 	g.claim(g.projectAgent("desk", "project.work", "desk-delivery", projectID, "").String(), "qits-2")
-	g.claim(g.projectAgent("ui-builder", "project.ui-builder", "named-agent", projectID, "").String(), "qits-3")
+	g.claim(g.projectAgent("refiner", "project.refiner", "named-agent", projectID, "").String(), "qits-3")
 	held := []agents.WorkItem{item("qits-1", "READY_FOR_DEV"), item("qits-2", "READY_FOR_DEV"), item("qits-3", "READY_FOR_DEV")}
 	g.projects.set(func(f *fakeProjects) { f.held = map[string][]agents.WorkItem{dispatched: held} })
 	g.passes()

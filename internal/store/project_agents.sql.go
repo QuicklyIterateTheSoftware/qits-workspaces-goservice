@@ -882,22 +882,24 @@ update agent_worktree set
   repository_id = nullif($1::text, ''), repository_project = $2::text,
   repository_name = $3::text,
   repository_named_at = case when $3::text is not null then now() end,
-  project_slug = $4, surface = $5, description = $6,
-  token_kind = $7, token_context = $8,
-  token_entity = case when $9::boolean then $10::text
-    else coalesce($10::text, token_entity) end,
-  token_entity_qualified_id = case when $9::boolean then $11::text
-    else coalesce(token_entity_qualified_id, $11::text) end,
-  readable_id_unknown_at = case when $9::boolean then null else readable_id_unknown_at end,
-  commissioned_token_id = case when $12::boolean then null else commissioned_token_id end,
-  commissioned_token_subject = case when $12::boolean then null else commissioned_token_subject end,
-  commissioned_token = case when $12::boolean then null else commissioned_token end,
-  token_renewal_requested_at = case when $12::boolean then null else token_renewal_requested_at end,
-  token_renewal_requested_by = case when $12::boolean then null else token_renewal_requested_by end,
-  token_renewal_failures = case when $12::boolean then 0 else token_renewal_failures end,
-  token_renewal_failed_at = case when $12::boolean then null else token_renewal_failed_at end,
-  token_renewal_error = case when $12::boolean then null else token_renewal_error end
-where id = $13 and kind = 'PROJECT' and state = 'ACTIVE'
+  project_slug = $4,
+  agent_name = coalesce(nullif($5::text, ''), agent_name),
+  surface = $6, description = $7,
+  token_kind = $8, token_context = $9,
+  token_entity = case when $10::boolean then $11::text
+    else coalesce($11::text, token_entity) end,
+  token_entity_qualified_id = case when $10::boolean then $12::text
+    else coalesce(token_entity_qualified_id, $12::text) end,
+  readable_id_unknown_at = case when $10::boolean then null else readable_id_unknown_at end,
+  commissioned_token_id = case when $13::boolean then null else commissioned_token_id end,
+  commissioned_token_subject = case when $13::boolean then null else commissioned_token_subject end,
+  commissioned_token = case when $13::boolean then null else commissioned_token end,
+  token_renewal_requested_at = case when $13::boolean then null else token_renewal_requested_at end,
+  token_renewal_requested_by = case when $13::boolean then null else token_renewal_requested_by end,
+  token_renewal_failures = case when $13::boolean then 0 else token_renewal_failures end,
+  token_renewal_failed_at = case when $13::boolean then null else token_renewal_failed_at end,
+  token_renewal_error = case when $13::boolean then null else token_renewal_error end
+where id = $14 and kind = 'PROJECT' and state = 'ACTIVE'
 `
 
 type UpdateProjectAgentParams struct {
@@ -905,6 +907,7 @@ type UpdateProjectAgentParams struct {
 	RepositoryProject      *string
 	RepositoryName         *string
 	ProjectSlug            *string
+	AgentName              *string
 	Surface                *string
 	Description            *string
 	TokenKind              *string
@@ -925,6 +928,7 @@ func (q *Queries) UpdateProjectAgent(ctx context.Context, arg UpdateProjectAgent
 		arg.RepositoryProject,
 		arg.RepositoryName,
 		arg.ProjectSlug,
+		arg.AgentName,
 		arg.Surface,
 		arg.Description,
 		arg.TokenKind,

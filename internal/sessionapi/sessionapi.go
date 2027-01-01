@@ -199,6 +199,11 @@ func (a API) getProjectAgentLastAnswer(ctx context.Context, call apigen.GetProje
 	}
 	row, err := a.q().FindActiveProjectAgent(ctx, store.FindActiveProjectAgentParams{ProjectSlug: slug, AgentName: name})
 	if errors.Is(err, pgx.ErrNoRows) {
+		if alias, ok := projectAgentAlias(name); ok {
+			row, err = a.q().FindActiveProjectAgent(ctx, store.FindActiveProjectAgentParams{ProjectSlug: slug, AgentName: alias})
+		}
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
 		return none, notFound("The project has no agent " + cut(name))
 	}
 	if err != nil {
@@ -217,6 +222,18 @@ func (a API) getProjectAgentLastAnswer(ctx context.Context, call apigen.GetProje
 		out.Text, out.At = answer.Text, answer.At
 	}
 	return apigen.GetProjectAgentLastAnswer200(out), nil
+}
+
+// projectAgentAlias falls back between "refiner" and "ui-builder" during the rename cutover (qits-6153).
+func projectAgentAlias(name string) (string, bool) {
+	switch name {
+	case "refiner":
+		return "ui-builder", true
+	case "ui-builder":
+		return "refiner", true
+	default:
+		return "", false
+	}
 }
 
 // How much of a transcript one answer holds. The most stays below the 4 MiB the qits MCP server

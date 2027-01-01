@@ -12,12 +12,12 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
-// deskOn is a running desk and ui-builder on a daemon of version, each idle for that long.
+// deskOn is a running desk and refiner on a daemon of version, each idle for that long.
 func deskOn(t *testing.T, version string, idle time.Duration) (e *env, slot int64, ids []uuid.UUID) {
 	t.Helper()
 	e = newEnvWith(t, func(s *agents.Service) { s.ImageVersion = currentImage })
 	ids = []uuid.UUID{e.projectAgent("desk", "project.work", "desk-delivery", projectID, ""),
-		e.projectAgent("ui-builder", "project.ui-builder", "named-agent", projectID, "")}
+		e.projectAgent("refiner", "project.refiner", "named-agent", projectID, "")}
 	e.pass()
 	slot = *e.agentRow(ids[0]).WorkspaceID
 	e.setWorkspace(slot, func(w *store.Workspace) { w.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String() })

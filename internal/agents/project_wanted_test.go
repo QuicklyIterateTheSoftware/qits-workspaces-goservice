@@ -239,7 +239,7 @@ func TestABadEntryIsSkippedAlone(t *testing.T) {
 	up, slot := e.wantedUp(wantDesk(), room)
 	odd := e.projectAgent("Odd_1", "project.agent", "named-agent", projectID, "")
 	e.pass()
-	other := agents.ProjectAgent{Name: "ui-builder", Surface: "project.ui-builder", State: "STOPPED",
+	other := agents.ProjectAgent{Name: "refiner", Surface: "project.refiner", State: "STOPPED",
 		Token: agents.ProjectAgentToken{Kind: "named-agent", Context: "qits"}}
 	rows := func() []store.AgentWorktree {
 		return []store.AgentWorktree{e.row(up["desk"].AgentID), e.row(up[room.Name].AgentID), e.row(odd.String())}
@@ -279,14 +279,14 @@ func TestABadEntryIsSkippedAlone(t *testing.T) {
 		before, ids := rows(), len(e.rows())
 		got := e.want(append(statement, other)...)
 		if i == 0 {
-			ids++ // the ui-builder
+			ids++ // the refiner
 		}
 		if after := rows(); !reflect.DeepEqual(after, before) {
 			t.Errorf("%s:\n%+v\nbefore:\n%+v", c.name, after, before)
 		}
 		if len(got) != 4 || len(e.rows()) != ids {
 			t.Errorf("%s: %d agents answered, %d rows, want %d", c.name, len(got), len(e.rows()), ids)
-		} else if d := deref(e.row(got["ui-builder"].AgentID).Description); d != c.name {
+		} else if d := deref(e.row(got["refiner"].AgentID).Description); d != c.name {
 			t.Errorf("%s: the other entry was not applied: %q", c.name, d)
 		}
 	}
@@ -352,9 +352,9 @@ func TestAnOutageOfTheDatabaseIsAnError(t *testing.T) {
 func today() agents.ProjectAgents {
 	desk, room := wantDesk(), wantRoom()
 	desk.Token.Kind, desk.Token.Context, room.Token.Entity = "desk-delivery", "qits", "qits-9"
-	builder := agents.ProjectAgent{Name: "ui-builder", Surface: "project.ui-builder", State: "STOPPED",
+	refiner := agents.ProjectAgent{Name: "refiner", Surface: "project.refiner", State: "STOPPED",
 		Token: agents.ProjectAgentToken{Kind: "named-agent", Context: "qits"}}
-	return agents.ProjectAgents{ProjectSlug: "qits", RepositoryID: byName, Agents: []agents.ProjectAgent{desk, builder, room}}
+	return agents.ProjectAgents{ProjectSlug: "qits", RepositoryID: byName, Agents: []agents.ProjectAgent{desk, refiner, room}}
 }
 
 // everything is every agent's whole row, with what a start, a stop and a token leave behind.
@@ -367,7 +367,7 @@ func (e *env) everything() string {
 	return fmt.Sprintf("%s\n%s\n%d minted", rows, e.ids(), len(e.tokens.projectAsks))
 }
 
-// liveToday brings today's statement up: the desk and the room run, the ui-builder is stopped.
+// liveToday brings today's statement up: the desk and the room run, the refiner is stopped.
 func liveToday(t *testing.T) (*env, int64) {
 	t.Helper()
 	e := newEnv(t)
@@ -379,8 +379,8 @@ func liveToday(t *testing.T) (*env, int64) {
 			t.Fatalf("%s is not up: %+v", deref(a.AgentName), a)
 		}
 	}
-	if up["ui-builder"].RunState != apigen.AgentRunStateStopped {
-		t.Fatalf("the ui-builder is %s", up["ui-builder"].RunState)
+	if up["refiner"].RunState != apigen.AgentRunStateStopped {
+		t.Fatalf("the refiner is %s", up["refiner"].RunState)
 	}
 	return e, slot
 }
@@ -508,5 +508,69 @@ func TestEveryMessageToABusyDeskIsKeptInOrder(t *testing.T) {
 	}
 	if v := e.want(wantDesk())["desk"]; v.MessageUnheard {
 		t.Fatalf("told, its project reads %+v", v)
+	}
+}
+
+// Renaming ui-builder <-> refiner adopts the existing project agent row in place, preserving its
+// agentId, sessionId, workspaceId and stored images across both rollout and rollback (qits-6153).
+func TestUiBuilderAndRefinerAdoptInPlace(t *testing.T) {
+	e := newEnv(t)
+	uiBuilder := agents.ProjectAgent{
+		Name: "ui-builder", Surface: "project.ui-builder", Description: "UI builder", State: "STOPPED",
+		SessionID: "session-refiner-kept",
+		Token:     agents.ProjectAgentToken{Kind: "named-agent", Context: projectID},
+	}
+	up, slot := e.wantedUp(wantDesk(), uiBuilder)
+	orig := up["ui-builder"]
+	if orig.SessionID == nil || *orig.SessionID != "session-refiner-kept" {
+		t.Fatalf("initial ui-builder reads %+v", orig)
+	}
+	e.exec(`update agent_worktree set workspace_id = $2 where id = $1`, orig.AgentID, slot)
+	e.exec(`insert into agent_prompt_attachment (id, agent_id, mime_type, label, source, bytes, created_at)
+		values ('img-1', $1, 'image/png', 'picker', 'ELEMENT', '\x89504e47', now())`, orig.AgentID)
+	rowsBefore := len(e.rows())
+
+	// A malformed refiner entry must not drop the existing ui-builder row.
+	badRefiner := agents.ProjectAgent{Name: "refiner", Surface: " ", State: "STOPPED",
+		Token: agents.ProjectAgentToken{Kind: "named-agent", Context: projectID}}
+	if got := e.want(wantDesk(), badRefiner); got["ui-builder"].AgentID != orig.AgentID || len(e.rows()) != rowsBefore {
+		t.Fatalf("skipped refiner entry altered ui-builder: %+v (%d rows)", got, len(e.rows()))
+	}
+
+	// Forward rollout: ui-builder -> refiner in place.
+	refiner := agents.ProjectAgent{
+		Name: "refiner", Surface: "project.refiner", Description: "Refiner", State: "STOPPED",
+		SessionID: "should-not-replace-existing",
+		Token:     agents.ProjectAgentToken{Kind: "named-agent", Context: projectID},
+	}
+	afterRollout := e.want(wantDesk(), refiner)
+	if len(afterRollout) != 2 || len(e.rows()) != rowsBefore {
+		t.Fatalf("rollout created or dropped rows: got=%+v rows=%d want=%d", afterRollout, len(e.rows()), rowsBefore)
+	}
+	rView := afterRollout["refiner"]
+	if rView.AgentID != orig.AgentID || rView.Surface != "project.refiner" || deref(rView.SessionID) != "session-refiner-kept" ||
+		rView.WorkspaceRowID == nil || *rView.WorkspaceRowID != slot {
+		t.Fatalf("rollout did not adopt in place: %+v (orig=%+v)", rView, orig)
+	}
+	var imgCount int
+	if err := e.db.QueryRow(context.Background(), `select count(*) from agent_prompt_attachment where agent_id = $1`, orig.AgentID).Scan(&imgCount); err != nil || imgCount != 1 {
+		t.Fatalf("stored images after rollout: count=%d err=%v", imgCount, err)
+	}
+
+	// Rollback: refiner -> ui-builder in place.
+	afterRollback := e.want(wantDesk(), uiBuilder)
+	if len(afterRollback) != 2 || len(e.rows()) != rowsBefore {
+		t.Fatalf("rollback created or dropped rows: got=%+v rows=%d want=%d", afterRollback, len(e.rows()), rowsBefore)
+	}
+	uView := afterRollback["ui-builder"]
+	if uView.AgentID != orig.AgentID || uView.Surface != "project.ui-builder" || deref(uView.SessionID) != "session-refiner-kept" ||
+		uView.WorkspaceRowID == nil || *uView.WorkspaceRowID != slot {
+		t.Fatalf("rollback did not adopt in place: %+v (orig=%+v)", uView, orig)
+	}
+
+	// If both are explicitly named together, neither adopts the other.
+	both := e.want(wantDesk(), uiBuilder, refiner)
+	if len(both) != 3 || both["ui-builder"].AgentID != orig.AgentID || both["refiner"].AgentID == orig.AgentID {
+		t.Fatalf("both named together should keep distinct rows: %+v", both)
 	}
 }
