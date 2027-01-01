@@ -213,3 +213,18 @@ func TestWorkAgentsAndAllTheirClaims(t *testing.T) {
 		t.Fatalf("claims %+v %v", got, err)
 	}
 }
+
+func TestInsertNodeAdhocSlot(t *testing.T) {
+	ctx := context.Background()
+	q := store.New(testkit.Database(t))
+	w, err := q.InsertNodeAdhocSlot(ctx, store.InsertNodeAdhocSlotParams{RepositoryID: "r1", Leader: "alice"})
+	must(t, "insert node adhoc", err)
+	if !w.Adhoc || w.Home == nil || *w.Home != apigen.WorkspaceHomeNodes.String() || w.AdminAgents ||
+		w.Leader == nil || *w.Leader != "alice" || w.Standing || w.Host != nil || w.DaemonApiToken != nil ||
+		w.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() {
+		t.Fatalf("node adhoc slot: %+v", w)
+	}
+	adhoc, err := q.ListActiveAdhocWorkspaceIDs(ctx)
+	must(t, "list", err)
+	sameIDs(t, "ad-hoc", adhoc, w.ID)
+}

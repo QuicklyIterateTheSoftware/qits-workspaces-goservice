@@ -473,6 +473,92 @@ func (q *Queries) InsertAdhocSlot(ctx context.Context, arg InsertAdhocSlotParams
 	return i, err
 }
 
+const insertNodeAdhocSlot = `-- name: InsertNodeAdhocSlot :one
+with next as (select nextval(pg_get_serial_sequence('workspace', 'id')) as id)
+insert into workspace (id, workspace_id, repository_id, status, runtime_status, adhoc, home, leader, causation_id, admin_agents,
+  repository_project, repository_name, repository_named_at)
+select next.id, 'ws-' || next.id, nullif($1::text, ''), 'ACTIVE', 'STOPPED', true, 'nodes',
+       $2::text, $3::uuid, false,
+       $4::text, $5::text,
+       case when $5::text is not null then now() end
+from next
+returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb
+`
+
+type InsertNodeAdhocSlotParams struct {
+	RepositoryID      string
+	Leader            string
+	CausationID       *uuid.UUID
+	RepositoryProject *string
+	RepositoryName    *string
+}
+
+// An ACTIVE, STOPPED ad-hoc workspace placed on a cluster node via nodes-control (qits-6151).
+func (q *Queries) InsertNodeAdhocSlot(ctx context.Context, arg InsertNodeAdhocSlotParams) (Workspace, error) {
+	row := q.db.QueryRow(ctx, insertNodeAdhocSlot,
+		arg.RepositoryID,
+		arg.Leader,
+		arg.CausationID,
+		arg.RepositoryProject,
+		arg.RepositoryName,
+	)
+	var i Workspace
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.RepositoryID,
+		&i.Status,
+		&i.RuntimeStatus,
+		&i.RuntimeError,
+		&i.Preamble,
+		&i.Result,
+		&i.CreatedAt,
+		&i.ResolvedAt,
+		&i.CausationID,
+		&i.CommissionedTokenID,
+		&i.CommissionedTokenSubject,
+		&i.CommissionedToken,
+		&i.LeaseID,
+		&i.OomKills,
+		&i.OomScope,
+		&i.QueuedAt,
+		&i.Standing,
+		&i.Adhoc,
+		&i.Leader,
+		&i.Host,
+		&i.DaemonApiToken,
+		&i.ProjectAgents,
+		&i.AdminAgents,
+		&i.RepositoryProject,
+		&i.RepositoryName,
+		&i.RepositoryNamedAt,
+		&i.AgentConfigurationError,
+		&i.RecreateRequestedAt,
+		&i.RecreateRequestedBy,
+		&i.Home,
+		&i.ContainerID,
+		&i.Node,
+		&i.ContainerGeneration,
+		&i.ContainerGoneAt,
+		&i.ContainerOomGeneration,
+		&i.DaemonConnectedAt,
+		&i.RemovedByLeaderAt,
+		&i.ContainerMemoryMb,
+		&i.ContainerMemoryTargetMb,
+		&i.ContainerMemoryWaits,
+		&i.LastOomAt,
+		&i.LastOomMemoryMb,
+	)
+	return i, err
+}
+
 const insertProjectSlot = `-- name: InsertProjectSlot :one
 with next as (select nextval(pg_get_serial_sequence('workspace', 'id')) as id)
 insert into workspace (id, workspace_id, repository_id, status, runtime_status, project_agents, causation_id,

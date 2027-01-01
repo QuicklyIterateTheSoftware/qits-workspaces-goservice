@@ -27,7 +27,7 @@ func noDaemonWithin(limit time.Duration) string {
 // failedToConnect: the row is FAILED for the connect limit alone, and its container may still come
 // up. Without its token no daemon of it can connect any more.
 func failedToConnect(w store.Workspace) bool {
-	return w.Status == apigen.WorkspaceStatusActive.String() && !w.Adhoc &&
+	return w.Status == apigen.WorkspaceStatusActive.String() && !isLocalAdhoc(w) &&
 		w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() && strings.HasPrefix(deref(w.RuntimeError), noDaemonDialed) &&
 		(w.LeaseID != nil || w.ContainerID != nil) && w.CommissionedTokenID != nil
 }

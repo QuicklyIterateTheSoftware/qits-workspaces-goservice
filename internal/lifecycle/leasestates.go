@@ -408,7 +408,7 @@ func (s *Service) awaitDaemon(ctx context.Context, rowID int64, h home) {
 			s.noteLate(row, slot)
 			then = goOnLate
 		}
-		if slot.failed && !row.Adhoc {
+		if slot.failed && !isLocalAdhoc(row) {
 			token = clearToken(&row)
 		}
 		if to == apigen.WorkspaceRuntimeStatusRunning.String() && row.ProjectAgents {

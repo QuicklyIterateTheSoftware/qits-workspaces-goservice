@@ -150,6 +150,41 @@ func TestOriginPoliciesForCORSAndWebSocketBearer(t *testing.T) {
 				t.Errorf("%s bearer GET ACAC=%q, want empty", origin, got)
 			}
 
+			// Preflight OPTIONS and bearer POST for node-placed Ad Hoc agent creation (qits-6151).
+			served = 0
+			preAdhoc := httptest.NewRecorder()
+			req = httptest.NewRequest("OPTIONS", "/workspaces/api/adhoc/agents", nil)
+			req.Header.Set("Origin", origin)
+			req.Header.Set("Access-Control-Request-Method", "POST")
+			req.Header.Set("Access-Control-Request-Headers", "authorization, content-type")
+			h.ServeHTTP(preAdhoc, req)
+			if preAdhoc.Code != http.StatusNoContent || served != 0 {
+				t.Errorf("%s adhoc preflight: code=%d served=%d", origin, preAdhoc.Code, served)
+			}
+			if got := preAdhoc.Header().Get("Access-Control-Allow-Origin"); got != origin {
+				t.Errorf("%s adhoc preflight ACAO=%q, want %q", origin, got, origin)
+			}
+			if got := preAdhoc.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+				t.Errorf("%s adhoc preflight ACAC=%q, want empty", origin, got)
+			}
+
+			served, gotAuth = 0, ""
+			rec = httptest.NewRecorder()
+			req = httptest.NewRequest("POST", "/workspaces/api/adhoc/agents", strings.NewReader(`{"projectId":"shop","home":"nodes","admin":false}`))
+			req.Header.Set("Origin", origin)
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || served != 1 || gotAuth != "Bearer "+token {
+				t.Errorf("%s adhoc bearer POST: code=%d served=%d auth=%q", origin, rec.Code, served, gotAuth)
+			}
+			if got := rec.Header().Get("Access-Control-Allow-Origin"); got != origin {
+				t.Errorf("%s adhoc bearer POST ACAO=%q, want %q", origin, got, origin)
+			}
+			if got := rec.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+				t.Errorf("%s adhoc bearer POST ACAC=%q, want empty", origin, got)
+			}
+
 			// WebSocket qits.bearer upgrade passes the gate on terminal and audio routes.
 			for _, wsPath := range wsPaths {
 				served, gotAuth = 0, ""

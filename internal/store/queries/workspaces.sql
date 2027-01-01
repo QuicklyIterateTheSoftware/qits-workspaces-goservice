@@ -96,6 +96,25 @@ returning id, workspace_id, repository_id, status, runtime_status, runtime_error
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
   container_memory_waits, last_oom_at, last_oom_memory_mb;
 
+-- name: InsertNodeAdhocSlot :one
+-- An ACTIVE, STOPPED ad-hoc workspace placed on a cluster node via nodes-control (qits-6151).
+with next as (select nextval(pg_get_serial_sequence('workspace', 'id')) as id)
+insert into workspace (id, workspace_id, repository_id, status, runtime_status, adhoc, home, leader, causation_id, admin_agents,
+  repository_project, repository_name, repository_named_at)
+select next.id, 'ws-' || next.id, nullif(sqlc.arg(repository_id)::text, ''), 'ACTIVE', 'STOPPED', true, 'nodes',
+       sqlc.arg(leader)::text, sqlc.narg(causation_id)::uuid, false,
+       sqlc.narg(repository_project)::text, sqlc.narg(repository_name)::text,
+       case when sqlc.narg(repository_name)::text is not null then now() end
+from next
+returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb;
+
 -- name: SetWorkspaceDaemonAPIToken :execrows
 -- A start's fresh secret for an ad-hoc workspace's daemon API. The host is that of the lease to
 -- come, so it is empty until somebody claims it.

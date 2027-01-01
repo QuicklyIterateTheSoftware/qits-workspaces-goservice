@@ -201,7 +201,7 @@ func (s *Service) awaitProvision(ctx context.Context, rowID int64) (*provisionSl
 	s.mu.Unlock()
 	connect, total := s.Settings.ProvisionConnectTimeout, s.Settings.ProvisionTimeout
 	if row, err := s.q.GetWorkspace(ctx, rowID); err == nil {
-		if row.Adhoc && s.Settings.AdhocConnectTimeout > 0 {
+		if isLocalAdhoc(row) && s.Settings.AdhocConnectTimeout > 0 {
 			connect = s.Settings.AdhocConnectTimeout
 		}
 		if row.LeaseID != nil && !started {

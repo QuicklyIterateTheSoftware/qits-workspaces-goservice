@@ -560,7 +560,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		}
 		return s.failUnplaceable(ctx, row, "", err.Error(), nil, narrate)
 	}
-	if row.Adhoc {
+	if isLocalAdhoc(row) {
 		if err := s.retirePreviousLease(ctx, row.ID, "start", "retired by a new start"); err != nil {
 			return "", err
 		}
@@ -594,7 +594,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 		return s.failUnplaceable(ctx, row, tokenID, specUncomposed+err.Error(), nil, narrate)
 	}
 	// The daemon clones by the project's UUID and compares projects by it, and the session volume is named by one.
-	if !row.Adhoc && parseUUID(repo.ProjectID) == nil {
+	if !isLocalAdhoc(row) && parseUUID(repo.ProjectID) == nil {
 		return s.failUnplaceable(ctx, row, tokenID, codeProjectUnknown+": the githost names no project that qits-projects lists for the repository "+
 			current.Repository().Key()+", and a workspace needs one for its checkout and its session files", nil, narrate)
 	}
@@ -614,7 +614,7 @@ func (s *Service) beginStart(ctx context.Context, row store.Workspace, narrate b
 	spec := composeSpec(s.Settings, pl, workspaceRow{ID: current.ID, WorkspaceID: current.WorkspaceID,
 		RepositoryID: cmp.Or(deref(current.RepositoryID), repo.ID), Token: deref(current.CommissionedToken),
 		TokenSubject: deref(current.CommissionedTokenSubject), ProjectAgents: current.ProjectAgents}, repo, s.trustAnchors(), agentConfigJSON)
-	if !row.Adhoc {
+	if !isLocalAdhoc(row) {
 		if unconfigured != "" {
 			s.log().Warn("a workspace starts without its agent configuration", "workspace", row.ID, "reason", unconfigured)
 		}
@@ -958,7 +958,7 @@ func (s *Service) decommission(ctx context.Context, rowID int64) error {
 // is ENDED: 504 when it is still ending after adhocEndingDeadline. The caller writes the row.
 func (s *Service) retirePreviousLease(ctx context.Context, rowID int64, verb, why string) error {
 	row, err := s.q.GetWorkspace(ctx, rowID)
-	if err != nil || !row.Adhoc || row.LeaseID == nil {
+	if err != nil || !isLocalAdhoc(row) || row.LeaseID == nil {
 		return nil
 	}
 	id := row.LeaseID.String()
@@ -1005,12 +1005,12 @@ func (s *Service) stop(ctx context.Context, row store.Workspace, by string) erro
 		// Before its waiting start is taken off the row: from then on the agents' scheduler may start it.
 		s.Agents.StopAsked(ctx, row.ID, by)
 	}
-	if !row.Adhoc && placedOnNodes(row) {
+	if !isLocalAdhoc(row) && placedOnNodes(row) {
 		return s.stopOnNodes(ctx, row, by)
 	}
 	why := reason("stop-container", by)
 	var was string
-	if row.Adhoc && row.LeaseID != nil {
+	if isLocalAdhoc(row) && row.LeaseID != nil {
 		leaseID := *row.LeaseID
 		l, found, err := s.endKept(ctx, leaseID.String(), why)
 		if err != nil {
@@ -1313,7 +1313,7 @@ func (s *Service) discard(ctx context.Context, row store.Workspace, result strin
 // It never stands in the way of the resolution.
 func (s *Service) releaseFromTarget(ctx context.Context, row store.Workspace) {
 	s.abandonStart(row.ID, "The workspace was resolved.", true)
-	if !row.Adhoc {
+	if !isLocalAdhoc(row) {
 		if row.ContainerID != nil {
 			// nodes-control's orphan timer removes its volume: there is nothing to purge (qits-5341).
 			s.releaseContainer(ctx, row)

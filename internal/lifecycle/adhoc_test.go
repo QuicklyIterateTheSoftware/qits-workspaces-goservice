@@ -13,6 +13,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -258,4 +259,74 @@ func TestAnAdhocWorkspaceIsMadeForAdminAgentsOrNot(t *testing.T) {
 			t.Fatalf("%v: the view %+v %v", admin, got, err)
 		}
 	}
+}
+
+// A node-placed ad-hoc workspace (qits-6151) is placed, watched (including node-away), stopped, and
+// discarded through nodes-control while remaining isolated from generic workspace verbs.
+func TestNodePlacedAdhocWorkspaceLifecycle(t *testing.T) {
+	e := onNodes(t, lt.NodeLab)
+	w, err := e.Service.CreateAdhocSlotOnNodes(ctx, lt.RepoID, leader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !w.Adhoc || str(w.Home) != apigen.WorkspaceHomeNodes.String() || w.AdminAgents || str(w.Leader) != leader || w.LeaseID != nil {
+		t.Fatalf("slot: %+v", w)
+	}
+	// Generic workspace API verbs still refuse a node-placed ad-hoc workspace.
+	if _, err := e.Service.Start(ctx, w.ID); err == nil {
+		t.Fatal("generic Start should refuse an ad-hoc workspace")
+	} else {
+		refusal(t, err, 409, lifecycle.CodeAdhocWorkspace)
+	}
+
+	started, err := e.Service.StartAdhoc(ctx, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started.LeaseID != nil || started.ContainerID == nil || str(started.Node) != lt.NodeLab ||
+		started.RuntimeStatus != apigen.WorkspaceRuntimeStatusProvisioning.String() {
+		t.Fatalf("started on nodes: %+v", started)
+	}
+	e.Daemons.Connect(lifecycle.DaemonInfo{RowID: w.ID, ConnectedAt: time.Now()})
+	e.Service.DaemonConnected(w.ID, daemonVersion)
+	e.Service.Provisioned(w.ID, true, "")
+	eventually(t, "RUNNING", func() bool { return status(t, e, w.ID) == apigen.WorkspaceRuntimeStatusRunning.String() })
+
+	// Container watch tracks node-away on node-placed ad-hoc workspaces.
+	cid := started.ContainerID.String()
+	e.Nodes.Set(cid, func(c *nodescontrol.Container) { c.State = nodescontrol.StateNodeAway })
+	e.Service.ReconcileContainers(ctx)
+	away := row(t, e, w.ID)
+	if away.RuntimeStatus != apigen.WorkspaceRuntimeStatusRunning.String() || !strings.HasPrefix(str(away.RuntimeError), "node away") {
+		t.Fatalf("node away: status=%s err=%q", away.RuntimeStatus, str(away.RuntimeError))
+	}
+	e.Nodes.Set(cid, func(c *nodescontrol.Container) { c.State = nodescontrol.StateRunning })
+	e.Service.ReconcileContainers(ctx)
+	if back := row(t, e, w.ID); back.RuntimeError != nil {
+		t.Fatalf("back from away: %q", str(back.RuntimeError))
+	}
+
+	// StopAdhoc stops the container on nodes-control (no local lease involved).
+	if err := e.Service.StopAdhoc(ctx, w.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	stopped := row(t, e, w.ID)
+	if stopped.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() || stopped.ContainerID == nil {
+		t.Fatalf("stopped: %+v", stopped)
+	}
+	e.Nodes.Snapshot(func(n *lt.NodesControl) {
+		if !slices.Contains(n.Stops, cid) {
+			t.Fatalf("expected StopContainer(%s), got stops=%v", cid, n.Stops)
+		}
+	})
+
+	// DiscardAdhoc gives the container up on nodes-control.
+	if err := e.Service.DiscardAdhoc(ctx, w.ID, "removed", true); err != nil {
+		t.Fatal(err)
+	}
+	e.Nodes.Snapshot(func(n *lt.NodesControl) {
+		if !slices.Contains(n.GiveUps, cid) {
+			t.Fatalf("expected GiveUpContainer(%s), got give-ups=%v", cid, n.GiveUps)
+		}
+	})
 }
