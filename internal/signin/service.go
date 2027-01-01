@@ -110,6 +110,11 @@ type attempt struct {
 	containerID string
 	harness     string
 
+	// acceptMu serializes WebSocket upgrade attempts for this sign-in so
+	// concurrent or back-to-back dials cannot race between websocket.Accept
+	// and token consumption. Lock order: acceptMu -> Service.mu (only
+	// ServeSocket acquires acceptMu).
+	acceptMu  sync.Mutex
 	token     []byte // single-use bearer; wiped on WS accept or teardown
 	tokenUsed bool
 

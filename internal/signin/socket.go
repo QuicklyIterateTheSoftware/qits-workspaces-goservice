@@ -44,18 +44,29 @@ func (s *Service) ServeSocket(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	a := s.attempts[signInID]
+	s.mu.Unlock()
 	if a == nil {
-		s.mu.Unlock()
 		http.Error(w, "unknown sign-in", http.StatusNotFound)
 		return
 	}
+
+	// Serialize WebSocket upgrade and token consumption per attempt (lock order:
+	// a.acceptMu -> s.mu) so concurrent or back-to-back dials cannot both pass
+	// validation before the first marks tokenUsed, while keeping websocket.Accept
+	// outside s.mu and preserving the invariant that a failed/non-WS upgrade does
+	// not consume the token.
+	a.acceptMu.Lock()
+
+	s.mu.Lock()
 	if a.terminal() || a.tokenUsed || len(a.token) == 0 {
 		s.mu.Unlock()
+		a.acceptMu.Unlock()
 		http.Error(w, "sign-in ended or token already used", http.StatusGone)
 		return
 	}
 	if subtle.ConstantTimeCompare([]byte(presented), a.token) != 1 {
 		s.mu.Unlock()
+		a.acceptMu.Unlock()
 		http.Error(w, "invalid bearer token", http.StatusUnauthorized)
 		return
 	}
@@ -64,6 +75,7 @@ func (s *Service) ServeSocket(w http.ResponseWriter, r *http.Request) {
 	// Accept the WebSocket BEFORE consuming the single-use token.
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
+		a.acceptMu.Unlock()
 		return
 	}
 
@@ -71,6 +83,7 @@ func (s *Service) ServeSocket(w http.ResponseWriter, r *http.Request) {
 	if a.terminal() || a.tokenUsed || len(a.token) == 0 {
 		cancelled := a.cancelled
 		s.mu.Unlock()
+		a.acceptMu.Unlock()
 		if cancelled {
 			_ = conn.Close(websocket.StatusNormalClosure, "")
 		} else {
@@ -86,6 +99,7 @@ func (s *Service) ServeSocket(w http.ResponseWriter, r *http.Request) {
 		a.connectTimer.Stop()
 	}
 	s.mu.Unlock()
+	a.acceptMu.Unlock()
 
 	conn.SetReadLimit(maxFrameBytes)
 	s.pumpSocket(r.Context(), a, conn)
