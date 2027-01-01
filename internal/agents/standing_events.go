@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
@@ -286,7 +287,8 @@ func (s *Service) queueStandingTurn(ctx context.Context, agentID uuid.UUID, sour
 
 // queueNotice is queueStandingTurn for the agents that may takes.
 func (s *Service) queueNotice(ctx context.Context, agentID uuid.UUID, sourceEventID, text string, may func(store.AgentWorktree) bool) (bool, error) {
-	if strings.TrimSpace(text) == "" {
+	text = notify.WrapNotification(text)
+	if text == "" {
 		return false, nil
 	}
 	var row store.AgentWorktree

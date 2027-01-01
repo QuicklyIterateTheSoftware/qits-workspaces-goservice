@@ -13,6 +13,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/desk"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -147,11 +148,16 @@ func (s *Service) CreateWorker(ctx context.Context, prompt, key, by string, perW
 		v := int32(s.WorkerMemoryMb)
 		initialMemoryMb = &v
 	}
+	initialPrompt := trimmed(&prompt)
+	if initialPrompt != nil {
+		wrapped := notify.WrapNotification(*initialPrompt)
+		initialPrompt = &wrapped
+	}
 	now := s.now().Truncate(time.Microsecond)
 	insert := func(q *store.Queries) error {
 		a, err := q.InsertWorkerAgent(ctx, store.InsertWorkerAgentParams{ID: uuid.Must(uuid.NewV7()), RepositoryID: wrapper.RepositoryID,
 			RepositoryProject: project, RepositoryName: name, Surface: ptr(DefaultStandingSurface), Description: ptr(workerDescription),
-			Harness: harness.String(), CreatedAt: now, PendingText: trimmed(&prompt)})
+			Harness: harness.String(), CreatedAt: now, PendingText: initialPrompt})
 		if err != nil {
 			return err
 		}
@@ -677,6 +683,7 @@ func (s *Service) holdWorker(ctx context.Context, w store.Worker, why string) er
 
 // tellWorker gives the ending worker its next turn, unless it has one by now. left is the leftover work it is about.
 func (s *Service) tellWorker(ctx context.Context, w store.Worker, text string, left *string, held string) error {
+	text = notify.WrapNotification(text)
 	return s.tx(ctx, func(q *store.Queries) error {
 		a, found, err := lockAgent(ctx, q, w.AgentID) // before the worker, as markRemoved does
 		if err != nil || !found || a.State != apigen.AgentStateActive.String() || a.PendingText != nil || a.SaidID != nil {

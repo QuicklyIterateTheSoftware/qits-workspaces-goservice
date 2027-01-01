@@ -275,7 +275,7 @@ func (s *Service) containerToActive(row store.Workspace, c nodescontrol.Containe
 			clearRecreate(&row)
 			row.RuntimeStatus, row.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil
 			a.follow = followStopped
-			if c.State == nodescontrol.StateExited && c.Wanted == "running" && !row.Adhoc && starting(was) {
+			if c.State == nodescontrol.StateExited && c.Wanted == "running" && !isLocalAdhoc(row) && starting(was) {
 				row.RuntimeStatus, row.RuntimeError = apigen.WorkspaceRuntimeStatusFailed.String(), truncated(exitedText(c.ExitCode)+beforeItRan)
 				a.follow = followFailed
 			}

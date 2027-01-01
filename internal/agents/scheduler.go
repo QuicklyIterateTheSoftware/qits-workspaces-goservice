@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -580,17 +581,17 @@ func (s *Service) readsIdle(a store.AgentWorktree) bool {
 
 // NudgeText is the nudge (qits-1460).
 func NudgeText(workID string) string {
-	return "You ended your turn with no open wait and no block on " + workID + ". Carry on with the phase; or, if you are " +
+	return notify.WrapNotification("You ended your turn with no open wait and no block on " + workID + ". Carry on with the phase; or, if you are " +
 		"waiting on something, declare it with `qits wait …` and end your turn; or, if you cannot go on, call " +
-		"`work_block` with what is in the way."
+		"`work_block` with what is in the way.")
 }
 
 // SelfBlockedNudgeText is the nudge for an agent that blocked its own item
 // (qits-1511).
 func SelfBlockedNudgeText(workID string) string {
-	return "You blocked " + workID + " yourself and have no open wait. If what you wait on is a release request, a CI run " +
+	return notify.WrapNotification("You blocked " + workID + " yourself and have no open wait. If what you wait on is a release request, a CI run " +
 		"or a work item, declare it with `qits wait …` so the platform wakes you when it moves, and end your turn; if " +
-		"only a person can move it, leave the block as it is and end your turn."
+		"only a person can move it, leave the block as it is and end your turn.")
 }
 
 // nudgeIdle nudges a dispatched agent that ended its turn with nothing open.

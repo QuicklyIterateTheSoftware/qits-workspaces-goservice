@@ -495,7 +495,7 @@ func TestEveryMessageToABusyDeskIsKeptInOrder(t *testing.T) {
 	if turns := e.daemon.turns(); len(turns) != 0 {
 		t.Fatalf("the busy desk was told %q", turns)
 	}
-	if got := deref(e.row(id).PendingText); got != "first\n\nsecond\n\nthird" {
+	if got := deref(e.row(id).PendingText); got != "<q.n>first</q.n>\n\n<q.n>second</q.n>\n\n<q.n>third</q.n>" {
 		t.Fatalf("the desk still has to hear %q", got)
 	}
 	if v := e.want(wantDesk())["desk"]; !v.MessageUnheard {
@@ -503,7 +503,7 @@ func TestEveryMessageToABusyDeskIsKeptInOrder(t *testing.T) {
 	}
 
 	e.frame(slot, id, apigen.AgentActivityStateIdle.String(), "Stop", ptr(true))
-	if turns := e.daemon.turns(); !slices.Equal(turns, []string{"first\n\nsecond\n\nthird"}) {
+	if turns := e.daemon.turns(); !slices.Equal(turns, []string{"<q.n>first</q.n>\n\n<q.n>second</q.n>\n\n<q.n>third</q.n>"}) {
 		t.Fatalf("the idle desk was told %q", turns)
 	}
 	if v := e.want(wantDesk())["desk"]; v.MessageUnheard {

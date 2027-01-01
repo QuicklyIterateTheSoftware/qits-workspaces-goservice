@@ -506,7 +506,11 @@ func (f *fakeLife) CreateAdhocSlot(ctx context.Context, repositoryID, leader str
 	return f.q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: repositoryID, Leader: leader, AdminAgents: admin})
 }
 
-// StartAdhoc leaves a live lease alone, else gives the row a new one to claim.
+func (f *fakeLife) CreateAdhocSlotOnNodes(ctx context.Context, repositoryID, leader string) (store.Workspace, error) {
+	return f.q.InsertNodeAdhocSlot(ctx, store.InsertNodeAdhocSlotParams{RepositoryID: repositoryID, Leader: leader})
+}
+
+// StartAdhoc leaves a live lease or node placement alone, else gives the row a new one.
 func (f *fakeLife) StartAdhoc(ctx context.Context, id int64) (store.Workspace, error) {
 	f.mu.Lock()
 	f.adhocStarts = append(f.adhocStarts, id)
@@ -516,8 +520,25 @@ func (f *fakeLife) StartAdhoc(ctx context.Context, id int64) (store.Workspace, e
 		return store.Workspace{}, err
 	}
 	w, err := f.q.GetWorkspace(ctx, id)
-	if err != nil || (w.LeaseID != nil && w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String()) {
+	if err != nil {
 		return w, err
+	}
+	if w.Home != nil && *w.Home == apigen.WorkspaceHomeNodes.String() {
+		if w.ContainerID != nil && w.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() && w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() {
+			return w, nil
+		}
+		if w.ContainerID == nil {
+			w.ContainerID = ptr(uuid.New())
+		}
+		w.Node = ptr("ws-proof")
+		w.RuntimeStatus = apigen.WorkspaceRuntimeStatusProvisioning.String()
+		if _, err := f.q.UpdateWorkspace(ctx, updateOf(w)); err != nil {
+			return w, err
+		}
+		return f.q.GetWorkspace(ctx, id)
+	}
+	if w.LeaseID != nil && w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() {
+		return w, nil
 	}
 	w.LeaseID, w.RuntimeStatus, w.QueuedAt = ptr(uuid.New()), apigen.WorkspaceRuntimeStatusQueued.String(), ptr(time.Now())
 	if _, err := f.q.UpdateWorkspace(ctx, updateOf(w)); err != nil {
@@ -538,7 +559,7 @@ func (f *fakeLife) StopAdhoc(ctx context.Context, id int64, _ string) error {
 	if err != nil {
 		return err
 	}
-	w.RuntimeStatus, w.LeaseID = apigen.WorkspaceRuntimeStatusStopped.String(), nil
+	w.RuntimeStatus, w.LeaseID, w.CommissionedTokenID, w.QueuedAt = apigen.WorkspaceRuntimeStatusStopped.String(), nil, nil, nil
 	_, err = f.q.UpdateWorkspace(ctx, updateOf(w))
 	return err
 }

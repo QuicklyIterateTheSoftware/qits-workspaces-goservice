@@ -13,6 +13,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -41,16 +42,17 @@ func (e *env) present(slot int64, id, command, state, hook string) {
 
 // A resumed Antigravity session sends no hook without a turn, and then hears nothing (qits-5626).
 func TestAResumedAntigravityWorkerGetsATurn(t *testing.T) {
-	for harness, want := range map[apigen.AgentHarness]any{apigen.AgentHarnessAgy: agents.ResumeText, apigen.AgentHarnessClaude: nil} {
+	for harness, want := range map[apigen.AgentHarness]any{apigen.AgentHarnessAgy: notify.WrapNotification(agents.ResumeText), apigen.AgentHarnessClaude: nil} {
 		t.Run(harness.String(), func(t *testing.T) {
 			e := newWorkers(t)
 			id, slot := e.startedAs(harness)
 			got, _ := e.daemon.starts()[0].body["instruction"].(string)
 			if harness == apigen.AgentHarnessClaude {
-				if got != "go" {
+				if got != "<q.n>go</q.n>" {
 					t.Fatalf("first told %q", got)
 				}
-			} else if !strings.HasPrefix(got, "go\n\n") ||
+			} else if !strings.HasPrefix(got, "<q.n>go</q.n>\n\n<q.n>") ||
+				!strings.HasSuffix(got, "</q.n>") ||
 				!strings.Contains(got, "/claude-home/.claude/projects/-workspace-base-qits/memory") ||
 				!strings.Contains(got, "MEMORY.md") ||
 				!strings.Contains(got, "summarised") ||
@@ -196,12 +198,13 @@ func TestAnEmptyPromptWorkerGetsTheNotesHintOnlyOnAntigravity(t *testing.T) {
 			}
 			got, _ := starts[0].body["instruction"].(string)
 			if harness == apigen.AgentHarnessClaude {
-				if got != agents.DefaultStandingInitialPrompt {
+				if got != notify.WrapNotification(agents.DefaultStandingInitialPrompt) {
 					t.Fatalf("claude told %q", got)
 				}
 				return
 			}
-			if !strings.HasPrefix(got, agents.DefaultStandingInitialPrompt+"\n\n") ||
+			if !strings.HasPrefix(got, notify.WrapNotification(agents.DefaultStandingInitialPrompt)+"\n\n<q.n>") ||
+				!strings.HasSuffix(got, "</q.n>") ||
 				!strings.Contains(got, "/claude-home/.claude/projects/-workspace-base-qits/memory") ||
 				!strings.Contains(got, "MEMORY.md") ||
 				!strings.Contains(got, "summarised") {
@@ -242,7 +245,8 @@ func TestARetriedAntigravityWorkerStartDoesNotDuplicateTheNotesHint(t *testing.T
 			t.Fatalf("start %d instruction changed:\nfirst: %q\ngot:   %q", i, first, got)
 		}
 	}
-	if !strings.HasPrefix(first, "go\n\n") ||
+	if !strings.HasPrefix(first, "<q.n>go</q.n>\n\n<q.n>") ||
+		!strings.HasSuffix(first, "</q.n>") ||
 		strings.Count(first, "/claude-home/.claude/projects/-workspace-base-qits/memory") != 1 ||
 		strings.Count(first, "Shared notes:") != 1 {
 		t.Fatalf("unexpected retried instruction: %q", first)

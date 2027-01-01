@@ -40,6 +40,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/feed"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/selection"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
@@ -998,6 +999,7 @@ func (s *Service) wake(ctx context.Context, q *store.Queries, agentID uuid.UUID,
 	if a.State != apigen.AgentStateActive.String() {
 		return nil, nil
 	}
+	turn = notify.WrapNotification(turn)
 	if a.PendingText == nil {
 		a.PendingText = &turn
 	} else {
@@ -2122,6 +2124,7 @@ func (s *Service) wakeStandingBySubject(ctx context.Context, q *store.Queries, s
 			return nil, err
 		}
 	}
+	turn = notify.WrapNotification(turn)
 	if a.PendingText == nil {
 		a.PendingText = &turn
 	} else {

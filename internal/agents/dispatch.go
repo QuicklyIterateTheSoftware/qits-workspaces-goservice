@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
@@ -155,6 +156,9 @@ func (s *Service) Deliver(ctx context.Context, id uuid.UUID, text string, compac
 	said := trimSpace(text)
 	if said == "" {
 		return Delivery{}, badRequest("A turn needs text.")
+	}
+	if by == "" {
+		said = notify.WrapNotification(said)
 	}
 	var before string
 	var a store.AgentWorktree

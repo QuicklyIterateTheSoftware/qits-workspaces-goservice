@@ -53,7 +53,7 @@ func DaemonIsOver(w store.Workspace) bool {
 // MayStillClone tells whether the workspace is FAILED because its connected daemon said no result within
 // ProvisionTimeout and still holds its token, so its container may still be cloning (qits-5974).
 func MayStillClone(w store.Workspace) bool {
-	return w.Status == apigen.WorkspaceStatusActive.String() && !w.Adhoc &&
+	return w.Status == apigen.WorkspaceStatusActive.String() && !isLocalAdhoc(w) &&
 		w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() &&
 		strings.HasPrefix(deref(w.RuntimeError), noProvisionResult) &&
 		w.CommissionedTokenID != nil

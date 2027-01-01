@@ -565,6 +565,10 @@ type CreateAdhocAgentRequest struct {
 	// exists. Only a person with qits:admin or an admin agent may ask. It may share a workspace
 	// with other agents, and agents of one workspace can read each other's token.
 	Admin *bool `json:"admin,omitempty"`
+	// Where the ad-hoc workspace runs: 'lease' (default) keeps a local lease for the leader's
+	// qits CLI; 'nodes' places a non-admin workspace container on a cluster placement node via
+	// nodes-control (available from browser sessions as well as CLI).
+	Home WorkspaceHome `json:"home,omitzero"`
 	// The project, by its id or slug.
 	ProjectID string `json:"projectId"`
 	// The agent's name, unique in the project. Left out: one is made up.

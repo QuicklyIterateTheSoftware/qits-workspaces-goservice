@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
@@ -248,7 +249,7 @@ func (s *Service) deliverNotice(ctx context.Context, id uuid.UUID, commentID str
 		if err != nil || n == 0 {
 			return err
 		}
-		s.appendTurn(&row, text, false)
+		s.appendTurn(&row, notify.WrapNotification(text), false)
 		a, said = row, true
 		return update(ctx, q, row)
 	})

@@ -10,6 +10,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -50,12 +51,12 @@ func TestAClaudeDeskStoppedInTheMiddleOfATurnIsToldToGoOn(t *testing.T) {
 		before func(d *desk)
 		want   string
 	}{
-		"in a turn": {(*desk).works, agents.ResumeText},
+		"in a turn": {(*desk).works, notify.WrapNotification(agents.ResumeText)},
 		"its turn left something in the background": {func(d *desk) {
 			d.works()
 			d.sent(d.slot, daemonproto.AgentActivity{AgentID: ptr(d.id.String()), CommandID: d.agentRow(d.id).CommandID, SessionID: ptr(oldSession), State: ptr("IDLE"),
 				HookEvent: ptr("Stop"), AwaitingInput: ptr(false), BackgroundWork: ptr(true), At: time.Now().UnixMilli()})
-		}, agents.ResumeText},
+		}, notify.WrapNotification(agents.ResumeText)},
 		"its turn had ended": {func(d *desk) {
 			d.works()
 			d.hookOf(*d.agentRow(d.id).CommandID, oldSession, "IDLE", "Stop")
@@ -96,7 +97,7 @@ func TestAClaudeDeskHearsTheResumeTextOnce(t *testing.T) {
 	d := newDesk(t)
 	d.works()
 	d.containerStops()
-	if got := deref(d.back().Instruction); got != agents.ResumeText {
+	if got := deref(d.back().Instruction); got != notify.WrapNotification(agents.ResumeText) {
 		t.Fatalf("told %q", got)
 	}
 	d.containerStops()
@@ -116,7 +117,7 @@ func TestARestartOfTheServiceKeepsThatADeskIsInATurn(t *testing.T) {
 	}
 	d.containerStops()
 	d.next()
-	if req := d.startRequest(d.id.String()); deref(req.Instruction) != agents.ResumeText || len(d.h.launched()) != launched+1 {
+	if req := d.startRequest(d.id.String()); deref(req.Instruction) != notify.WrapNotification(agents.ResumeText) || len(d.h.launched()) != launched+1 {
 		t.Fatalf("%d launches, told %+v", len(d.h.launched())-launched, req)
 	}
 	d.next()
@@ -132,7 +133,7 @@ func TestALostAnswerOfAStartDoesNotLaunchTheDeskTwice(t *testing.T) {
 	d.containerStops()
 	launched := len(d.h.launched())
 	d.h.set(func(h *harnesses) { h.loseNext = true })
-	if got := deref(d.back().Instruction); got != agents.ResumeText {
+	if got := deref(d.back().Instruction); got != notify.WrapNotification(agents.ResumeText) {
 		t.Fatalf("told %q", got)
 	}
 	d.pass()
@@ -175,7 +176,7 @@ func TestAClaudeDeskThatCrashedInATurnIsToldToGoOn(t *testing.T) {
 	n := len(d.daemon.starts())
 	d.sent(d.slot, daemonproto.AgentHarnessExit{AgentID: ptr(d.id.String()), CommandID: d.agentRow(d.id).CommandID, ExitCode: ptr(1), StoppedBy: ptr(agents.StoppedBySelf)})
 	d.pass()
-	if req := d.startRequest(d.id.String()); len(d.daemon.starts()) == n || deref(req.Instruction) != agents.ResumeText {
+	if req := d.startRequest(d.id.String()); len(d.daemon.starts()) == n || deref(req.Instruction) != notify.WrapNotification(agents.ResumeText) {
 		t.Fatalf("%d starts more, told %+v", len(d.daemon.starts())-n, req)
 	}
 }
@@ -214,7 +215,7 @@ func TestNoOtherClaudeAgentIsToldToGoOn(t *testing.T) {
 			e.pass()
 			want := ""
 			if name == "the Refiner" {
-				want = agents.ResumeText
+				want = notify.WrapNotification(agents.ResumeText)
 			}
 			if req := e.startRequest(id); len(e.daemon.starts()) != n+1 || deref(req.SessionID) != "session-1" || deref(req.Instruction) != want {
 				t.Fatalf("%d starts more, told %+v", len(e.daemon.starts())-n, req)

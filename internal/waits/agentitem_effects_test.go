@@ -75,8 +75,8 @@ func TestAJoinedBranchsWaitIsHeldForItsItem(t *testing.T) {
 	eq(t, deref(open[0].WorkQualifiedID), it.qid)
 	e.step(t, "ticket/"+it.qid, "LIVE", "")
 	turn := e.pending(id)
-	contains(t, turn, `Wait closed: ticket/`+it.qid+` in qits-ci-service is LIVE`)
-	contains(t, turn+"$", `Your label: "branch ticket/`+it.qid+` live in qits-ci-service"$`)
+	contains(t, turn, `<q.n>Wait closed: ticket/`+it.qid+` in qits-ci-service is LIVE`)
+	contains(t, turn+"$", `Your label: "branch ticket/`+it.qid+` live in qits-ci-service"</q.n>$`)
 }
 
 type hangingItems struct{}

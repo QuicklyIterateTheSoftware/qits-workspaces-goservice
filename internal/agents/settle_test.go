@@ -79,7 +79,7 @@ func TestATurnWaitsUntilTheDaemonCannotTypeARename(t *testing.T) {
 				t.Fatalf("said %v after the event at %v", at, since)
 			}
 			e.idle()
-			if turns := e.daemon.turns(); !slices.Equal(turns, []string{"more"}) || e.row(id).PendingText != nil {
+			if turns := e.daemon.turns(); !slices.Equal(turns, []string{"<q.n>more</q.n>"}) || e.row(id).PendingText != nil {
 				t.Fatalf("turns %v, still waiting %v", turns, e.row(id).PendingText)
 			}
 		})

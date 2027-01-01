@@ -68,8 +68,9 @@ type Lifecycle interface {
 	// AwaitsLateDaemon: the workspace is FAILED since its daemon did not connect in time, and may still
 	// come up. Until it does, or the time for it is over, no agent starts it or leaves it (qits-5438).
 	AwaitsLateDaemon(w store.Workspace) bool
-	// The ad-hoc workspaces' own verbs (qits-4755): the ones beside refuse them.
+	// The ad-hoc workspaces' own verbs (qits-4755, qits-6151): the ones beside refuse them.
 	CreateAdhocSlot(ctx context.Context, repositoryID, leader string, admin bool) (store.Workspace, error)
+	CreateAdhocSlotOnNodes(ctx context.Context, repositoryID, leader string) (store.Workspace, error)
 	StartAdhoc(ctx context.Context, id int64) (store.Workspace, error)
 	StopAdhoc(ctx context.Context, id int64, by string) error
 	DiscardAdhoc(ctx context.Context, id int64, result string, byLeader bool) error

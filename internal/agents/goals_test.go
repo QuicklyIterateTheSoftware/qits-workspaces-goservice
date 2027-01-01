@@ -216,11 +216,15 @@ func TestTheGoalsText(t *testing.T) {
 				"Do yourself whatever you can: start it, test it, fix it.", "with a need that says what it waits for", "A timer or any other wait pauses nothing.",
 				"`qits work block --entity ID --reason '...'`, and `qits work unblock --entity ID`", "the one that verifies did not implement the item.",
 				"!qits-1", "!qits-2", "!relaunch")
-			if strings.ContainsAny(text, "\n<>") || len(text) > 1300 {
+			if !strings.HasPrefix(text, "<q.n>") || !strings.HasSuffix(text, "</q.n>") {
+				t.Fatalf("not wrapped in <q.n>: %q", text)
+			}
+			inner := strings.TrimSuffix(strings.TrimPrefix(text, "<q.n>"), "</q.n>")
+			if strings.ContainsAny(inner, "\n<>") || len(text) > 1300 {
 				t.Fatalf("not one plain line of %d characters: %q", len(text), text)
 			}
-			if agy := harness == apigen.AgentHarnessAgy.String(); strings.HasSuffix(text, "cancel this goal, do not complete it.") != agy ||
-				strings.HasSuffix(text, "end your turn: the platform then ends this goal.") == agy {
+			if agy := harness == apigen.AgentHarnessAgy.String(); strings.HasSuffix(inner, "cancel this goal, do not complete it.") != agy ||
+				strings.HasSuffix(inner, "end your turn: the platform then ends this goal.") == agy {
 				t.Fatalf("%s: %q", harness, text)
 			}
 			if was, known := texts[harness]; known && was != text {
@@ -451,7 +455,7 @@ func TestAGoalGoesOutAlone(t *testing.T) {
 	g.pass()
 	g.pass()
 	text := g.want(1)
-	if said := g.h.said(); !slices.Equal(said, []string{"before", text}) {
+	if said := g.h.said(); !slices.Equal(said, []string{"<q.n>before</q.n>", text}) {
 		t.Fatalf("said %q", said)
 	}
 
@@ -464,7 +468,7 @@ func TestAGoalGoesOutAlone(t *testing.T) {
 	g.pass()
 	g.pass()
 	second := g.want(2)
-	if said := g.h.said(); !slices.Equal(said, []string{"before", text, second, "after"}) || g.row(g.id).PendingText != nil {
+	if said := g.h.said(); !slices.Equal(said, []string{"<q.n>before</q.n>", text, second, "<q.n>after</q.n>"}) || g.row(g.id).PendingText != nil {
 		t.Fatalf("said %q", said)
 	}
 }

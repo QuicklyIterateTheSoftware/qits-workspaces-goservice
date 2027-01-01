@@ -21,6 +21,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/leader"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -41,6 +42,7 @@ const (
 	CodeAdhocNotLeader   = leader.CodeNotLeader
 	CodeAdhocNameTaken   = "ADHOC_NAME_TAKEN"
 	CodeAdhocOtherRepo   = "ADHOC_WORKSPACE_OF_OTHER_PROJECT"
+	CodeAdhocOtherHome   = "ADHOC_WORKSPACE_OTHER_HOME"
 	CodeAdhocNameUnclear = "ADHOC_NAME_AMBIGUOUS"
 	// CodeAdhocOtherRun: the stop is for a run of the agent that is over, and another one runs.
 	CodeAdhocOtherRun = "ADHOC_OTHER_RUN"
@@ -246,6 +248,9 @@ type AdhocRequest struct {
 	// Admin makes an admin agent. The API has checked with MayUseAdmin that
 	// the caller may.
 	Admin bool
+	// Home is where the workspace runs: "" or "lease" for a local lease on the
+	// leader's machine, "nodes" for a non-admin container on nodes-control (qits-6151).
+	Home string
 }
 
 // AdhocAgent is an ad-hoc agent as its leader sees it.
@@ -292,9 +297,9 @@ const adhocNameMax = 50
 func adhocFirstTurn(item string) string {
 	const guide = "Run `qits help guide` to pick up the platform's current guide for you. "
 	if item != "" {
-		return guide + "Then start on " + item + ", which you were started for."
+		return notify.WrapNotification(guide + "Then start on " + item + ", which you were started for.")
 	}
-	return guide + "Then say in one line that you are ready. Start on work only when you are asked to."
+	return notify.WrapNotification(guide + "Then say in one line that you are ready. Start on work only when you are asked to.")
 }
 
 // guideVariantEnv tells the CLI which guide `qits help guide` prints: no token says that its agent is ad-hoc.
@@ -431,18 +436,37 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 	if err != nil {
 		return AdhocAgent{}, err
 	}
+	nodes := r.Home == apigen.WorkspaceHomeNodes.String()
+	if nodes && r.Admin {
+		return AdhocAgent{}, &lifecycle.Refusal{Status: http.StatusForbidden, Code: CodeAdhocAdminOnly,
+			Message: "Node-hosted ad-hoc agents cannot be admin agents."}
+	}
 	var w store.Workspace
 	if r.Caller.isAgent() && trimSpace(r.Workspace) == "" {
 		r.Workspace = itoa(r.Caller.workspace)
 	}
 	fresh := trimSpace(r.Workspace) == ""
 	if fresh {
-		w, err = s.Lifecycle.CreateAdhocSlot(ctx, repository.Key(), r.Caller.Leader, r.Admin)
+		if nodes {
+			w, err = s.Lifecycle.CreateAdhocSlotOnNodes(ctx, repository.Key(), r.Caller.Leader)
+		} else {
+			w, err = s.Lifecycle.CreateAdhocSlot(ctx, repository.Key(), r.Caller.Leader, r.Admin)
+		}
 	} else {
 		w, err = s.adhocWorkspace(ctx, r.Workspace, r.Caller)
 	}
 	if err != nil {
 		return AdhocAgent{}, err
+	}
+	if !fresh && nodes != isNodeHome(w) {
+		if nodes {
+			return AdhocAgent{}, conflict(CodeAdhocOtherHome, "Workspace "+w.WorkspaceID+" is a local-leased ad-hoc workspace, not node-hosted.")
+		}
+		return AdhocAgent{}, conflict(CodeAdhocOtherHome, "Workspace "+w.WorkspaceID+" is a node-hosted ad-hoc workspace; pass home=nodes.")
+	}
+	if isNodeHome(w) && r.Admin {
+		return AdhocAgent{}, &lifecycle.Refusal{Status: http.StatusForbidden, Code: CodeAdhocAdminOnly,
+			Message: "Node-hosted ad-hoc agents cannot be admin agents."}
 	}
 	undo := func() {
 		if fresh {
@@ -642,11 +666,30 @@ func (s *Service) ownAdhoc(ctx context.Context, by AdhocCaller, ref string) (sto
 	return a, *w, nil
 }
 
-// liveRuntime: the workspace has a lease, or a container on nodes-control, that is to be claimed or runs.
+// isNodeHome tells whether the workspace's container is placed on a cluster node via nodes-control.
+func isNodeHome(w store.Workspace) bool {
+	return w.Home != nil && *w.Home == apigen.WorkspaceHomeNodes.String()
+}
+
+// IsNodeNonAdminAdhoc tells whether ref names a live non-admin ad-hoc agent led by by in a
+// node-placed workspace (qits-6151).
+func (s *Service) IsNodeNonAdminAdhoc(ctx context.Context, by AdhocCaller, ref string) (bool, error) {
+	a, w, err := s.ownAdhoc(ctx, by, ref)
+	if err != nil {
+		return false, err
+	}
+	return !a.AdminAgent && isNodeHome(w), nil
+}
+
+// liveRuntime: the workspace has a lease, or a container/placement in flight on nodes-control, that is to be claimed or runs.
 func liveRuntime(w store.Workspace) bool {
 	switch w.RuntimeStatus {
 	case apigen.WorkspaceRuntimeStatusQueued.String(), apigen.WorkspaceRuntimeStatusProvisioning.String(), apigen.WorkspaceRuntimeStatusRunning.String():
-		return w.LeaseID != nil || w.ContainerID != nil // a lease, or a container on nodes-control
+		return w.LeaseID != nil || w.ContainerID != nil || (isNodeHome(w) && (w.CommissionedTokenID != nil || w.QueuedAt != nil))
+	case apigen.WorkspaceRuntimeStatusStopped.String():
+		// A node-placed workspace whose start is in flight (before RecordContainer writes PROVISIONING)
+		// or waiting for room on nodes-control keeps its token or queued_at until the start settles.
+		return isNodeHome(w) && (w.CommissionedTokenID != nil || w.QueuedAt != nil)
 	}
 	return false
 }
@@ -1066,8 +1109,12 @@ func (s *Service) adhocViews(ctx context.Context, rows []store.AgentWorktree) ([
 				return nil, err
 			}
 			if w != nil {
+				host := w.Host
+				if host == nil {
+					host = w.Node
+				}
 				v.Workspace = AdhocWorkspace{ID: w.ID, WorkspaceID: w.WorkspaceID, RuntimeStatus: enum.Of(apigen.ParseWorkspaceRuntimeStatus, w.RuntimeStatus),
-					RuntimeError: w.RuntimeError, Host: w.Host, DaemonConnected: s.daemonLive(w.ID), ImageVersion: s.ImageVersion,
+					RuntimeError: w.RuntimeError, Host: host, DaemonConnected: s.daemonLive(w.ID), ImageVersion: s.ImageVersion,
 					LeaseID: nil, DaemonVersion: nil, DaemonOutdated: false}
 				v.Workspace.DaemonVersion, v.Workspace.DaemonOutdated = s.adhocDaemon(w.ID)
 				if w.LeaseID != nil {

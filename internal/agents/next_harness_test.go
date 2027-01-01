@@ -15,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -425,7 +426,7 @@ func TestAResumedAntigravityDeskGetsATurn(t *testing.T) {
 	d.hello(d.slot, currentImage)
 	d.pass()
 	req := d.startRequest(d.id.String())
-	if deref(req.SessionID) != "session-1" || req.NewSession || deref(req.Instruction) != agents.ResumeText {
+	if deref(req.SessionID) != "session-1" || req.NewSession || deref(req.Instruction) != notify.WrapNotification(agents.ResumeText) {
 		t.Fatalf("started with %+v", req)
 	}
 }
@@ -471,7 +472,7 @@ func TestAnAntigravityDeskAtItsLimitIsStartedAgain(t *testing.T) {
 	}
 	d.later(2 * time.Hour)
 	d.pass()
-	if req := d.startRequest(d.id.String()); d.agentRow(d.id).UsageLimitSince != nil || deref(req.SessionID) != "session-1" || deref(req.Instruction) != agents.QuotaWakeText {
+	if req := d.startRequest(d.id.String()); d.agentRow(d.id).UsageLimitSince != nil || deref(req.SessionID) != "session-1" || deref(req.Instruction) != notify.WrapNotification(agents.QuotaWakeText) {
 		t.Fatalf("started with %+v", req)
 	}
 }

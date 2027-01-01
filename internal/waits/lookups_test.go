@@ -32,7 +32,7 @@ func TestARunThatSucceededBeforeTheDeclarationMatchesTheWaitAtOnce(t *testing.T)
 	}
 	eq(t, deref(w.SubjectState), "SUCCEEDED")
 	turn := e.pending(id)
-	if !strings.HasPrefix(turn, `Wait closed: step run `) {
+	if !strings.HasPrefix(turn, `<q.n>Wait closed: step run `) || !strings.HasSuffix(turn, `</q.n>`) {
 		t.Fatal(turn)
 	}
 	contains(t, turn, "step run "+run+" is SUCCEEDED since "+finished.UTC().Format("15:04")+" UTC")
@@ -283,7 +283,7 @@ func TestAFinalSubjectThatIsNoTargetBreaksTheAgentsWaitAtDeclarationWithTheTurn(
 	if w.ClosedAt == nil || w.MatchedEventID != nil {
 		t.Fatal("closed, with no event")
 	}
-	eq(t, e.pending(id), `Wait closed, it cannot be met any more: `+reason+`. Your label: "item verified"`)
+	eq(t, e.pending(id), `<q.n>Wait closed, it cannot be met any more: `+reason+`. Your label: "item verified"</q.n>`)
 	closes := e.bus.of(NameAgentWaitClosed, w.ID)
 	eq(t, len(closes), 1)
 	c := payloadOf[agentWaitClosed](t, closes[0].Payload)

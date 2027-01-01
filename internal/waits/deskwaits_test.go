@@ -187,7 +187,7 @@ func TestAnAgentsWaitIsNoDesksAndIsNotAnnouncedAsOne(t *testing.T) {
 		t.Fatal("an agent's close records no announcement")
 	}
 	eq(t, len(e.bus.of(NameDeskWaitClosed, w.ID)), 0)
-	if !strings.HasPrefix(e.pending(id), `Wait closed: DeskTestRequestFinalized: `) {
+	if !strings.HasPrefix(e.pending(id), `<q.n>Wait closed: DeskTestRequestFinalized: `) || !strings.HasSuffix(e.pending(id), `</q.n>`) {
 		t.Fatalf("turn %q", e.pending(id))
 	}
 }
