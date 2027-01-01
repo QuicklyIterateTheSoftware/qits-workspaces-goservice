@@ -92,6 +92,8 @@ update worker_memory_request set
   applied_at = @applied_at,
   waiting_for_room = false
 where id = @id
+  and state = 'GRANTED'
+  and applied_at is null
 returning *;
 
 -- name: MarkWorkerMemoryRequestWaitingForRoom :one
@@ -99,15 +101,17 @@ update worker_memory_request set
   waiting_for_room = true,
   room_notified_at = coalesce(room_notified_at, @notified_at)
 where id = @id
+  and state = 'GRANTED'
+  and applied_at is null
 returning *;
 
--- name: ListWaitingWorkerMemoryRequestsByWorkspace :many
+-- name: ListUnappliedWorkerMemoryRequestsByWorkspace :many
 select r.* from worker_memory_request r
 join worker w on w.agent_id = r.agent_id
 where w.workspace_id = @workspace_id::bigint
   and w.ended_at is null
   and r.state = 'GRANTED'
-  and r.waiting_for_room = true
+  and r.applied_at is null
 order by r.created_at, r.id;
 
 -- name: ReleaseWorkerMemoryRequestByID :execrows

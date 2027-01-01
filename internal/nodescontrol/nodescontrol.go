@@ -222,11 +222,21 @@ type Container struct {
 	PullFailed bool `json:"pullFailed,omitempty"`
 }
 
+// InForceMemoryMb returns the memory limit currently enforced on the container
+// as reported by its node agent, or (0, false) when MemoryInForce has not been
+// reported (never falling back to desired MemoryMb).
+func (c Container) InForceMemoryMb() (int, bool) {
+	if c.MemoryInForce != nil && c.MemoryInForce.MemoryMb > 0 {
+		return c.MemoryInForce.MemoryMb, true
+	}
+	return 0, false
+}
+
 // EffectiveMemoryMb returns the container memory limit currently in force, falling back to
 // the requested MemoryMb when MemoryInForce is not reported.
 func (c Container) EffectiveMemoryMb() int {
-	if c.MemoryInForce != nil && c.MemoryInForce.MemoryMb > 0 {
-		return c.MemoryInForce.MemoryMb
+	if mb, ok := c.InForceMemoryMb(); ok {
+		return mb
 	}
 	return c.MemoryMb
 }

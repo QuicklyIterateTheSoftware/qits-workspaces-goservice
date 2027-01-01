@@ -332,6 +332,7 @@ type fakeLife struct {
 	renews                                 []int64
 	renewErr                               error
 	late                                   bool // what AwaitsLateDaemon answers of a FAILED row
+	applyGrant                             func(context.Context, int64) (lifecycle.WorkerMemoryApplyResult, error)
 }
 
 // columnsOf are the columns of a repository's store.Repository.Key, as the lifecycle writes them.
@@ -419,7 +420,13 @@ func (f *fakeLife) WorkerMemorySnapshot(context.Context, uuid.UUID) (lifecycle.W
 	return lifecycle.WorkerMemorySnapshot{}, nil
 }
 
-func (f *fakeLife) ApplyWorkerMemoryGrant(context.Context, int64) (lifecycle.WorkerMemoryApplyResult, error) {
+func (f *fakeLife) ApplyWorkerMemoryGrant(ctx context.Context, workspaceID int64) (lifecycle.WorkerMemoryApplyResult, error) {
+	f.mu.Lock()
+	fn := f.applyGrant
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, workspaceID)
+	}
 	return lifecycle.WorkerMemoryApplyResult{Applied: true}, nil
 }
 

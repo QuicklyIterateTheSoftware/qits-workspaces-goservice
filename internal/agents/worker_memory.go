@@ -526,11 +526,24 @@ func (s *Service) GrantWorkerMemoryRequest(ctx context.Context, id uuid.UUID, gb
 	switch {
 	case applyRes.Applied:
 		appliedAt := s.now().Truncate(time.Microsecond)
-		if updated, err := s.q.MarkWorkerMemoryRequestApplied(ctx, store.MarkWorkerMemoryRequestAppliedParams{
+		updated, err := s.q.MarkWorkerMemoryRequestApplied(ctx, store.MarkWorkerMemoryRequestAppliedParams{
 			ID:        req.ID,
 			AppliedAt: &appliedAt,
-		}); err == nil {
+		})
+		claimed := false
+		switch {
+		case err == nil:
 			req = updated
+			claimed = true
+		case isNoRows(err):
+			if latest, gErr := s.q.GetWorkerMemoryRequest(ctx, req.ID); gErr == nil {
+				req = latest
+			}
+			if req.AppliedAt == nil {
+				applyRes.Applied = false
+			}
+		default:
+			s.log().Warn("could not mark worker memory grant applied", "request", req.ID, "error", err)
 		}
 		currentText := formatMemorySize(grantedMb)
 		if applyRes.CurrentMemoryMb != nil && *applyRes.CurrentMemoryMb > 0 {
@@ -538,25 +551,57 @@ func (s *Service) GrantWorkerMemoryRequest(ctx context.Context, id uuid.UUID, gb
 		}
 		msg = fmt.Sprintf("Granted %s for %s and applied live (container limit is now %s).",
 			formatMemorySize(grantedMb), req.ItemQualifiedID, currentText)
-		workerNotice = fmt.Sprintf("(Your memory request for %s was granted: %s, applied live — container limit is now %s. It ends automatically when %s finishes, or sooner if you run `qits workers memory release --item %s`.)",
-			req.ItemQualifiedID, formatMemorySize(grantedMb), currentText, req.ItemQualifiedID, req.ItemQualifiedID)
-		if reason != "" {
-			workerNotice = strings.TrimSuffix(workerNotice, ")") + " Note: " + reason + ")"
+		if claimed {
+			workerNotice = formatAppliedMemoryGrantNotice(req, currentText)
+		}
+	case applyRes.ResizeRequested:
+		targetMb := applyRes.TargetMemoryMb
+		if targetMb <= 0 {
+			targetMb = grantedMb
+		}
+		if applyRes.CurrentMemoryMb != nil && *applyRes.CurrentMemoryMb > 0 {
+			msg = fmt.Sprintf("Granted %s for %s; live resize requested (container limit is currently %s, target %s). Worker will be notified once the new limit is in force.",
+				formatMemorySize(grantedMb), req.ItemQualifiedID, formatMemorySize(*applyRes.CurrentMemoryMb), formatMemorySize(targetMb))
+		} else {
+			msg = fmt.Sprintf("Granted %s for %s; live resize requested (target %s). Worker will be notified once the new limit is in force.",
+				formatMemorySize(grantedMb), req.ItemQualifiedID, formatMemorySize(targetMb))
 		}
 	case applyRes.WaitingForRoom:
 		notifiedAt := s.now().Truncate(time.Microsecond)
-		if updated, err := s.q.MarkWorkerMemoryRequestWaitingForRoom(ctx, store.MarkWorkerMemoryRequestWaitingForRoomParams{
+		updated, err := s.q.MarkWorkerMemoryRequestWaitingForRoom(ctx, store.MarkWorkerMemoryRequestWaitingForRoomParams{
 			ID:         req.ID,
 			NotifiedAt: &notifiedAt,
-		}); err == nil {
+		})
+		claimed := false
+		switch {
+		case err == nil:
 			req = updated
+			claimed = true
+		case isNoRows(err):
+			if latest, gErr := s.q.GetWorkerMemoryRequest(ctx, req.ID); gErr == nil {
+				req = latest
+			}
+			applyRes.WaitingForRoom = false
+			if req.AppliedAt != nil {
+				applyRes.Applied = true
+			}
+		default:
+			s.log().Warn("could not mark worker memory grant waiting for room", "request", req.ID, "error", err)
 		}
-		msg = fmt.Sprintf("Granted %s for %s; waiting for room on the node (%s). Will apply automatically once room frees up.",
-			formatMemorySize(grantedMb), req.ItemQualifiedID, applyRes.Reason)
-		workerNotice = fmt.Sprintf("(Your memory request for %s was granted (%s), but the node does not have enough free memory right now. Your container will not be restarted; the grant will apply automatically as soon as room frees up.)",
-			req.ItemQualifiedID, formatMemorySize(grantedMb))
-		if reason != "" {
-			workerNotice = strings.TrimSuffix(workerNotice, ")") + " Note: " + reason + ")"
+		switch {
+		case claimed:
+			msg = fmt.Sprintf("Granted %s for %s; waiting for room on the node (%s). Will apply automatically once room frees up.",
+				formatMemorySize(grantedMb), req.ItemQualifiedID, applyRes.Reason)
+			workerNotice = fmt.Sprintf("(Your memory request for %s was granted (%s), but the node does not have enough free memory right now. Your container will not be restarted; the grant will apply automatically as soon as room frees up.)",
+				req.ItemQualifiedID, formatMemorySize(grantedMb))
+			if reason != "" {
+				workerNotice = strings.TrimSuffix(workerNotice, ")") + " Note: " + reason + ")"
+			}
+		case req.AppliedAt != nil:
+			msg = fmt.Sprintf("Granted %s for %s and applied live.", formatMemorySize(grantedMb), req.ItemQualifiedID)
+		default:
+			msg = fmt.Sprintf("Granted %s for %s; waiting for room on the node (%s). Will apply automatically once room frees up.",
+				formatMemorySize(grantedMb), req.ItemQualifiedID, applyRes.Reason)
 		}
 	default:
 		msg = fmt.Sprintf("Granted %s for %s, but could not grow live (%s). Container was not restarted.",
@@ -565,8 +610,10 @@ func (s *Service) GrantWorkerMemoryRequest(ctx context.Context, id uuid.UUID, gb
 			req.ItemQualifiedID, formatMemorySize(grantedMb), applyRes.Reason)
 	}
 
-	if _, err := s.Deliver(ctx, req.AgentID, workerNotice, false, ""); err != nil {
-		s.log().Warn("could not notify worker of memory grant", "agent", req.AgentID, "request", req.ID, "error", err)
+	if workerNotice != "" {
+		if _, err := s.Deliver(ctx, req.AgentID, workerNotice, false, ""); err != nil {
+			s.log().Warn("could not notify worker of memory grant", "agent", req.AgentID, "request", req.ID, "error", err)
+		}
 	}
 
 	return apigen.WorkerMemoryGrantResult{
@@ -738,17 +785,36 @@ func (s *Service) ReleaseWorkerMemory(ctx context.Context, subject string, isAge
 	}, nil
 }
 
-// NotifyMemoryGrantApplied delivers a one-time notice when a waiting grant is applied live (qits-5869).
+// NotifyMemoryGrantApplied delivers a one-time notice when a granted memory resize is now in force (qits-5869, qits-6148).
 func (s *Service) NotifyMemoryGrantApplied(ctx context.Context, req store.WorkerMemoryRequest, effectiveMb int) {
 	granted := int32(effectiveMb)
 	if req.GrantedMb != nil {
 		granted = *req.GrantedMb
 	}
-	notice := fmt.Sprintf("(Room freed up on your node: your memory grant of %s for %s is now in force — container limit is now %s.)",
-		formatMemorySize(granted), req.ItemQualifiedID, formatMemorySize(int32(effectiveMb)))
-	if _, err := s.Deliver(ctx, req.AgentID, notice, false, ""); err != nil {
-		s.log().Warn("could not notify worker that waiting memory grant was applied", "agent", req.AgentID, "request", req.ID, "error", err)
+	currentText := formatMemorySize(int32(effectiveMb))
+	var notice string
+	if req.RoomNotifiedAt != nil {
+		notice = fmt.Sprintf("(Room freed up on your node: your memory grant of %s for %s is now in force — container limit is now %s.)",
+			formatMemorySize(granted), req.ItemQualifiedID, currentText)
+	} else {
+		notice = formatAppliedMemoryGrantNotice(req, currentText)
 	}
+	if _, err := s.Deliver(ctx, req.AgentID, notice, false, ""); err != nil {
+		s.log().Warn("could not notify worker that memory grant was applied", "agent", req.AgentID, "request", req.ID, "error", err)
+	}
+}
+
+func formatAppliedMemoryGrantNotice(req store.WorkerMemoryRequest, currentText string) string {
+	grantedMb := req.RequestedMb
+	if req.GrantedMb != nil {
+		grantedMb = *req.GrantedMb
+	}
+	notice := fmt.Sprintf("(Your memory request for %s was granted: %s, applied live — container limit is now %s. It ends automatically when %s finishes, or sooner if you run `qits workers memory release --item %s`.)",
+		req.ItemQualifiedID, formatMemorySize(grantedMb), currentText, req.ItemQualifiedID, req.ItemQualifiedID)
+	if reason := strings.TrimSpace(deref(req.DecisionReason)); reason != "" {
+		notice = strings.TrimSuffix(notice, ")") + " Note: " + reason + ")"
+	}
+	return notice
 }
 
 // endWorkerMemoryForItem marks PENDING/GRANTED memory requests for (agentID, item) as ENDED.

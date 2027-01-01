@@ -2,10 +2,12 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
@@ -27,9 +29,10 @@ type WorkerMemorySnapshot struct {
 	NodeFreeMemoryMb *int32
 }
 
-// WorkerMemoryApplyResult is the immediate outcome of attempting live container memory growth for a grant (qits-5869).
+// WorkerMemoryApplyResult is the immediate outcome of attempting live container memory growth for a grant (qits-5869, qits-6148).
 type WorkerMemoryApplyResult struct {
 	Applied         bool
+	ResizeRequested bool
 	WaitingForRoom  bool
 	CurrentMemoryMb *int32
 	TargetMemoryMb  int32
@@ -240,18 +243,31 @@ func (s *Service) ApplyWorkerMemoryGrant(ctx context.Context, workspaceID int64)
 			Reason:          "container is not running",
 		}, nil
 	}
-	effMb := int32(c.EffectiveMemoryMb())
+	inForceMb, hasInForce := c.InForceMemoryMb()
+	var currentPtr *int32
+	if hasInForce {
+		v := int32(inForceMb)
+		currentPtr = &v
+	}
 	if targetMb <= c.MemoryMb {
 		s.persistWorkerContainerMemory(ctx, row, c, targetMb)
+		if hasInForce && inForceMb >= targetMb {
+			return WorkerMemoryApplyResult{
+				Applied:         true,
+				CurrentMemoryMb: currentPtr,
+				TargetMemoryMb:  int32(targetMb),
+			}, nil
+		}
 		return WorkerMemoryApplyResult{
-			Applied:         true,
-			CurrentMemoryMb: &effMb,
+			Applied:         false,
+			ResizeRequested: true,
+			CurrentMemoryMb: currentPtr,
 			TargetMemoryMb:  int32(targetMb),
 		}, nil
 	}
 
 	var res WorkerMemoryApplyResult
-	res.CurrentMemoryMb = &effMb
+	res.CurrentMemoryMb = currentPtr
 	res.TargetMemoryMb = int32(targetMb)
 	observed := c
 	delta := int64(targetMb-c.MemoryMb) * mib
@@ -278,11 +294,21 @@ func (s *Service) ApplyWorkerMemoryGrant(ctx context.Context, workspaceID int64)
 			return nil
 		}
 		observed = updated
-		newEff := int32(updated.EffectiveMemoryMb())
-		res.Applied = true
-		res.CurrentMemoryMb = &newEff
-		s.log().Info("raised worker container memory for grant", "workspace", row.ID, "container", c.ID,
-			"fromMb", c.MemoryMb, "targetMb", targetMb, "inForceMb", updated.EffectiveMemoryMb())
+		newInForce, ok := updated.InForceMemoryMb()
+		if ok {
+			v := int32(newInForce)
+			res.CurrentMemoryMb = &v
+			if newInForce >= targetMb {
+				res.Applied = true
+			} else {
+				res.ResizeRequested = true
+			}
+		} else {
+			res.CurrentMemoryMb = nil
+			res.ResizeRequested = true
+		}
+		s.log().Info("requested worker container memory raise for grant", "workspace", row.ID, "container", c.ID,
+			"fromMb", c.MemoryMb, "targetMb", targetMb, "inForceMb", newInForce, "applied", res.Applied)
 		return nil
 	})
 	if err != nil {
@@ -371,7 +397,7 @@ func (s *Service) reconcileWorkerContainerMemory(ctx context.Context, row store.
 	}
 
 	s.persistWorkerContainerMemory(ctx, row, observed, targetMb)
-	s.settleWaitingMemoryGrants(ctx, row.ID, observed.EffectiveMemoryMb())
+	s.settlePendingMemoryGrants(ctx, row.ID, observed)
 }
 
 func (s *Service) persistWorkerContainerMemory(ctx context.Context, row store.Workspace, observed nodescontrol.Container, targetMb int) {
@@ -400,37 +426,47 @@ func (s *Service) persistWorkerContainerMemory(ctx context.Context, row store.Wo
 	}
 }
 
-func (s *Service) settleWaitingMemoryGrants(ctx context.Context, workspaceID int64, effectiveMb int) {
-	waiting, err := s.q.ListWaitingWorkerMemoryRequestsByWorkspace(ctx, workspaceID)
-	if err != nil || len(waiting) == 0 {
+func (s *Service) settlePendingMemoryGrants(ctx context.Context, workspaceID int64, observed nodescontrol.Container) {
+	inForceMb, ok := observed.InForceMemoryMb()
+	if !ok {
+		return
+	}
+	pending, err := s.q.ListUnappliedWorkerMemoryRequestsByWorkspace(ctx, workspaceID)
+	if err != nil || len(pending) == 0 {
 		return
 	}
 	now := s.now().Truncate(time.Microsecond)
-	for _, req := range waiting {
-		if req.GrantedMb == nil || effectiveMb < int(*req.GrantedMb) {
+	for _, req := range pending {
+		if req.GrantedMb == nil || inForceMb < int(*req.GrantedMb) {
 			continue
 		}
 		var updated store.WorkerMemoryRequest
 		settled := false
 		if err := s.tx(ctx, func(q *store.Queries) error {
 			locked, err := q.LockWorkerMemoryRequest(ctx, req.ID)
-			if err != nil || locked.State != apigen.WorkerMemoryRequestStateGranted.String() || !locked.WaitingForRoom {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil || locked.State != apigen.WorkerMemoryRequestStateGranted.String() || locked.AppliedAt != nil {
 				return err
 			}
 			updated, err = q.MarkWorkerMemoryRequestApplied(ctx, store.MarkWorkerMemoryRequestAppliedParams{
 				ID:        locked.ID,
 				AppliedAt: &now,
 			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
 			if err == nil {
 				settled = true
 			}
 			return err
 		}); err != nil {
-			s.log().Warn("could not mark waiting worker memory grant applied", "request", req.ID, "error", err)
+			s.log().Warn("could not mark worker memory grant applied", "request", req.ID, "error", err)
 			continue
 		}
 		if settled && s.OnWorkerMemoryApplied != nil {
-			s.OnWorkerMemoryApplied(ctx, updated, effectiveMb)
+			s.OnWorkerMemoryApplied(ctx, updated, inForceMb)
 		}
 	}
 }

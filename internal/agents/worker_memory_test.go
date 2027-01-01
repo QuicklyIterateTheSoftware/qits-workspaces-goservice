@@ -254,3 +254,217 @@ func TestWorkerMemoryRequestLifecycleAndAutoExpiry(t *testing.T) {
 		t.Fatalf("workerView grant after VERIFIED = %v / %v, want nil", view.MemoryGrantMb, view.MemoryGrantItem)
 	}
 }
+
+func setupWorkerWithPendingMemoryRequest(t *testing.T, itemQID string, initialMb, askGb int32) (*env, uuid.UUID, uuid.UUID) {
+	t.Helper()
+	e := newWorkers(t)
+	e.svc.WorkerMemoryMb = int(initialMb)
+	w, _ := e.atWork()
+	agentID := uuid.MustParse(w.ID)
+	subject := "worker-tok-" + itemQID
+	if _, err := e.svc.DB.Exec(context.Background(),
+		`update agent_worktree set commissioned_token_subject = $1 where id = $2`, subject, agentID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.DB.Exec(context.Background(),
+		`update worker set initial_memory_mb = $1 where agent_id = $2`, initialMb, agentID); err != nil {
+		t.Fatal(err)
+	}
+	now := e.clock()
+	if err := e.svc.OnStandingEntityAssigned(context.Background(), "ev-assign-"+itemQID, agents.EntityAssignedEvent{
+		EntityID:     uuid.NewString(),
+		ProjectID:    projectID,
+		ProjectSlug:  "qits",
+		QualifiedID:  itemQID,
+		Archetype:    "TICKET",
+		Title:        "Memory request " + itemQID,
+		Status:       "IMPLEMENTING",
+		Assignee:     ptr(w.Name),
+		AssigneeType: ptr("AGENT"),
+		AssigneeID:   ptr(w.ID),
+		AssignedAt:   &now,
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.svc.RequestWorkerMemory(context.Background(), subject, askGb, itemQID, "heavy tests")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.idle()
+	e.daemon.forget()
+	return e, agentID, uuid.MustParse(res.Request.ID)
+}
+
+func TestGrantWorkerMemoryRequestResizeRequestedDefersNotification(t *testing.T) {
+	e, _, reqID := setupWorkerWithPendingMemoryRequest(t, "qits-6147", 10240, 6)
+
+	cur := int32(4096)
+	e.life.applyGrant = func(context.Context, int64) (lifecycle.WorkerMemoryApplyResult, error) {
+		return lifecycle.WorkerMemoryApplyResult{
+			Applied:         false,
+			ResizeRequested: true,
+			CurrentMemoryMb: &cur,
+			TargetMemoryMb:  6144,
+		}, nil
+	}
+
+	grantRes, err := e.svc.GrantWorkerMemoryRequest(context.Background(), reqID, nil, "node has room", "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if grantRes.Applied || grantRes.WaitingForRoom || grantRes.Request.AppliedAt != nil {
+		t.Fatalf("grantRes = %+v, want Applied=false WaitingForRoom=false AppliedAt=nil", grantRes)
+	}
+	if grantRes.CurrentMemoryMb == nil || *grantRes.CurrentMemoryMb != 4096 || grantRes.TargetMemoryMb != 6144 {
+		t.Fatalf("grantRes limits = %v -> %d, want 4096 -> 6144", grantRes.CurrentMemoryMb, grantRes.TargetMemoryMb)
+	}
+	if strings.Contains(grantRes.Message, "applied live") || !strings.Contains(grantRes.Message, "live resize requested") ||
+		!strings.Contains(grantRes.Message, "currently 4 GB (4096 MiB)") || !strings.Contains(grantRes.Message, "target 6 GB (6144 MiB)") {
+		t.Fatalf("unexpected ResizeRequested message: %q", grantRes.Message)
+	}
+	e.idle()
+	if turns := e.daemon.turns(); len(turns) != 0 {
+		t.Fatalf("expected 0 worker notifications while resize is in flight, got %v", turns)
+	}
+
+	// Simulate ReconcileContainers settling once MemoryInForce reaches 6144.
+	appAt := e.clock().Add(5 * time.Second)
+	updated, err := e.q.MarkWorkerMemoryRequestApplied(context.Background(), store.MarkWorkerMemoryRequestAppliedParams{
+		ID:        reqID,
+		AppliedAt: &appAt,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.svc.NotifyMemoryGrantApplied(context.Background(), updated, 6144)
+	e.idle()
+	turns := e.daemon.turns()
+	if len(turns) != 1 {
+		t.Fatalf("turns after NotifyMemoryGrantApplied = %v, want 1", turns)
+	}
+	if !strings.Contains(turns[0], "applied live — container limit is now 6 GB (6144 MiB)") ||
+		!strings.Contains(turns[0], "Note: node has room") ||
+		!strings.Contains(turns[0], "qits workers memory release --item qits-6147") {
+		t.Fatalf("unexpected applied notice: %q", turns[0])
+	}
+}
+
+func TestGrantWorkerMemoryRequestNilCurrentAndDuplicateRaceGuards(t *testing.T) {
+	// Case 1: ResizeRequested with CurrentMemoryMb == nil.
+	e1, _, req1 := setupWorkerWithPendingMemoryRequest(t, "qits-nilcur", 10240, 6)
+	e1.life.applyGrant = func(context.Context, int64) (lifecycle.WorkerMemoryApplyResult, error) {
+		return lifecycle.WorkerMemoryApplyResult{
+			Applied:         false,
+			ResizeRequested: true,
+			CurrentMemoryMb: nil,
+			TargetMemoryMb:  6144,
+		}, nil
+	}
+	res1, err := e1.svc.GrantWorkerMemoryRequest(context.Background(), req1, nil, "", "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res1.Applied || res1.CurrentMemoryMb != nil || !strings.Contains(res1.Message, "live resize requested (target 6 GB (6144 MiB))") {
+		t.Fatalf("nil-current ResizeRequested = %+v", res1)
+	}
+	e1.idle()
+	if turns := e1.daemon.turns(); len(turns) != 0 {
+		t.Fatalf("expected 0 turns for nil-current ResizeRequested, got %v", turns)
+	}
+
+	// Case 2: Concurrent reconcile marks applied before GrantWorkerMemoryRequest claims -> 0 duplicate deliveries.
+	e2, _, req2 := setupWorkerWithPendingMemoryRequest(t, "qits-race-applied", 10240, 6)
+	cur := int32(6144)
+	e2.life.applyGrant = func(ctx context.Context, _ int64) (lifecycle.WorkerMemoryApplyResult, error) {
+		appAt := e2.clock()
+		if _, err := e2.q.MarkWorkerMemoryRequestApplied(ctx, store.MarkWorkerMemoryRequestAppliedParams{
+			ID:        req2,
+			AppliedAt: &appAt,
+		}); err != nil {
+			t.Fatalf("simulate concurrent reconcile: %v", err)
+		}
+		return lifecycle.WorkerMemoryApplyResult{
+			Applied:         true,
+			CurrentMemoryMb: &cur,
+			TargetMemoryMb:  6144,
+		}, nil
+	}
+	res2, err := e2.svc.GrantWorkerMemoryRequest(context.Background(), req2, nil, "", "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res2.Applied || res2.Request.AppliedAt == nil {
+		t.Fatalf("race-applied res = %+v, want Applied=true AppliedAt!=nil", res2)
+	}
+	e2.idle()
+	if turns := e2.daemon.turns(); len(turns) != 0 {
+		t.Fatalf("expected 0 duplicate turns when reconcile already marked applied, got %v", turns)
+	}
+
+	// Case 3: Concurrent reconcile marks applied before WaitingForRoom claim -> aligns Applied=true, 0 duplicate deliveries.
+	e3, _, req3 := setupWorkerWithPendingMemoryRequest(t, "qits-race-wait", 10240, 6)
+	e3.life.applyGrant = func(ctx context.Context, _ int64) (lifecycle.WorkerMemoryApplyResult, error) {
+		appAt := e3.clock()
+		if _, err := e3.q.MarkWorkerMemoryRequestApplied(ctx, store.MarkWorkerMemoryRequestAppliedParams{
+			ID:        req3,
+			AppliedAt: &appAt,
+		}); err != nil {
+			t.Fatalf("simulate concurrent reconcile: %v", err)
+		}
+		return lifecycle.WorkerMemoryApplyResult{
+			WaitingForRoom: true,
+			TargetMemoryMb: 6144,
+			Reason:         "no space",
+		}, nil
+	}
+	res3, err := e3.svc.GrantWorkerMemoryRequest(context.Background(), req3, nil, "", "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res3.Applied || res3.WaitingForRoom || res3.Request.AppliedAt == nil {
+		t.Fatalf("race-wait res = %+v, want Applied=true WaitingForRoom=false AppliedAt!=nil", res3)
+	}
+	e3.idle()
+	if turns := e3.daemon.turns(); len(turns) != 0 {
+		t.Fatalf("expected 0 duplicate turns when reconcile already marked applied during wait, got %v", turns)
+	}
+}
+
+func TestNotifyMemoryGrantAppliedRoomNotifiedVsImmediate(t *testing.T) {
+	e, _, reqID := setupWorkerWithPendingMemoryRequest(t, "qits-room", 10240, 8)
+	e.life.applyGrant = func(context.Context, int64) (lifecycle.WorkerMemoryApplyResult, error) {
+		return lifecycle.WorkerMemoryApplyResult{
+			WaitingForRoom: true,
+			TargetMemoryMb: 8192,
+			Reason:         "node lacks free room",
+		}, nil
+	}
+	grantRes, err := e.svc.GrantWorkerMemoryRequest(context.Background(), reqID, nil, "tight node", "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !grantRes.WaitingForRoom || grantRes.Applied || grantRes.Request.RoomNotifiedAt == nil {
+		t.Fatalf("waiting grantRes = %+v", grantRes)
+	}
+	e.idle()
+	if turns := e.daemon.turns(); len(turns) != 1 || !strings.Contains(turns[0], "does not have enough free memory right now") {
+		t.Fatalf("initial waiting turns = %v", turns)
+	}
+
+	e.daemon.forget()
+	appAt := e.clock().Add(time.Minute)
+	updated, err := e.q.MarkWorkerMemoryRequestApplied(context.Background(), store.MarkWorkerMemoryRequestAppliedParams{
+		ID:        reqID,
+		AppliedAt: &appAt,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.svc.NotifyMemoryGrantApplied(context.Background(), updated, 8192)
+	e.idle()
+	turns := e.daemon.turns()
+	if len(turns) != 1 || !strings.Contains(turns[0], "Room freed up on your node") ||
+		!strings.Contains(turns[0], "container limit is now 8 GB (8192 MiB)") {
+		t.Fatalf("room-freed turns = %v", turns)
+	}
+}

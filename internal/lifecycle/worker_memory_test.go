@@ -401,3 +401,297 @@ func TestWorkerMemoryGrantApplyWaitAndSettle(t *testing.T) {
 		t.Fatalf("node/free = %v/%v", snap.Node, snap.NodeFreeMemoryMb)
 	}
 }
+
+func insertGrantedMemoryRequest(t *testing.T, q *store.Queries, agentID uuid.UUID, qid string, grantedMb int32, now time.Time) uuid.UUID {
+	t.Helper()
+	reqID := uuid.New()
+	if _, err := q.InsertWorkerMemoryRequest(ctx, store.InsertWorkerMemoryRequestParams{
+		ID:              reqID,
+		AgentID:         agentID,
+		ItemQualifiedID: qid,
+		ItemEntityID:    "ent-" + qid,
+		AskedMb:         grantedMb,
+		RequestedMb:     grantedMb,
+		Reason:          "suite",
+		CreatedAt:       now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	by := "desk"
+	if _, err := q.GrantWorkerMemoryRequest(ctx, store.GrantWorkerMemoryRequestParams{
+		ID:        reqID,
+		GrantedMb: &grantedMb,
+		DecidedBy: &by,
+		DecidedAt: &now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return reqID
+}
+
+func TestWorkerMemoryGrantAsyncRaiseSettlesWhenInForce(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	e.Nodes.Resources[0].Memory.AvailableBytes = 32 << 30
+	created := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	now := created.Add(5 * time.Minute)
+	lifecycle.SetClock(e.Service, func() time.Time { return now })
+
+	wID := newScaledWorker(t, e, created, int32Ptr(15), int32Ptr(10240))
+	row, cid := setupWorkerContainer(t, e, wID, 4096)
+	addWorkerClaim(t, e, wID, "qits-6147", "TICKET", "IMPLEMENTING", false)
+
+	q := store.New(e.Service.DB)
+	reqID := insertGrantedMemoryRequest(t, q, wID, "qits-6147", 6144, now)
+
+	// Simulate async nodes-control resize: PutContainerMemory updates desired MemoryMb to 6144,
+	// while MemoryInForce remains at the pre-resize 4096 until the node agent reports back.
+	e.Nodes.RaiseWaits = true
+	res, err := e.Service.ApplyWorkerMemoryGrant(ctx, row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Applied || !res.ResizeRequested || res.WaitingForRoom {
+		t.Fatalf("ApplyWorkerMemoryGrant = %+v, want Applied=false ResizeRequested=true WaitingForRoom=false", res)
+	}
+	if res.CurrentMemoryMb == nil || *res.CurrentMemoryMb != 4096 || res.TargetMemoryMb != 6144 {
+		t.Fatalf("ApplyWorkerMemoryGrant limits = %v -> %d, want 4096 -> 6144", res.CurrentMemoryMb, res.TargetMemoryMb)
+	}
+	c, _, _ := e.Nodes.Container(cid)
+	if c.MemoryMb != 6144 || c.MemoryInForce == nil || c.MemoryInForce.MemoryMb != 4096 {
+		t.Fatalf("container after PutContainerMemory = desired:%d inForce:%+v, want 6144/4096", c.MemoryMb, c.MemoryInForce)
+	}
+
+	type notice struct {
+		reqID       uuid.UUID
+		effectiveMb int
+	}
+	var notified []notice
+	e.Service.OnWorkerMemoryApplied = func(_ context.Context, req store.WorkerMemoryRequest, effectiveMb int) {
+		notified = append(notified, notice{reqID: req.ID, effectiveMb: effectiveMb})
+	}
+
+	// Reconcile while MemoryInForce is still 4096 -> must NOT settle or notify.
+	e.Service.ReconcileContainers(ctx)
+	if len(notified) != 0 {
+		t.Fatalf("notified prematurely while MemoryInForce=4096: %+v", notified)
+	}
+	gotReq, err := q.GetWorkerMemoryRequest(ctx, reqID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotReq.AppliedAt != nil {
+		t.Fatalf("AppliedAt = %v, want nil while MemoryInForce=4096", gotReq.AppliedAt)
+	}
+
+	// Node agent finishes docker update and reports MemoryInForce = 6144 -> settles once with effectiveMb = 6144.
+	e.Nodes.Set(cid, func(c *nodescontrol.Container) {
+		c.MemoryInForce = &nodescontrol.MemoryInForce{MemoryMb: 6144, Change: 2}
+	})
+	e.Service.ReconcileContainers(ctx)
+	if len(notified) != 1 || notified[0].reqID != reqID || notified[0].effectiveMb != 6144 {
+		t.Fatalf("notified = %+v, want [{%v 6144}]", notified, reqID)
+	}
+	gotReq, err = q.GetWorkerMemoryRequest(ctx, reqID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotReq.AppliedAt == nil || gotReq.WaitingForRoom {
+		t.Fatalf("gotReq = %+v, want AppliedAt!=nil WaitingForRoom=false", gotReq)
+	}
+
+	// Subsequent reconcile must NOT duplicate.
+	e.Service.ReconcileContainers(ctx)
+	if len(notified) != 1 {
+		t.Fatalf("duplicate notification on second reconcile: %+v", notified)
+	}
+}
+
+func TestWorkerMemoryGrantWaitingForRoomWaitsForInForce(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	e.Nodes.Resources[0].Memory.AvailableBytes = 32 << 30
+	created := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	now := created.Add(5 * time.Minute)
+	lifecycle.SetClock(e.Service, func() time.Time { return now })
+
+	wID := newScaledWorker(t, e, created, int32Ptr(15), int32Ptr(10240))
+	row, cid := setupWorkerContainer(t, e, wID, 4096)
+	addWorkerClaim(t, e, wID, "qits-6148", "TICKET", "IMPLEMENTING", false)
+
+	q := store.New(e.Service.DB)
+	reqID := insertGrantedMemoryRequest(t, q, wID, "qits-6148", 8192, now)
+
+	// Start with no space -> WaitingForRoom.
+	e.Nodes.RaiseWaits = true
+	e.Nodes.NoSpace[lt.NodeLab] = 512
+	res, err := e.Service.ApplyWorkerMemoryGrant(ctx, row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Applied || !res.WaitingForRoom {
+		t.Fatalf("ApplyWorkerMemoryGrant under no-space = %+v, want WaitingForRoom", res)
+	}
+	if _, err := q.MarkWorkerMemoryRequestWaitingForRoom(ctx, store.MarkWorkerMemoryRequestWaitingForRoomParams{
+		ID:         reqID,
+		NotifiedAt: &now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var notified []int
+	e.Service.OnWorkerMemoryApplied = func(_ context.Context, req store.WorkerMemoryRequest, effectiveMb int) {
+		if req.ID == reqID {
+			notified = append(notified, effectiveMb)
+		}
+	}
+
+	// Room frees up -> ReconcileContainers calls PutContainerMemory(8192), but RaiseWaits keeps MemoryInForce=4096.
+	delete(e.Nodes.NoSpace, lt.NodeLab)
+	e.Service.ReconcileContainers(ctx)
+	c, _, _ := e.Nodes.Container(cid)
+	if c.MemoryMb != 8192 || c.MemoryInForce.MemoryMb != 4096 {
+		t.Fatalf("container after room freed = desired:%d inForce:%+v, want 8192/4096", c.MemoryMb, c.MemoryInForce)
+	}
+	if len(notified) != 0 {
+		t.Fatalf("waiting grant settled before MemoryInForce updated: %v", notified)
+	}
+
+	// Node agent reports MemoryInForce=8192 -> settles once with effectiveMb=8192 and RoomNotifiedAt preserved.
+	e.Nodes.Set(cid, func(c *nodescontrol.Container) {
+		c.MemoryInForce = &nodescontrol.MemoryInForce{MemoryMb: 8192, Change: 3}
+	})
+	e.Service.ReconcileContainers(ctx)
+	if len(notified) != 1 || notified[0] != 8192 {
+		t.Fatalf("notified = %v, want [8192]", notified)
+	}
+	gotReq, err := q.GetWorkerMemoryRequest(ctx, reqID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotReq.AppliedAt == nil || gotReq.WaitingForRoom || gotReq.RoomNotifiedAt == nil {
+		t.Fatalf("gotReq = %+v, want AppliedAt!=nil WaitingForRoom=false RoomNotifiedAt!=nil", gotReq)
+	}
+}
+
+func TestWorkerMemoryGrantNilInForceNeverSettles(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	e.Nodes.Resources[0].Memory.AvailableBytes = 32 << 30
+	created := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	now := created.Add(5 * time.Minute)
+	lifecycle.SetClock(e.Service, func() time.Time { return now })
+
+	wID := newScaledWorker(t, e, created, int32Ptr(15), int32Ptr(10240))
+	row, cid := setupWorkerContainer(t, e, wID, 4096)
+	e.Nodes.Set(cid, func(c *nodescontrol.Container) {
+		c.MemoryInForce = nil
+	})
+	addWorkerClaim(t, e, wID, "qits-nil", "TICKET", "IMPLEMENTING", false)
+
+	q := store.New(e.Service.DB)
+	reqID := insertGrantedMemoryRequest(t, q, wID, "qits-nil", 6144, now)
+
+	// 1. PutContainerMemory with RaiseWaits and nil MemoryInForce -> ResizeRequested, CurrentMemoryMb nil.
+	e.Nodes.RaiseWaits = true
+	res, err := e.Service.ApplyWorkerMemoryGrant(ctx, row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Applied || !res.ResizeRequested || res.CurrentMemoryMb != nil || res.TargetMemoryMb != 6144 {
+		t.Fatalf("ApplyWorkerMemoryGrant with nil MemoryInForce = %+v, want Applied=false ResizeRequested=true Current=nil Target=6144", res)
+	}
+
+	// 2. targetMb <= c.MemoryMb while MemoryInForce is still nil -> still ResizeRequested, NOT Applied.
+	res2, err := e.Service.ApplyWorkerMemoryGrant(ctx, row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.Applied || !res2.ResizeRequested || res2.CurrentMemoryMb != nil {
+		t.Fatalf("second ApplyWorkerMemoryGrant with nil MemoryInForce = %+v, want Applied=false ResizeRequested=true Current=nil", res2)
+	}
+
+	// 3. ReconcileContainers while MemoryInForce is nil -> never settles.
+	var notified int
+	e.Service.OnWorkerMemoryApplied = func(_ context.Context, _ store.WorkerMemoryRequest, _ int) {
+		notified++
+	}
+	e.Service.ReconcileContainers(ctx)
+	if notified != 0 {
+		t.Fatalf("notified = %d with nil MemoryInForce, want 0", notified)
+	}
+	gotReq, _ := q.GetWorkerMemoryRequest(ctx, reqID)
+	if gotReq.AppliedAt != nil {
+		t.Fatalf("AppliedAt = %v with nil MemoryInForce, want nil", gotReq.AppliedAt)
+	}
+}
+
+func TestWorkerMemoryGrantAlreadySatisfiedAppliesImmediately(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	e.Nodes.Resources[0].Memory.AvailableBytes = 32 << 30
+	created := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	now := created.Add(5 * time.Minute)
+	lifecycle.SetClock(e.Service, func() time.Time { return now })
+
+	wID := newScaledWorker(t, e, created, int32Ptr(15), int32Ptr(10240))
+	row, _ := setupWorkerContainer(t, e, wID, 8192)
+	addWorkerClaim(t, e, wID, "qits-already", "TICKET", "IMPLEMENTING", false)
+
+	q := store.New(e.Service.DB)
+	insertGrantedMemoryRequest(t, q, wID, "qits-already", 6144, now)
+
+	res, err := e.Service.ApplyWorkerMemoryGrant(ctx, row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Applied || res.ResizeRequested || res.CurrentMemoryMb == nil || *res.CurrentMemoryMb != 8192 || res.TargetMemoryMb != 6144 {
+		t.Fatalf("ApplyWorkerMemoryGrant already satisfied = %+v, want Applied=true Current=8192 Target=6144", res)
+	}
+	if len(e.Nodes.MemoryPuts) != 0 {
+		t.Fatalf("unexpected PutContainerMemory calls: %+v", e.Nodes.MemoryPuts)
+	}
+}
+
+func TestWorkerMemoryGrantEndedBeforeInForceDoesNotNotify(t *testing.T) {
+	e := filled(t, lt.NodeLab)
+	e.Nodes.Resources[0].Memory.AvailableBytes = 32 << 30
+	created := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	now := created.Add(5 * time.Minute)
+	lifecycle.SetClock(e.Service, func() time.Time { return now })
+
+	wID := newScaledWorker(t, e, created, int32Ptr(15), int32Ptr(10240))
+	row, cid := setupWorkerContainer(t, e, wID, 4096)
+	addWorkerClaim(t, e, wID, "qits-ended", "TICKET", "IMPLEMENTING", false)
+
+	q := store.New(e.Service.DB)
+	reqID := insertGrantedMemoryRequest(t, q, wID, "qits-ended", 6144, now)
+
+	e.Nodes.RaiseWaits = true
+	res, err := e.Service.ApplyWorkerMemoryGrant(ctx, row.ID)
+	if err != nil || !res.ResizeRequested {
+		t.Fatalf("ApplyWorkerMemoryGrant = %+v (%v), want ResizeRequested", res, err)
+	}
+
+	// Release the grant before MemoryInForce catches up.
+	relReason := "returned by worker"
+	if _, err := q.ReleaseWorkerMemoryRequestByID(ctx, store.ReleaseWorkerMemoryRequestByIDParams{
+		ID:          reqID,
+		EndedAt:     &now,
+		EndedReason: &relReason,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var notified int
+	e.Service.OnWorkerMemoryApplied = func(_ context.Context, _ store.WorkerMemoryRequest, _ int) {
+		notified++
+	}
+	e.Nodes.Set(cid, func(c *nodescontrol.Container) {
+		c.MemoryInForce = &nodescontrol.MemoryInForce{MemoryMb: 6144, Change: 2}
+	})
+	e.Service.ReconcileContainers(ctx)
+	if notified != 0 {
+		t.Fatalf("notified = %d for released grant, want 0", notified)
+	}
+	gotReq, _ := q.GetWorkerMemoryRequest(ctx, reqID)
+	if gotReq.AppliedAt != nil || gotReq.State != apigen.WorkerMemoryRequestStateReleased.String() {
+		t.Fatalf("gotReq = %+v, want RELEASED with AppliedAt=nil", gotReq)
+	}
+}

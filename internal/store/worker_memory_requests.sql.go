@@ -412,18 +412,18 @@ func (q *Queries) ListRecentWorkerMemoryRequestsByAgent(ctx context.Context, arg
 	return items, nil
 }
 
-const listWaitingWorkerMemoryRequestsByWorkspace = `-- name: ListWaitingWorkerMemoryRequestsByWorkspace :many
+const listUnappliedWorkerMemoryRequestsByWorkspace = `-- name: ListUnappliedWorkerMemoryRequestsByWorkspace :many
 select r.id, r.agent_id, r.item_qualified_id, r.item_entity_id, r.asked_mb, r.requested_mb, r.granted_mb, r.reason, r.state, r.decided_by, r.decided_at, r.decision_reason, r.waiting_for_room, r.room_notified_at, r.applied_at, r.ended_at, r.ended_reason, r.created_at from worker_memory_request r
 join worker w on w.agent_id = r.agent_id
 where w.workspace_id = $1::bigint
   and w.ended_at is null
   and r.state = 'GRANTED'
-  and r.waiting_for_room = true
+  and r.applied_at is null
 order by r.created_at, r.id
 `
 
-func (q *Queries) ListWaitingWorkerMemoryRequestsByWorkspace(ctx context.Context, workspaceID int64) ([]WorkerMemoryRequest, error) {
-	rows, err := q.db.Query(ctx, listWaitingWorkerMemoryRequestsByWorkspace, workspaceID)
+func (q *Queries) ListUnappliedWorkerMemoryRequestsByWorkspace(ctx context.Context, workspaceID int64) ([]WorkerMemoryRequest, error) {
+	rows, err := q.db.Query(ctx, listUnappliedWorkerMemoryRequestsByWorkspace, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -552,6 +552,8 @@ update worker_memory_request set
   applied_at = $1,
   waiting_for_room = false
 where id = $2
+  and state = 'GRANTED'
+  and applied_at is null
 returning id, agent_id, item_qualified_id, item_entity_id, asked_mb, requested_mb, granted_mb, reason, state, decided_by, decided_at, decision_reason, waiting_for_room, room_notified_at, applied_at, ended_at, ended_reason, created_at
 `
 
@@ -591,6 +593,8 @@ update worker_memory_request set
   waiting_for_room = true,
   room_notified_at = coalesce(room_notified_at, $1)
 where id = $2
+  and state = 'GRANTED'
+  and applied_at is null
 returning id, agent_id, item_qualified_id, item_entity_id, asked_mb, requested_mb, granted_mb, reason, state, decided_by, decided_at, decision_reason, waiting_for_room, room_notified_at, applied_at, ended_at, ended_reason, created_at
 `
 

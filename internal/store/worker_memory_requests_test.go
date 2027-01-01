@@ -2,9 +2,11 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
@@ -98,11 +100,18 @@ func TestWorkerMemoryRequestQueries(t *testing.T) {
 		t.Fatalf("MaxGrantedMemoryMbByAgent = %d, want 8192", maxMb)
 	}
 
-	// Mark waiting for room, link workspace, query ListWaitingWorkerMemoryRequestsByWorkspace, then mark applied.
+	// Link workspace and verify ListUnappliedWorkerMemoryRequestsByWorkspace finds unapplied grants
+	// both before and after waiting_for_room is set, then verify idempotent SQL guards (qits-6148).
 	ws, err := q.InsertStandingSlot(ctx, store.InsertStandingSlotParams{RepositoryID: "repo-1"})
 	must(t, "insert slot", err)
 	_, err = q.SetWorkerWorkspace(ctx, store.SetWorkerWorkspaceParams{WorkspaceID: &ws.ID, AgentID: agentID})
 	must(t, "set worker workspace", err)
+
+	unapplied, err := q.ListUnappliedWorkerMemoryRequestsByWorkspace(ctx, ws.ID)
+	must(t, "list unapplied (waiting=false)", err)
+	if len(unapplied) != 1 || unapplied[0].ID != req1ID {
+		t.Fatalf("unapplied (waiting=false) = %+v, want [req1]", unapplied)
+	}
 
 	notifAt := at(5)
 	r1, err = q.MarkWorkerMemoryRequestWaitingForRoom(ctx, store.MarkWorkerMemoryRequestWaitingForRoomParams{
@@ -113,10 +122,10 @@ func TestWorkerMemoryRequestQueries(t *testing.T) {
 	if !r1.WaitingForRoom || r1.RoomNotifiedAt == nil {
 		t.Fatalf("waiting req1 = %+v", r1)
 	}
-	waiting, err := q.ListWaitingWorkerMemoryRequestsByWorkspace(ctx, ws.ID)
-	must(t, "list waiting", err)
-	if len(waiting) != 1 || waiting[0].ID != req1ID {
-		t.Fatalf("waiting = %+v", waiting)
+	unapplied, err = q.ListUnappliedWorkerMemoryRequestsByWorkspace(ctx, ws.ID)
+	must(t, "list unapplied (waiting=true)", err)
+	if len(unapplied) != 1 || unapplied[0].ID != req1ID {
+		t.Fatalf("unapplied (waiting=true) = %+v, want [req1]", unapplied)
 	}
 	appAt := at(6)
 	r1, err = q.MarkWorkerMemoryRequestApplied(ctx, store.MarkWorkerMemoryRequestAppliedParams{
@@ -126,6 +135,26 @@ func TestWorkerMemoryRequestQueries(t *testing.T) {
 	must(t, "mark applied", err)
 	if r1.WaitingForRoom || r1.AppliedAt == nil {
 		t.Fatalf("applied req1 = %+v", r1)
+	}
+
+	// Second MarkWorkerMemoryRequestApplied or MarkWorkerMemoryRequestWaitingForRoom on an already-applied grant returns pgx.ErrNoRows.
+	if _, err := q.MarkWorkerMemoryRequestApplied(ctx, store.MarkWorkerMemoryRequestAppliedParams{
+		ID:        req1ID,
+		AppliedAt: &appAt,
+	}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("second MarkWorkerMemoryRequestApplied err = %v, want pgx.ErrNoRows", err)
+	}
+	if _, err := q.MarkWorkerMemoryRequestWaitingForRoom(ctx, store.MarkWorkerMemoryRequestWaitingForRoomParams{
+		ID:         req1ID,
+		NotifiedAt: &notifAt,
+	}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("MarkWorkerMemoryRequestWaitingForRoom after applied err = %v, want pgx.ErrNoRows", err)
+	}
+	// Applied grant is no longer returned by ListUnappliedWorkerMemoryRequestsByWorkspace.
+	unapplied, err = q.ListUnappliedWorkerMemoryRequestsByWorkspace(ctx, ws.ID)
+	must(t, "list unapplied after applied", err)
+	if len(unapplied) != 0 {
+		t.Fatalf("unapplied after applied = %+v, want empty", unapplied)
 	}
 
 	// Second request for same item can be inserted now that req1 is GRANTED, and granting supersedes req1.
@@ -224,5 +253,24 @@ func TestWorkerMemoryRequestQueries(t *testing.T) {
 	must(t, "max granted after release", err)
 	if maxMb != 0 {
 		t.Fatalf("MaxGrantedMemoryMbByAgent after release = %d, want 0", maxMb)
+	}
+
+	// Released/ended grants cannot be marked applied or waiting for room, and are excluded from ListUnappliedWorkerMemoryRequestsByWorkspace.
+	if _, err := q.MarkWorkerMemoryRequestApplied(ctx, store.MarkWorkerMemoryRequestAppliedParams{
+		ID:        req2ID,
+		AppliedAt: &relAt,
+	}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("MarkWorkerMemoryRequestApplied on RELEASED err = %v, want pgx.ErrNoRows", err)
+	}
+	if _, err := q.MarkWorkerMemoryRequestWaitingForRoom(ctx, store.MarkWorkerMemoryRequestWaitingForRoomParams{
+		ID:         req2ID,
+		NotifiedAt: &relAt,
+	}); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("MarkWorkerMemoryRequestWaitingForRoom on RELEASED err = %v, want pgx.ErrNoRows", err)
+	}
+	unapplied, err = q.ListUnappliedWorkerMemoryRequestsByWorkspace(ctx, ws.ID)
+	must(t, "list unapplied after release", err)
+	if len(unapplied) != 0 {
+		t.Fatalf("unapplied after release = %+v, want empty", unapplied)
 	}
 }

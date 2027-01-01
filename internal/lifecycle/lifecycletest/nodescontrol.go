@@ -58,6 +58,9 @@ type NodesControl struct {
 	// LowerWaits, when true, simulates nodes-69 safe lowering: MemoryMb updates to the lower target
 	// while MemoryInForce keeps the previous limit and MemoryWaits explains why.
 	LowerWaits bool
+	// RaiseWaits, when true, simulates async nodes-control raising (qits-6148): MemoryMb updates to the
+	// higher target while MemoryInForce keeps its previous value (or nil) until explicitly updated.
+	RaiseWaits bool
 	// NoSpace answers no-space to a request pinned to one of these nodes, with the MiB it has free.
 	NoSpace map[string]int
 	// Unfit answers node-unfit to a request pinned to one of these nodes.
@@ -499,15 +502,20 @@ func (n *NodesControl) putMemory(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		prevMb := c.c.EffectiveMemoryMb()
+		prevDesiredMb := c.c.MemoryMb
 		c.c.MemoryMb = body.MemoryMb
 		c.req.MemoryMb = body.MemoryMb
-		if running && body.MemoryMb < prevMb && n.LowerWaits {
+		switch {
+		case running && body.MemoryMb < prevMb && n.LowerWaits:
 			c.c.MemoryInForce = &nodescontrol.MemoryInForce{MemoryMb: prevMb, Change: 1}
 			c.c.MemoryWaits = &nodescontrol.MemoryWaits{
 				CountedMb: prevMb,
 				Reason:    fmt.Sprintf("its memory limit goes down to %d MiB once that kills nothing", body.MemoryMb),
 			}
-		} else {
+		case running && body.MemoryMb > prevDesiredMb && n.RaiseWaits:
+			// Keep MemoryInForce at its previous value (including nil) until the node agent reports the resize.
+			c.c.MemoryWaits = nil
+		default:
 			c.c.MemoryInForce = &nodescontrol.MemoryInForce{MemoryMb: body.MemoryMb, Change: 2}
 			c.c.MemoryWaits = nil
 		}
