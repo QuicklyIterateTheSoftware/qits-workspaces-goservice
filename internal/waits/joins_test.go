@@ -125,8 +125,8 @@ func TestAWorkspaceAgentHearsOfAJoinAsATurn(t *testing.T) {
 
 	e.add(t, "w-1", "ticket/qits-99", joinRequest, otherAdder)
 	e.add(t, "w-1", "ticket/qits-99", joinRequest, otherAdder)
-	eq(t, e.pending(agent), joinWith(before, `Your wait "branch ticket/qits-9 live in qits-ci-service" is still open:`+
-		` ticket/qits-99 joined `+joinRequest+`.`))
+	eq(t, e.pending(agent), joinWith(before, `<q.n>Your wait "branch ticket/qits-9 live in qits-ci-service" is still open:`+
+		` ticket/qits-99 joined `+joinRequest+`.</q.n>`))
 	eq(t, e.wait(w.ID).State, apigen.AgentWaitStateOpen.String())
 }
 

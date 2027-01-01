@@ -343,7 +343,7 @@ func TestALimitReportedAfterTheErrorIsWaitedFor(t *testing.T) {
 			l.pass()
 			l.pass()
 			l.wantStarts(2)
-			if said, _ := l.told().(string); !strings.HasSuffix(said, "a message") {
+			if said, _ := l.told().(string); !strings.HasSuffix(said, "<q.n>a message</q.n>") {
 				t.Fatalf("started again with %q", said)
 			}
 			l.pass()
@@ -628,7 +628,7 @@ func TestAUsedUpLimitWithoutAResetIsTriedEachHour(t *testing.T) {
 	l.pass()
 	l.pass()
 	l.wantStarts(2)
-	if said, _ := l.told().(string); !strings.HasSuffix(said, "a message") {
+	if said, _ := l.told().(string); !strings.HasSuffix(said, "<q.n>a message</q.n>") {
 		t.Fatalf("started again with %q", said)
 	}
 	l.after(time.Hour + time.Minute) // it stops again

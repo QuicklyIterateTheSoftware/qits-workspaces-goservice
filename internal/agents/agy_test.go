@@ -245,7 +245,8 @@ func TestARetriedAntigravityWorkerStartDoesNotDuplicateTheNotesHint(t *testing.T
 			t.Fatalf("start %d instruction changed:\nfirst: %q\ngot:   %q", i, first, got)
 		}
 	}
-	if !strings.HasPrefix(first, "go\n\n") ||
+	if !strings.HasPrefix(first, "<q.n>go</q.n>\n\n<q.n>") ||
+		!strings.HasSuffix(first, "</q.n>") ||
 		strings.Count(first, "/claude-home/.claude/projects/-workspace-base-qits/memory") != 1 ||
 		strings.Count(first, "Shared notes:") != 1 {
 		t.Fatalf("unexpected retried instruction: %q", first)

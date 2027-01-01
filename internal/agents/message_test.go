@@ -291,8 +291,8 @@ func TestAMessageIsSaidUntilTheSessionTookIt(t *testing.T) {
 	k.on("Stop")
 	k.pass()
 	k.pass()
-	k.wantSaid("implement it")
-	k.wantPending("implement it")
+	k.wantSaid("<q.n>implement it</q.n>")
+	k.wantPending("<q.n>implement it</q.n>")
 	k.wantTicket(true, unheardLabel)
 	ids := k.h.ids()
 	if len(ids) < 2 || len(slices.Compact(slices.Clone(ids))) != 1 || ids[0] != k.row(k.id).SaidID.String() {
@@ -305,7 +305,7 @@ func TestAMessageIsSaidUntilTheSessionTookIt(t *testing.T) {
 	k.h.set(func(h *harness) { h.state = "" })
 	k.pass()
 	k.wantPending("")
-	k.wantSaid("implement it")
+	k.wantSaid("<q.n>implement it</q.n>")
 	k.wantTicket(false, "")
 	if k.row(k.id).WaitingSince != nil {
 		t.Fatal("it works on the message and is not waiting")
@@ -361,7 +361,7 @@ func TestAHeldMessageShowsItsReason(t *testing.T) {
 		})
 		k.pass()
 		k.pass()
-		k.wantPending("and more")
+		k.wantPending("<q.n>and more</q.n>")
 		k.wantHeld("")
 		if k.row(k.id).SaidHeldReason != nil {
 			t.Fatal("the reason stays on the row")
@@ -399,11 +399,11 @@ func TestAPromptAsksForTheMessage(t *testing.T) {
 			k.on("Stop")
 			k.h.set(func(h *harness) { h.state = "TYPED" })
 			k.deliver("more")
-			k.wantPending("more")
+			k.wantPending("<q.n>more</q.n>")
 			k.h.set(func(h *harness) { h.state = "" })
 			k.on(hook) // no pass here: the frame kicks one
 			k.wantPending("")
-			k.wantSaid("more")
+			k.wantSaid("<q.n>more</q.n>")
 			k.wantTicket(false, "")
 		})
 	}
@@ -416,12 +416,12 @@ func TestAReplacedServiceSaysNoMessageTwice(t *testing.T) {
 		k.on("Stop")
 		k.h.set(func(h *harness) { h.fail = lost })
 		k.deliver("more")
-		k.wantSaid("more")
-		k.wantPending("more")
+		k.wantSaid("<q.n>more</q.n>")
+		k.wantPending("<q.n>more</q.n>")
 		k.h.set(func(h *harness) { h.fail = nil })
 		k.replaced("2026.1222.221838", "UserPromptSubmit", k.now())
 		k.wantPending("")
-		k.wantSaid("more")
+		k.wantSaid("<q.n>more</q.n>")
 		if ids := slices.Compact(k.h.ids()); len(ids) != 1 {
 			t.Fatalf("asked with the ids %v", ids)
 		}
@@ -436,7 +436,7 @@ func TestAReplacedServiceSaysNoMessageTwice(t *testing.T) {
 		k.later(10 * time.Minute)
 		k.replaced("2026.1222.215237", "UserPromptSubmit", at)
 		k.wantPending("")
-		k.wantSaid("more")
+		k.wantSaid("<q.n>more</q.n>")
 	})
 	t.Run("an old daemon, the replayed end of the message's turn", func(t *testing.T) {
 		k := newTalk(t, true)
@@ -446,7 +446,7 @@ func TestAReplacedServiceSaysNoMessageTwice(t *testing.T) {
 		k.later(10 * time.Minute)
 		k.replaced("", "Stop", at)
 		k.wantPending("")
-		k.wantSaid("more")
+		k.wantSaid("<q.n>more</q.n>")
 		k.wantTicket(true, "")
 	})
 	t.Run("an old daemon, the end of the turn before", func(t *testing.T) {
@@ -456,11 +456,11 @@ func TestAReplacedServiceSaysNoMessageTwice(t *testing.T) {
 		k.deliver("more")
 		k.later(10 * time.Minute)
 		k.replaced("", "Stop", stopped)
-		k.wantPending("more")
-		k.wantSaid("more") // it may still show: the connection is new
+		k.wantPending("<q.n>more</q.n>")
+		k.wantSaid("<q.n>more</q.n>") // it may still show: the connection is new
 		k.later(61 * time.Second)
 		k.pass()
-		k.wantSaid("more", "more")
+		k.wantSaid("<q.n>more</q.n>", "<q.n>more</q.n>")
 	})
 }
 
@@ -473,21 +473,21 @@ func TestWhatComesMeanwhileIsSaidNext(t *testing.T) {
 			k.deliver("one")
 			k.deliver("two")
 			k.pass()
-			k.wantPending("one\n\ntwo")
-			k.wantSaid("one")
+			k.wantPending("<q.n>one</q.n>\n\n<q.n>two</q.n>")
+			k.wantSaid("<q.n>one</q.n>")
 			k.h.set(func(h *harness) { h.state = "" })
 			k.later(3 * time.Second)
 			k.on("UserPromptSubmit")
 			if old {
-				k.wantPending("two")
+				k.wantPending("<q.n>two</q.n>")
 				k.on("Stop")
-				k.wantSaid("one", "two")
+				k.wantSaid("<q.n>one</q.n>", "<q.n>two</q.n>")
 				k.on("UserPromptSubmit")
 			} else {
 				k.on("Stop")
 			}
 			k.wantPending("")
-			k.wantSaid("one", "two")
+			k.wantSaid("<q.n>one</q.n>", "<q.n>two</q.n>")
 			if ids := slices.Compact(k.h.ids()); len(ids) != 2 {
 				t.Fatalf("ids %v", ids)
 			}
@@ -504,18 +504,18 @@ func TestAnOldDaemonIsToldAgainOnlyWhenNothingShowsTheMessage(t *testing.T) {
 		k.pass()
 		k.later(50 * time.Second)
 		k.pass()
-		k.wantSaid("more")
+		k.wantSaid("<q.n>more</q.n>")
 		k.wantTicket(true, unheardLabel)
 		k.on("idle_prompt")
 		k.later(11 * time.Second)
 		k.pass()
-		k.wantSaid("more", "more")
+		k.wantSaid("<q.n>more</q.n>", "<q.n>more</q.n>")
 		for range 6 {
 			k.later(2 * time.Minute)
 			k.pass()
 		}
-		k.wantSaid("more", "more", "more")
-		k.wantPending("more")
+		k.wantSaid("<q.n>more</q.n>", "<q.n>more</q.n>", "<q.n>more</q.n>")
+		k.wantPending("<q.n>more</q.n>")
 		k.wantTicket(true, unheardLabel)
 		// Whatever the agent is prompted with then ends it.
 		k.on("UserPromptSubmit")
@@ -529,7 +529,7 @@ func TestAnOldDaemonIsToldAgainOnlyWhenNothingShowsTheMessage(t *testing.T) {
 		k.pass() // the window is over: typed, and the harness queues it
 		k.later(2 * time.Minute)
 		k.pass()
-		k.wantSaid("more")
+		k.wantSaid("<q.n>more</q.n>")
 		k.on("Stop")
 		k.wantPending("")
 		k.wantTicket(true, "")
@@ -542,7 +542,7 @@ func TestAnOldDaemonIsToldAgainOnlyWhenNothingShowsTheMessage(t *testing.T) {
 		k.wantSaid()
 		k.wantTicket(true, "") // only a person can answer it
 		k.on("Stop")
-		k.wantSaid("more")
+		k.wantSaid("<q.n>more</q.n>")
 		k.wantTicket(true, unheardLabel)
 	})
 	t.Run("a grace that is over is no dialog", func(t *testing.T) {
@@ -550,7 +550,7 @@ func TestAnOldDaemonIsToldAgainOnlyWhenNothingShowsTheMessage(t *testing.T) {
 		k.on("idle_prompt")
 		k.on("grace over")
 		k.deliver("more")
-		k.wantSaid("more")
+		k.wantSaid("<q.n>more</q.n>")
 		k.on("UserPromptSubmit")
 		k.wantPending("")
 	})
@@ -569,7 +569,7 @@ func TestAnOldDaemonIsToldAgainOnlyWhenNothingShowsTheMessage(t *testing.T) {
 		}
 		k.h.set(func(h *harness) { h.fail = nil })
 		k.pass()
-		k.wantSaid("more")
+		k.wantSaid("<q.n>more</q.n>")
 	})
 }
 
@@ -591,9 +591,9 @@ func TestAMessageTheOldServiceClearedIsForgotten(t *testing.T) {
 			k.pass()
 			k.wantPending("")
 			if next == "" {
-				k.wantSaid("more")
+				k.wantSaid("<q.n>more</q.n>")
 			} else {
-				k.wantSaid("more", "news")
+				k.wantSaid("<q.n>more</q.n>", "news")
 			}
 		})
 	}
@@ -704,7 +704,7 @@ func TestAMessageBehindADialogOrAWorkingAgentIsNoAlarm(t *testing.T) {
 				t.Fatalf("attention %v, %d errors", deref(r.AttentionCode), k.errors.count())
 			}
 			k.wantTicket(hook == "dialog", "")
-			k.wantPending("more")
+			k.wantPending("<q.n>more</q.n>")
 		})
 	}
 }
@@ -849,13 +849,13 @@ func TestAnAttachedHarnessHasHeardNothing(t *testing.T) {
 	})
 	k.setAgent(k.id, func(a *store.AgentWorktree) { a.CommandID = ptr("cmd-1") })
 	k.replaced("", "UserPromptSubmit", k.now())
-	k.wantPending("more")
+	k.wantPending("<q.n>more</q.n>")
 	k.later(5 * time.Second)
 	k.pass()
 	k.wantSaid()
 	k.on("Stop")
-	k.wantSaid("more")
-	k.wantPending("more")
+	k.wantSaid("<q.n>more</q.n>")
+	k.wantPending("<q.n>more</q.n>")
 	k.on("UserPromptSubmit")
 	k.wantPending("")
 }
@@ -912,7 +912,7 @@ func TestAnAdhocAgentsMessage(t *testing.T) {
 				e.pass()
 				e.pass()
 			}
-			if said := h.said(); !slices.Equal(said, []string{"the build is green"}) || e.row(a.AgentID).PendingText != nil {
+			if said := h.said(); !slices.Equal(said, []string{"<q.n>the build is green</q.n>"}) || e.row(a.AgentID).PendingText != nil {
 				t.Fatalf("said %q, row %+v", said, e.row(a.AgentID))
 			}
 		})

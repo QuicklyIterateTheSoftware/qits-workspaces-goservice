@@ -218,7 +218,7 @@ func TestAnAdhocAgentThatDoesNotHearStaysAndSaysWhy(t *testing.T) {
 			r.pass()
 			r.stays(want)
 			// Its daemon has the message and types it some day, so the agent hears after it that it stays.
-			if row := r.row(r.a.AgentID); row.PendingText == nil || !strings.HasSuffix(*row.PendingText, "and go on as before.") {
+			if row := r.row(r.a.AgentID); row.PendingText == nil || !strings.HasSuffix(*row.PendingText, "and go on as before.</q.n>") {
 				t.Fatalf("pending %v", row.PendingText)
 			}
 		})
@@ -501,7 +501,7 @@ func TestAStartCallsAnAskedRemovalOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := r.row(r.a.AgentID)
-	if row.RemovalAskedAt != nil || row.PendingText == nil || !strings.HasPrefix(*row.PendingText, "The removal is called off") {
+	if row.RemovalAskedAt != nil || row.PendingText == nil || !strings.HasPrefix(*row.PendingText, "<q.n>The removal is called off") || !strings.HasSuffix(*row.PendingText, "</q.n>") {
 		t.Fatalf("asked %v, pending %v", row.RemovalAskedAt, row.PendingText)
 	}
 }

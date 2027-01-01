@@ -147,7 +147,7 @@ func TestAnOpenWaitOnAStepThatIsSentNoMoreIsClosedWithWhatToName(t *testing.T) {
 		eq(t, w.State, apigen.AgentWaitStateBroken.String())
 		eq(t, deref(w.BrokenReason), stepIsNotSent)
 	}
-	eq(t, e.pending(agent), turn)
+	eq(t, e.pending(agent), "<q.n>"+turn+"</q.n>")
 	eq(t, e.agents.kicked(), kicks+1)
 	eq(t, deref(e.wait(desks.ID).ClosedTurn), turn)
 	eq(t, len(e.bus.of(NameAgentWaitClosed, agents.ID)), 1)

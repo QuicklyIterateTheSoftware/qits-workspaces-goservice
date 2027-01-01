@@ -125,7 +125,7 @@ func TestAWorkerIsBoundToNoProjectAndNoItem(t *testing.T) {
 	e.pass()
 	e.pass()
 	req := e.startRequest(w.ID)
-	if !req.Standing || req.WrapperBranch != "" || req.WorkID != "" || req.Surface != agents.DefaultStandingSurface || deref(req.Instruction) != "Read the guide." {
+	if !req.Standing || req.WrapperBranch != "" || req.WorkID != "" || req.Surface != agents.DefaultStandingSurface || deref(req.Instruction) != notify.WrapNotification("Read the guide.") {
 		t.Fatalf("%+v", req)
 	}
 	// Its token is a dispatched agent's, of no project.

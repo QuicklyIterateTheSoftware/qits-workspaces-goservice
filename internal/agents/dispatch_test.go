@@ -162,7 +162,7 @@ func TestADeliveryReachesARunningAgentAtItsNextTurn(t *testing.T) {
 		t.Fatalf("delivery %+v %v", d, err)
 	}
 	e.pass()
-	if turns := e.daemon.turns(); !slices.Equal(turns, []string{"more"}) {
+	if turns := e.daemon.turns(); !slices.Equal(turns, []string{"<q.n>more</q.n>"}) {
 		t.Fatalf("turns %v", turns)
 	}
 	if e.row(id).PendingText != nil {

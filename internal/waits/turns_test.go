@@ -291,6 +291,6 @@ func TestSeveralClosedWaitsAreALineEach(t *testing.T) {
 	eq(t, len(lines), 2)
 	slices.Sort(lines)
 	for i, label := range []string{"one", "two"} {
-		eq(t, lines[i], `Wait closed: step run 7 is SUCCEEDED. Your label: "`+label+`"`)
+		eq(t, lines[i], `<q.n>Wait closed: step run 7 is SUCCEEDED. Your label: "`+label+`"</q.n>`)
 	}
 }

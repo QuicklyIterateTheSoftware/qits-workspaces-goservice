@@ -292,7 +292,7 @@ func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
 	if !startReq.Standing || startReq.Surface != "project.agent" || startReq.WorkID != "" || startReq.WrapperBranch != "" {
 		t.Fatalf("unexpected standing StartRequest: %+v", startReq)
 	}
-	if deref(startReq.Instruction) != "configured initial prompt" {
+	if deref(startReq.Instruction) != notify.WrapNotification("configured initial prompt") {
 		t.Fatalf("unexpected initialPrompt: %q", deref(startReq.Instruction))
 	}
 

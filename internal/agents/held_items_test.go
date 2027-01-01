@@ -22,6 +22,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -77,6 +78,9 @@ func (e *env) wantRefs(what string, a store.AgentWorktree, want []string) {
 
 func (e *env) wantTold(what string, a store.AgentWorktree, want string) {
 	e.t.Helper()
+	if want != "" {
+		want = notify.WrapNotification(want)
+	}
 	if got := e.taken(a); got != want {
 		e.t.Errorf("%s: the agent was told %q, want %q", what, got, want)
 	}
