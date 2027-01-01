@@ -21,6 +21,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/leader"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -296,9 +297,9 @@ const adhocNameMax = 50
 func adhocFirstTurn(item string) string {
 	const guide = "Run `qits help guide` to pick up the platform's current guide for you. "
 	if item != "" {
-		return guide + "Then start on " + item + ", which you were started for."
+		return notify.WrapNotification(guide + "Then start on " + item + ", which you were started for.")
 	}
-	return guide + "Then say in one line that you are ready. Start on work only when you are asked to."
+	return notify.WrapNotification(guide + "Then say in one line that you are ready. Start on work only when you are asked to.")
 }
 
 // guideVariantEnv tells the CLI which guide `qits help guide` prints: no token says that its agent is ad-hoc.

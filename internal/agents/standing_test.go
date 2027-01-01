@@ -18,6 +18,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -111,7 +112,10 @@ func (c *failingConfigs) Fetch(ctx context.Context) (lifecycle.AgentConfiguratio
 
 // A named agent's first turn waits for the configuration (qits-5154): no default text, nothing claimed.
 func TestAStandingAgentStartsOnceItsConfigurationIsFetched(t *testing.T) {
-	for configured, want := range map[string]string{"configured first prompt": "configured first prompt", "": agents.DefaultStandingInitialPrompt} {
+	for configured, want := range map[string]string{
+		"configured first prompt": notify.WrapNotification("configured first prompt"),
+		"":                        notify.WrapNotification(agents.DefaultStandingInitialPrompt),
+	} {
 		sp := &standingProjects{fakeProjects: newProjects(),
 			projects: []agents.ProjectDecl{{Slug: "qits", Name: "Qits", StandingAgents: []agents.StandingAgentDecl{
 				{Name: "developer", Description: "dev"}, {Name: "reviewer", Description: "rev"}}}},
@@ -288,7 +292,7 @@ func TestStandingReconcileLifecycleAndSlotIsolation(t *testing.T) {
 	if !startReq.Standing || startReq.Surface != "project.agent" || startReq.WorkID != "" || startReq.WrapperBranch != "" {
 		t.Fatalf("unexpected standing StartRequest: %+v", startReq)
 	}
-	if deref(startReq.Instruction) != "configured initial prompt" {
+	if deref(startReq.Instruction) != notify.WrapNotification("configured initial prompt") {
 		t.Fatalf("unexpected initialPrompt: %q", deref(startReq.Instruction))
 	}
 
@@ -718,7 +722,7 @@ func TestStandingOperationalEvents(t *testing.T) {
 	if strings.Count(deref(sa.PendingText), "(Bob just commented on qits-100)") != 1 {
 		t.Fatalf("expected exactly one COMMENTED turn, got: %q", deref(sa.PendingText))
 	}
-	if !strings.Contains(deref(sa.PendingText), "(Alice has assigned qits-100 to you)\n\n(Bob just commented on qits-100)") {
+	if !strings.Contains(deref(sa.PendingText), "<q.n>(Alice has assigned qits-100 to you)</q.n>\n\n<q.n>(Bob just commented on qits-100)</q.n>") {
 		t.Fatalf("expected turns joined with \\n\\n, got: %q", deref(sa.PendingText))
 	}
 

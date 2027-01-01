@@ -12,6 +12,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -121,7 +122,7 @@ func TestAWorkerAtItsLimitWaitsForTheReset(t *testing.T) {
 	}
 	l.after(25 * time.Minute)
 	l.pass()
-	if n := len(l.daemon.turns()); n != turns || deref(l.row(l.id).PendingText) != "a message" {
+	if n := len(l.daemon.turns()); n != turns || deref(l.row(l.id).PendingText) != "<q.n>a message</q.n>" {
 		t.Fatalf("%d turns, %d before; pending %q", n, turns, deref(l.row(l.id).PendingText))
 	}
 	if code := l.row(l.id).AttentionCode; code != nil {
@@ -154,12 +155,12 @@ func TestAWorkerThatDoesNotGoOnIsStartedAgain(t *testing.T) {
 			l.setIdleRow()
 			reset := l.start.Add(time.Hour)
 			l.stops(&reset, ptr("FIVE_HOUR"))
-			want := any(agents.QuotaWakeText)
+			want := any(notify.WrapNotification(agents.QuotaWakeText))
 			if c.message != "" {
 				if _, err := l.svc.Deliver(context.Background(), l.row(l.id).ID, c.message, false, ""); err != nil {
 					t.Fatal(err)
 				}
-				want = c.message
+				want = notify.WrapNotification(c.message)
 			}
 			l.after(c.early)
 			l.pass()
@@ -249,7 +250,7 @@ func TestTheWaitOutlivesThisService(t *testing.T) {
 	l.after(2*time.Hour + 2*time.Minute)
 	l.pass()
 	l.pass()
-	if l.told() != agents.QuotaWakeText || l.worker(l.id).WaitsForQuota != nil {
+	if l.told() != notify.WrapNotification(agents.QuotaWakeText) || l.worker(l.id).WaitsForQuota != nil {
 		t.Fatalf("not woken: %v", l.told())
 	}
 }
@@ -342,7 +343,7 @@ func TestALimitReportedAfterTheErrorIsWaitedFor(t *testing.T) {
 			l.pass()
 			l.pass()
 			l.wantStarts(2)
-			if said, _ := l.told().(string); !strings.HasSuffix(said, "a message") {
+			if said, _ := l.told().(string); !strings.HasSuffix(said, "<q.n>a message</q.n>") {
 				t.Fatalf("started again with %q", said)
 			}
 			l.pass()
@@ -381,7 +382,7 @@ func TestARestartOfTheServiceKeepsTheErrorInMind(t *testing.T) {
 	l.waits(&reset)
 	l.wantTurns("at the limit", turns)
 	for _, s := range l.daemon.starts()[1:] {
-		if said := s.body["instruction"]; said != nil && said != agents.ResumeText { // a harness that runs does not get that one
+		if said := s.body["instruction"]; said != nil && said != notify.WrapNotification(agents.ResumeText) { // a harness that runs does not get that one
 			t.Fatalf("told %v", said)
 		}
 	}
@@ -627,7 +628,7 @@ func TestAUsedUpLimitWithoutAResetIsTriedEachHour(t *testing.T) {
 	l.pass()
 	l.pass()
 	l.wantStarts(2)
-	if said, _ := l.told().(string); !strings.HasSuffix(said, "a message") {
+	if said, _ := l.told().(string); !strings.HasSuffix(said, "<q.n>a message</q.n>") {
 		t.Fatalf("started again with %q", said)
 	}
 	l.after(time.Hour + time.Minute) // it stops again

@@ -168,7 +168,7 @@ func TestAnAgentThatOnlySeemsToWorkIsObsolete(t *testing.T) {
 		k.wantState(apigen.AgentStateActive.String(), "not heard yet")
 		k.later(2 * time.Hour)
 		k.wantState(apigen.AgentStateObsolete.String(), "never heard")
-		k.wantPending("more")
+		k.wantPending("<q.n>more</q.n>")
 	})
 	t.Run("a message heard with no turn", func(t *testing.T) {
 		k := verified(t)

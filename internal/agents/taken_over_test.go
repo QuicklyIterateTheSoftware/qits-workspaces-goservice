@@ -13,6 +13,7 @@ import (
 	eventstream "qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -77,6 +78,9 @@ func (e *env) itemNow(item, status string, holder who) {
 
 func (e *env) wantPending(id, want string) {
 	e.t.Helper()
+	if want != "" {
+		want = notify.WrapNotification(want)
+	}
 	if got := deref(e.row(id).PendingText); got != want {
 		e.t.Fatalf("the agent was told %q, want %q", got, want)
 	}
@@ -136,7 +140,7 @@ func TestTheClaimIsReleasedWithTheTurn(t *testing.T) {
 	if got := e.held(uuid.MustParse(id)); len(got) != 0 {
 		t.Fatalf("the agent still holds %v", got)
 	}
-	e.wantPending(id, "(Alice has assigned qits-100 to you)\n\n"+aliceTo)
+	e.wantPending(id, notify.WrapNotification("(Alice has assigned qits-100 to you)")+"\n\n"+notify.WrapNotification(aliceTo))
 }
 
 func TestNoTurnForAnItemThatMovedAway(t *testing.T) {
@@ -209,7 +213,7 @@ func TestAMoveDeliveredTwiceGivesOneTurn(t *testing.T) {
 	e.wantPending(id, aliceTo)
 	// A second move is another turn.
 	e.movedItem("ev-2", "01a250f3-0000-7000-8000-0000000e0001", dev, toBob, nil)
-	e.wantPending(id, aliceTo+"\n\n"+aliceTo)
+	e.wantPending(id, notify.WrapNotification(aliceTo)+"\n\n"+notify.WrapNotification(aliceTo))
 }
 
 // The turn fails: the claim and the token's refs go all the same, and the next delivery makes up for
@@ -362,7 +366,9 @@ func TestATakenItemStartsNoStoppedAgent(t *testing.T) {
 			t.Fatalf("the agent is %s", a.RunState)
 		}
 		e.movedItem("ev-1", "01a250f3-0000-7000-8000-0000000a0001", agentWho("01a250f3-0000-7000-8000-0000000a0001", id), toBob, nil)
-		e.wantPending(id, "go\n\n"+aliceTo) // part of its first turn
+		if got, want := deref(e.row(id).PendingText), "go\n\n"+notify.WrapNotification(aliceTo); got != want { // part of its first turn
+			t.Fatalf("the agent was told %q, want %q", got, want)
+		}
 	})
 	t.Run("obsolete", func(t *testing.T) {
 		e := newEnv(t)

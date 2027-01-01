@@ -15,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -30,8 +31,9 @@ func (e *env) crash(id string) {
 }
 
 func (e *env) handovers() (n int) {
+	want := notify.WrapNotification(agents.WorkerHandoverText)
 	for _, turn := range e.daemon.turns() {
-		if turn == agents.WorkerHandoverText {
+		if turn == want {
 			n++
 		}
 	}

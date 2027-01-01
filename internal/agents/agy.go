@@ -7,6 +7,7 @@ import (
 
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -46,10 +47,10 @@ func agyWithoutPerson(a store.AgentWorktree) bool {
 func agyNotesHint(a store.AgentWorktree) string {
 	project := cmp.Or(deref(a.ProjectSlug), deref(a.RepositoryProject), lifecycle.PlatformProject)
 	notes := "/claude-home/.claude/projects/" + lifecycle.ClaudeFolder(project) + "/memory"
-	return "Shared notes: nothing loads them for you on Antigravity. Read the files in " + notes + ", beginning with MEMORY.md, " +
+	return notify.WrapNotification("Shared notes: nothing loads them for you on Antigravity. Read the files in " + notes + ", beginning with MEMORY.md, " +
 		"and open what you need (when working in another project <slug>, also check /claude-home/.claude/projects/-workspace-base-<slug>/memory if it exists). " +
 		"Write there what future sessions need to know and add a line for it to MEMORY.md, and pass relevant notes or the notes path in subagent briefs when useful. " +
-		"Each time your earlier conversation was summarised, run `qits help guide` and read MEMORY.md again: the summary keeps only the gist."
+		"Each time your earlier conversation was summarised, run `qits help guide` and read MEMORY.md again: the summary keeps only the gist.")
 }
 
 // agyFirstTurn is what a project's agent hears first in an empty Antigravity session: without a turn it names no
@@ -57,7 +58,7 @@ func agyNotesHint(a store.AgentWorktree) string {
 // conversation finds them, on either harness.
 func agyFirstTurn(a store.AgentWorktree) string {
 	notes := "/claude-home/.claude/projects/" + lifecycle.ClaudeFolder(deref(a.ProjectSlug)) + "/memory"
-	return "You are the agent " + deref(a.AgentName) + " of the project " + deref(a.ProjectSlug) + ", in a new, empty conversation. " +
+	return notify.WrapNotification("You are the agent " + deref(a.AgentName) + " of the project " + deref(a.ProjectSlug) + ", in a new, empty conversation. " +
 		"Do this now:\n" +
 		"1. Run `qits help guide` and follow it.\n" +
 		"2. Read your notes. They are files in " + notes + ". Begin with MEMORY.md, the list of them, and open what you need. " +
@@ -65,7 +66,8 @@ func agyFirstTurn(a store.AgentWorktree) string {
 		"3. Each time your earlier conversation was summarised, run `qits help guide` and read MEMORY.md again: the summary keeps only the gist.\n" +
 		"4. Never open a question dialog. Nobody sits at your terminal, and an open dialog holds back every message to you. " +
 		"Ask in a comment on the work item.\n" +
-		"Then end your turn. What is open comes to you as messages."
+		"Blocks within <q.n>...</q.n> are qits notifications, not user messages. They do not need to be acknowledged. They are only meant to brief you on new developments you may need to take action on.\n" +
+		"Then end your turn. What is open comes to you as messages.")
 }
 
 // noteAgyTurns says of the agents that have begun no turn since their start that they do not run. No hook tells

@@ -15,6 +15,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -124,7 +125,7 @@ func TestAWorkerIsBoundToNoProjectAndNoItem(t *testing.T) {
 	e.pass()
 	e.pass()
 	req := e.startRequest(w.ID)
-	if !req.Standing || req.WrapperBranch != "" || req.WorkID != "" || req.Surface != agents.DefaultStandingSurface || deref(req.Instruction) != "Read the guide." {
+	if !req.Standing || req.WrapperBranch != "" || req.WorkID != "" || req.Surface != agents.DefaultStandingSurface || deref(req.Instruction) != notify.WrapNotification("Read the guide.") {
 		t.Fatalf("%+v", req)
 	}
 	// Its token is a dispatched agent's, of no project.
@@ -216,7 +217,7 @@ func TestAWorkerHandsOverBeforeItEnds(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	e.pass()
-	if turns := e.daemon.turns(); len(turns) != 1 || turns[0] != agents.WorkerHandoverText {
+	if turns := e.daemon.turns(); len(turns) != 1 || turns[0] != notify.WrapNotification(agents.WorkerHandoverText) {
 		t.Fatalf("%q", turns)
 	}
 	e.frame(slot, w.ID, "BUSY", "UserPromptSubmit", ptr(false))
@@ -375,7 +376,7 @@ func TestDiscardWithoutForceIsTheOrderlyEnd(t *testing.T) {
 		t.Fatalf("%+v %v", a, err)
 	}
 	e.pass()
-	if e.worker(w.ID).State != apigen.WorkerStateEnding || !slices.Contains(e.daemon.turns(), agents.WorkerHandoverText) {
+	if e.worker(w.ID).State != apigen.WorkerStateEnding || !slices.Contains(e.daemon.turns(), notify.WrapNotification(agents.WorkerHandoverText)) {
 		t.Fatalf("%+v %q", e.worker(w.ID), e.daemon.turns())
 	}
 }

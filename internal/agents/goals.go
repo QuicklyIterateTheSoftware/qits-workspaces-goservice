@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -76,9 +77,9 @@ func textOfGoal(anew bool, harness string) string {
 		text += goalGone
 	}
 	if harness == apigen.AgentHarnessAgy.String() {
-		return text + goalPausedAgy
+		return notify.WrapNotification(text + goalPausedAgy)
 	}
-	return text + goalPaused
+	return notify.WrapNotification(text + goalPaused)
 }
 
 // getsGoals: the agents whose work is what they are assigned. A dispatched agent is told its phases by the
@@ -325,7 +326,7 @@ func needsNote(needs map[string]string, g store.AgentGoal) (note, told string) {
 	if g.Anew {
 		note += goalGone
 	}
-	return note, string(raw)
+	return notify.WrapNotification(note), string(raw)
 }
 
 // unmetNeeds names what an item still waits for, "" when that is nothing.

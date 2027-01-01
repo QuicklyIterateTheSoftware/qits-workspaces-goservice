@@ -52,7 +52,7 @@ func TestAMatchingEventClosesTheWaitAndWakesTheAgentWithATurn(t *testing.T) {
 		t.Fatal("no closedAt")
 	}
 	turn := e.pending(id)
-	eq(t, turn, `Wait closed: e-1 is VERIFIED. Your label: "ticket e-1 verified"`)
+	eq(t, turn, `<q.n>Wait closed: e-1 is VERIFIED. Your label: "ticket e-1 verified"</q.n>`)
 
 	eq(t, must(e.s.OnEvent(e.ctx(), "ev-2", "EntityTransitioned", &at, transitioned("e-1", "VERIFIED")))(t), 0, "a redelivery")
 	eq(t, e.pending(id), turn, "one turn")
@@ -438,7 +438,7 @@ func TestATimerIsClosedOnlyByItsExpiry(t *testing.T) {
 
 	e.expire(w.ID, time.Hour)
 	e.s.Sweep(e.ctx())
-	eq(t, e.pending(id), `Timer up: "look at the deploy"`)
+	eq(t, e.pending(id), `<q.n>Timer up: "look at the deploy"</q.n>`)
 	closes := e.bus.of(NameAgentWaitClosed, w.ID)
 	eq(t, len(closes), 1)
 	eq(t, payloadOf[agentWaitClosed](t, closes[0].Payload).State, apigen.AgentWaitStateTimedOut.String())

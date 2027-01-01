@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
@@ -137,7 +138,7 @@ func usableRefSegment(qualifiedID string) bool {
 // nobody asks again.
 func (s *Service) standingInitialPrompt(ctx context.Context, surface string) (prompt string, ok bool) {
 	if s.AgentConfigs == nil {
-		return DefaultStandingInitialPrompt, true
+		return notify.WrapNotification(DefaultStandingInitialPrompt), true
 	}
 	s.mu.Lock()
 	held := s.agentConfigHeldUntil.After(s.now())
@@ -153,7 +154,7 @@ func (s *Service) standingInitialPrompt(ctx context.Context, surface string) (pr
 		s.log().Warn("could not fetch agent configuration for a first prompt; the agent starts on a later pass", "surface", surface, "error", err)
 		return "", false
 	}
-	return cmp.Or(strings.TrimSpace(res.Document.InitialPrompt(surface)), DefaultStandingInitialPrompt), true
+	return notify.WrapNotification(cmp.Or(strings.TrimSpace(res.Document.InitialPrompt(surface)), DefaultStandingInitialPrompt)), true
 }
 
 // standingReconcileLoop runs ReconcileStandingAgents on startup and every interval.

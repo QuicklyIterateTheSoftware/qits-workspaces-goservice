@@ -246,18 +246,18 @@ func TestACommentIsNamedByItsOwnItem(t *testing.T) {
 				return got
 			}
 			mention := map[string]any{"mentions": []string{"developer"}}
-			if got := told(agents.NameEntityCommented, "ev-1", say(child, "qits-101", false), roots[form], mention); got != "(alice just commented on qits-101)" {
+			if got := told(agents.NameEntityCommented, "ev-1", say(child, "qits-101", false), roots[form], mention); got != "<q.n>(alice just commented on qits-101)</q.n>" {
 				t.Errorf("mentioned, it was told %q", got)
 			}
 			told(agents.NameEntityAssigned, "ev-2", say(eventItem, "qits-100", false), map[string]any{"archetype": "EPIC", "title": "x"},
 				dev.fields("assignee", "assigneeType", "assigneeId"))
-			if got := told(agents.NameEntityCommented, "ev-3", say(child, "qits-101", false), roots[form], mention); got != "(alice just commented on qits-101, of qits-100)" {
+			if got := told(agents.NameEntityCommented, "ev-3", say(child, "qits-101", false), roots[form], mention); got != "<q.n>(alice just commented on qits-101, of qits-100)</q.n>" {
 				t.Errorf("of a task it was told %q", got)
 			}
-			if got := told(agents.NameEntityCommented, "ev-4", say(eventItem, "qits-100", false), roots[form]); got != "(alice just commented on qits-100)" {
+			if got := told(agents.NameEntityCommented, "ev-4", say(eventItem, "qits-100", false), roots[form]); got != "<q.n>(alice just commented on qits-100)</q.n>" {
 				t.Errorf("of the held item it was told %q", got)
 			}
-			if got := told(agents.NameEntityCommented, "ev-5", say(eventNeed, "qits-50", true)); got != "(alice just commented on qits-50, which qits-100 needs)" {
+			if got := told(agents.NameEntityCommented, "ev-5", say(eventNeed, "qits-50", true)); got != "<q.n>(alice just commented on qits-50, which qits-100 needs)</q.n>" {
 				t.Errorf("of a needed item it was told %q", got)
 			}
 		})

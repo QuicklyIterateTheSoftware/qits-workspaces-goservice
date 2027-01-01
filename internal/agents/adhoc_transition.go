@@ -12,6 +12,7 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -170,7 +171,7 @@ func (s *Service) startAdhocTransition(ctx context.Context, a store.AgentWorktre
 	if why := cannotResolve(a); why != "" {
 		return conflict(CodeAdhocCannotTransition, "The agent cannot transition right now: "+why+".")
 	}
-	prompt := adhocHandoverPrompt(deref(a.WrapperBranch), targetHarness, a.Harness, reason)
+	prompt := notify.WrapNotification(adhocHandoverPrompt(deref(a.WrapperBranch), targetHarness, a.Harness, reason))
 	now := s.now().Truncate(time.Microsecond)
 	if err := s.tx(ctx, func(q *store.Queries) error {
 		row, err := lockedLive(ctx, q, a.ID)
@@ -285,7 +286,7 @@ func (s *Service) stopTransitioning(a *store.AgentWorktree, prompt string, tell 
 	}
 	unheard := strings.Contains(deref(a.PendingText), prompt)
 	if withdrawn := unheard && withdrawText(a, prompt); !withdrawn && (unheard || tell) {
-		s.appendTurn(a, transitionCalledOff, false)
+		s.appendTurn(a, notify.WrapNotification(transitionCalledOff), false)
 	}
 }
 
@@ -673,7 +674,7 @@ func (s *Service) spawnAdhocReplacement(ctx context.Context, old store.AgentWork
 	if err != nil {
 		return store.AgentWorktree{}, err
 	}
-	seed := adhocReplacementHandover(deref(old.AgentName), old.ID, old.Harness, deref(old.SessionID), handover)
+	seed := notify.WrapNotification(adhocReplacementHandover(deref(old.AgentName), old.ID, old.Harness, deref(old.SessionID), handover))
 	now := s.now().Truncate(time.Microsecond)
 	in := store.InsertAdhocAgentParams{
 		ID:                uuid.Must(uuid.NewV7()),
@@ -917,8 +918,8 @@ func (s *Service) nudgeTransitionLeftover(ctx context.Context, id uuid.UUID, tr 
 	if already {
 		return false, nil
 	}
-	nudge := "Your handover turn ended, but work is still not pushed: " + left +
-		". Commit and push anything you want to keep or discard the rest, then output your structured handover as your final response."
+	nudge := notify.WrapNotification("Your handover turn ended, but work is still not pushed: " + left +
+		". Commit and push anything you want to keep or discard the rest, then output your structured handover as your final response.")
 	var a store.AgentWorktree
 	nudged := false
 	err := s.tx(ctx, func(q *store.Queries) error {

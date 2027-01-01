@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/notify"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/workids"
 )
@@ -453,7 +454,7 @@ func (s *Service) cleanUpOne(ctx context.Context, a store.AgentWorktree, idleBef
 	if isDropped(status) {
 		prompt = DroppedCleanupPrompt
 	}
-	prompt += "\n\nWhat the check found: " + describe(check) + "."
+	prompt = notify.WrapNotification(prompt + "\n\nWhat the check found: " + describe(check) + ".")
 	prompted := false
 	s.warn("cleanup", s.tx(ctx, func(q *store.Queries) error {
 		row, found, err := lockAgent(ctx, q, a.ID)

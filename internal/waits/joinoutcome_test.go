@@ -42,7 +42,7 @@ func asEachJoiner(t *testing.T, run func(t *testing.T, j *joiner)) {
 			heard: func() []string {
 				var out []string
 				for _, l := range strings.Split(e.pending(id), "\n") {
-					if rest, ok := strings.CutPrefix(l, "Wait closed: "+joinBranch+" in "); ok {
+					if rest, ok := strings.CutPrefix(l, "<q.n>Wait closed: "+joinBranch+" in "); ok {
 						out = append(out, strings.Trim(strings.Fields(rest)[2], ".:"))
 					}
 				}

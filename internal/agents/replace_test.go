@@ -411,7 +411,7 @@ func TestAReplaceWhoseStopFailsLeavesTheAgentsRunning(t *testing.T) {
 
 // --- with force (qits-5151) ---------------------------------------------------------------------
 
-const cutOff = "(your workspace was updated while you were working: go on; what ran in the background is gone)"
+const cutOff = "<q.n>(your workspace was updated while you were working: go on; what ran in the background is gone)</q.n>"
 
 // heardSince is every text the agent's harness was given since its daemon's first starts and turns.
 func (e *env) heardSince(a agents.AdhocAgent, starts, turns int) string {
