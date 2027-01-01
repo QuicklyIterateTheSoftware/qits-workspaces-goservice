@@ -4,7 +4,7 @@
 archetype: go-service
 
 artifacts:
-  - { type: docker, name: qits/qits-workspaces-goservice, sbom: .sbom/sbom.json }
+  - { type: docker, name: qits/qits-workspaces-goservice, sbom: .sbom/sbom.json, build: { dockerfile: docker/Dockerfile } }
   # The OpenAPI document, under the workspaces application's name (qits-3336).
   # contracts.CheckOpenAPI (internal/contracts) keeps it in step with the routes.
   - { type: docs, name: "@apidocs/qits-workspaces", path: docs/openapi.yml }
