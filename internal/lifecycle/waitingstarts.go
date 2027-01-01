@@ -44,7 +44,7 @@ const (
 
 // waitsToStart tells whether a start of the row waits.
 func waitsToStart(w store.Workspace) bool {
-	return w.Status == apigen.WorkspaceStatusActive.String() && !w.Adhoc && w.LeaseID == nil && w.QueuedAt != nil && !live(w.RuntimeStatus)
+	return w.Status == apigen.WorkspaceStatusActive.String() && !isLocalAdhoc(w) && w.LeaseID == nil && w.QueuedAt != nil && !live(w.RuntimeStatus)
 }
 
 // waitingText begins what a row says whose start was not refused yet.
@@ -88,7 +88,7 @@ func oldContainer(listed []nodescontrol.Container, row store.Workspace) *nodesco
 // waitForOld makes a start of the row wait while its old container may still run, and answers the process
 // that narrates it. waits is false when the start can be tried now.
 func (s *Service) waitForOld(ctx context.Context, row store.Workspace) (process string, waits bool, err error) {
-	if s.Containers == nil || row.Adhoc || row.LeaseID != nil || live(row.RuntimeStatus) {
+	if s.Containers == nil || isLocalAdhoc(row) || row.LeaseID != nil || live(row.RuntimeStatus) {
 		return "", false, nil
 	}
 	if waitsToStart(row) && row.CommissionedTokenID != nil {
@@ -286,7 +286,7 @@ func (s *Service) tryWaiting(ctx context.Context, rowID int64, listed []nodescon
 // may take it. turn tells whether the start waits for the memory of a node whose
 // percentages apply: asking there keeps the turn.
 func (s *Service) noRoomFor(ctx context.Context, row store.Workspace) (why, suffix string, turn bool, err error) {
-	if row.Adhoc || s.Containers == nil {
+	if isLocalAdhoc(row) || s.Containers == nil {
 		return "", "", false, nil
 	}
 	cands, unknown, err := s.candidates(ctx, row)

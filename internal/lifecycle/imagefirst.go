@@ -103,7 +103,7 @@ func (s *Service) RenewOnNodes(ctx context.Context, rowID int64, by string) (boo
 		s.noteRenewalFailed(row.ID, targetImage, 0)
 		return true, s.noteNotRenewed(ctx, row, specUncomposed+err.Error())
 	}
-	if !row.Adhoc && parseUUID(repo.ProjectID) == nil {
+	if !isLocalAdhoc(row) && parseUUID(repo.ProjectID) == nil {
 		s.noteRenewalFailed(row.ID, targetImage, 0)
 		return true, s.noteNotRenewed(ctx, row, codeProjectUnknown+": the githost names no project that qits-projects lists for the repository "+row.Repository().Key())
 	}

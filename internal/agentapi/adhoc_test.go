@@ -630,3 +630,92 @@ func TestOnlyTheLeadersCLIHearsOfARemoval(t *testing.T) {
 		t.Errorf("no claimant: %d %s", code, raw)
 	}
 }
+
+// Browser-accessible node-placed ad-hoc agents (qits-6151): home="nodes" accepts a browser person
+// with admin=false, refuses admin=true (403 ADHOC_ADMIN_ONLY), preserves CLI-only rules for
+// lease-backed agents, and supports browser stop/start/remove.
+func TestBrowserNodePlacedAdhocAgentAPI(t *testing.T) {
+	s := startAdhoc(t)
+	s.userAgent = "" // browsers do not send User-Agent: qits/...
+	mint := func(claims map[string]any, roles ...string) string { return s.idp.MintWith(t, claims, roles...) }
+	browserAlice := mint(map[string]any{"sub": "alice", "credential_type": "session"}, api.Admin)
+	browserBob := mint(map[string]any{"sub": "bob", "credential_type": "session"}, api.Admin)
+
+	// Browser cannot create with omitted home or home="lease".
+	for _, body := range []string{`{"projectId":"qits"}`, `{"projectId":"qits","home":"lease"}`} {
+		if code, v, raw := s.adhoc("POST", adhocPath, browserAlice, body); code != http.StatusForbidden || v.Code != "ADHOC_PERSON_ONLY" {
+			t.Fatalf("%s from browser: %d %s", body, code, raw)
+		}
+	}
+
+	// Browser (even with qits:admin) and CLI are strictly refused admin=true on home="nodes".
+	if code, v, raw := s.adhoc("POST", adhocPath, browserAlice, `{"projectId":"qits","home":"nodes","admin":true}`); code != http.StatusForbidden || v.Code != agents.CodeAdhocAdminOnly {
+		t.Fatalf("browser nodes admin=true: %d %s", code, raw)
+	}
+	if code, v, raw := s.adhoc("POST", adhocPath, s.signedIn("alice"), `{"projectId":"qits","home":"nodes","admin":true}`); code != http.StatusForbidden || v.Code != agents.CodeAdhocAdminOnly {
+		t.Fatalf("cli nodes admin=true: %d %s", code, raw)
+	}
+
+	// Service, delegate, workspace-agent, and admin-agent tokens cannot create home="nodes".
+	for name, bearer := range map[string]string{
+		"system":     mint(map[string]any{"sub": "alice"}, api.Admin, api.System),
+		"delegate":   mint(map[string]any{"sub": "alice", "act": map[string]any{"sub": "qits-projects"}}, api.Admin),
+		"agent":      mint(map[string]any{"sub": "alice", "context_kind": "workspace"}, api.Admin),
+		"adminAgent": mint(map[string]any{"sub": "alice", "context_kind": "workspace-admin"}, "qits:admin-agent"),
+	} {
+		if code, v, raw := s.adhoc("POST", adhocPath, bearer, `{"projectId":"qits","home":"nodes","admin":false}`); code != http.StatusForbidden || v.Code != "ADHOC_PERSON_ONLY" {
+			t.Errorf("%s home=nodes: %d %s", name, code, raw)
+		}
+	}
+
+	// Browser creates a non-admin node-placed ad-hoc agent.
+	code, created, raw := s.adhoc("POST", adhocPath, browserAlice, `{"projectId":"qits","name":"cloud-fox","home":"nodes","admin":false}`)
+	if code != http.StatusOK || created.Name != "cloud-fox" || created.Leader != "alice" || created.Admin ||
+		created.Workspace.LeaseID != nil || created.Workspace.RuntimeStatus != "PROVISIONING" {
+		t.Fatalf("browser create nodes: %d %s", code, raw)
+	}
+	// GET /workspaces/api/agents exposes slot.Node in host.
+	code, rawAgent := s.do("GET", "/workspaces/api/agents/"+created.AgentID, browserAlice, nil)
+	if code != http.StatusOK || !strings.Contains(string(rawAgent), `"host":"ws-proof"`) || !strings.Contains(string(rawAgent), `"adhoc":true`) {
+		t.Fatalf("agent view: %d %s", code, string(rawAgent))
+	}
+
+	// Browser can add another non-admin agent to the same node-placed workspace with home="nodes".
+	code, second, raw := s.adhoc("POST", adhocPath, browserAlice, fmt.Sprintf(`{"projectId":"qits","name":"cloud-owl","home":"nodes","workspaceId":%q}`, created.Workspace.WorkspaceID))
+	if code != http.StatusOK || second.Workspace.ID != created.Workspace.ID {
+		t.Fatalf("second in node ws: %d %s", code, raw)
+	}
+
+	// Browser cannot place a home="nodes" agent into a local-leased workspace (409).
+	s.userAgent = "qits/dev"
+	code, local, raw := s.adhoc("POST", adhocPath, s.signedIn("alice"), `{"projectId":"qits","name":"local-fox"}`)
+	if code != http.StatusOK {
+		t.Fatalf("local create: %d %s", code, raw)
+	}
+	s.userAgent = ""
+	if code, v, raw := s.adhoc("POST", adhocPath, browserAlice, fmt.Sprintf(`{"projectId":"qits","name":"bad-ws","home":"nodes","workspaceId":%q}`, local.Workspace.WorkspaceID)); code != http.StatusConflict || v.Code != agents.CodeAdhocOtherHome {
+		t.Fatalf("nodes into local ws: %d %s", code, raw)
+	}
+
+	// Browser can stop and restart its own non-admin node-placed agent, but not Bob's and not a local-leased agent.
+	if code, stopped, raw := s.adhoc("POST", adhocPath+"/"+created.AgentID+"/stop", browserAlice, ""); code != http.StatusOK || stopped.RunState != "STOPPED" {
+		t.Fatalf("browser stop: %d %s", code, raw)
+	}
+	if code, restarted, raw := s.adhoc("POST", adhocPath+"/"+created.AgentID+"/start", browserAlice, ""); code != http.StatusOK || restarted.RunState != "RUNNING" {
+		t.Fatalf("browser start node agent: %d %s", code, raw)
+	}
+	if code, v, raw := s.adhoc("POST", adhocPath+"/"+created.AgentID+"/start", browserBob, ""); code != http.StatusForbidden || v.Code != "ADHOC_PERSON_ONLY" {
+		t.Fatalf("bob browser start: %d %s", code, raw)
+	}
+	if code, v, raw := s.adhoc("POST", adhocPath+"/"+local.AgentID+"/start", browserAlice, ""); code != http.StatusForbidden || v.Code != "ADHOC_PERSON_ONLY" {
+		t.Fatalf("browser start local agent: %d %s", code, raw)
+	}
+
+	// Browser removes both node-placed agents cleanly.
+	if code, rm, raw := s.adhoc("DELETE", adhocPath+"/"+created.AgentID+"?force=true", browserAlice, ""); code != http.StatusOK || rm.WorkspaceRemoved {
+		t.Fatalf("remove first: %d %s", code, raw)
+	}
+	if code, rm, raw := s.adhoc("DELETE", adhocPath+"/"+second.AgentID+"?force=true", browserAlice, ""); code != http.StatusOK || !rm.WorkspaceRemoved {
+		t.Fatalf("remove last: %d %s", code, raw)
+	}
+}

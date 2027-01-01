@@ -548,6 +548,10 @@ components:
           type: boolean
           default: false
           description: "Make an admin agent: its token also holds qits:admin-agent, for as long as the agent exists. Only a person with qits:admin or an admin agent may ask. It may share a workspace with other agents, and agents of one workspace can read each other's token."
+        home:
+          $ref: "#/components/schemas/WorkspaceHome"
+          default: lease
+          description: "Where the ad-hoc workspace runs: 'lease' (default) keeps a local lease for the leader's qits CLI; 'nodes' places a non-admin workspace container on a cluster placement node via nodes-control (available from browser sessions as well as CLI)."
         projectId:
           type: string
           pattern: \S

@@ -319,11 +319,29 @@ func (f *fakeLife) ApplyWorkerMemoryGrant(context.Context, int64) (lifecycle.Wor
 	return lifecycle.WorkerMemoryApplyResult{Applied: true}, nil
 }
 
-// StartAdhoc is Start's; a slot whose lease lives keeps it.
+// StartAdhoc is Start's; a slot whose lease or node placement lives keeps it.
 func (f *fakeLife) StartAdhoc(ctx context.Context, id int64) (store.Workspace, error) {
 	w, err := f.q.GetWorkspace(ctx, id)
-	if err != nil || w.LeaseID != nil {
+	if err != nil {
 		return w, err
+	}
+	if w.Home != nil && *w.Home == apigen.WorkspaceHomeNodes.String() {
+		if w.ContainerID != nil && w.RuntimeStatus != apigen.WorkspaceRuntimeStatusStopped.String() && w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() {
+			return w, nil
+		}
+		cid := w.ContainerID
+		if cid == nil {
+			cid = ptr(uuid.New())
+		}
+		_, err = f.q.UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: w.Status, RuntimeStatus: apigen.WorkspaceRuntimeStatusProvisioning.String(),
+			Preamble: w.Preamble, OomKills: w.OomKills, Home: w.Home, ContainerID: cid, Node: ptr("ws-proof")})
+		if err != nil {
+			return w, err
+		}
+		return f.q.GetWorkspace(ctx, id)
+	}
+	if w.LeaseID != nil {
+		return w, nil
 	}
 	if _, err := f.Start(ctx, id); err != nil {
 		return w, err
@@ -332,6 +350,9 @@ func (f *fakeLife) StartAdhoc(ctx context.Context, id int64) (store.Workspace, e
 }
 func (f *fakeLife) CreateAdhocSlot(ctx context.Context, repositoryID, leader string, admin bool) (store.Workspace, error) {
 	return f.q.InsertAdhocSlot(ctx, store.InsertAdhocSlotParams{RepositoryID: repositoryID, Leader: leader, AdminAgents: admin})
+}
+func (f *fakeLife) CreateAdhocSlotOnNodes(ctx context.Context, repositoryID, leader string) (store.Workspace, error) {
+	return f.q.InsertNodeAdhocSlot(ctx, store.InsertNodeAdhocSlotParams{RepositoryID: repositoryID, Leader: leader})
 }
 func (f *fakeLife) StopAdhoc(ctx context.Context, id int64, _ string) error {
 	return f.end(ctx, id, apigen.WorkspaceStatusActive.String())
@@ -345,7 +366,7 @@ func (f *fakeLife) end(ctx context.Context, id int64, status string) error {
 		return err
 	}
 	_, err = f.q.UpdateWorkspace(ctx, store.UpdateWorkspaceParams{ID: w.ID, Status: status, RuntimeStatus: apigen.WorkspaceRuntimeStatusStopped.String(),
-		Preamble: w.Preamble, OomKills: w.OomKills})
+		Preamble: w.Preamble, OomKills: w.OomKills, Home: w.Home, ContainerID: w.ContainerID, Node: w.Node})
 	return err
 }
 func (f *fakeLife) AwaitsLateDaemon(store.Workspace) bool                  { return false }

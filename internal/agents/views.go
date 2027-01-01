@@ -324,7 +324,7 @@ func (s *Service) views(ctx context.Context, rows []store.AgentWorktree) ([]Agen
 		if isAdhoc(a) {
 			v.Adhoc, v.DisplayName, v.StartedBy, v.Removal, v.Transition = enum.Set(true), displayName(a), enum.Or(a.StartedBy), removalView(a), transitionView(transitions[a.ID])
 			if slot != nil {
-				v.Leader, v.Host = enum.Or(slot.Leader), enum.Or(slot.Host)
+				v.Leader, v.Host = enum.Or(slot.Leader), cmp.Or(enum.Or(slot.Host), enum.Or(slot.Node))
 			}
 		}
 		if holdsNoItem(a) {

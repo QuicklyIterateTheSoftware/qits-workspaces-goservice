@@ -1086,3 +1086,109 @@ func TestARenewalStopsAnAdhocAgentAndItsNextStartHasTheNewToken(t *testing.T) {
 		t.Fatalf("the next start: token %v, session %v", env["QITS_TOKEN"], session)
 	}
 }
+
+// A node-placed ad-hoc agent exposes its node name in host, refuses admin=true and workspace-home
+// mismatches, and is not prematurely stopped by driveAdhoc while its node placement is in flight.
+func TestNodePlacedAdhocAgent(t *testing.T) {
+	e := newAdhocEnv(t)
+	ctx := context.Background()
+
+	// Admin=true is refused for node-placed ad-hoc agents.
+	_, err := e.svc.CreateAdhoc(ctx, agents.AdhocRequest{
+		Caller: agents.AdhocPerson(alice), By: "alice", ProjectID: "qits",
+		Name: "boss", Admin: true, Home: apigen.WorkspaceHomeNodes.String(),
+	})
+	if r := refusal(t, err, 403); r.Code != agents.CodeAdhocAdminOnly {
+		t.Fatalf("node admin create: %+v", r)
+	}
+
+	// Non-admin node-placed creation succeeds and exposes slot.Node as host in both AdhocAgent and Agent views.
+	a, err := e.svc.CreateAdhoc(ctx, agents.AdhocRequest{
+		Caller: agents.AdhocPerson(alice), By: "alice", ProjectID: "qits",
+		Name: "cloud-fox", Home: apigen.WorkspaceHomeNodes.String(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Admin || a.Host != "ws-proof" || a.Workspace.Host == nil || *a.Workspace.Host != "ws-proof" || a.Workspace.LeaseID != nil {
+		t.Fatalf("created node adhoc: host=%q ws=%+v", a.Host, a.Workspace)
+	}
+	view, err := e.svc.Get(ctx, uuid.MustParse(a.AgentID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Host != "ws-proof" || !enum.Or(view.Adhoc) {
+		t.Fatalf("agent view host: %+v", view)
+	}
+	ok, err := e.svc.IsNodeNonAdminAdhoc(ctx, agents.AdhocPerson(alice), a.AgentID)
+	if err != nil || !ok {
+		t.Fatalf("IsNodeNonAdminAdhoc: %v %v", ok, err)
+	}
+
+	// Reusing a local-leased workspace with home=nodes (and vice versa) is refused with 409.
+	local := e.adhoc("local-owl")
+	_, err = e.svc.CreateAdhoc(ctx, agents.AdhocRequest{
+		Caller: agents.AdhocPerson(alice), By: "alice", ProjectID: "qits",
+		Name: "mismatch-one", Workspace: local.Workspace.WorkspaceID, Home: apigen.WorkspaceHomeNodes.String(),
+	})
+	if r := refusal(t, err, 409); r.Code != agents.CodeAdhocOtherHome {
+		t.Fatalf("local ws with home=nodes: %+v", r)
+	}
+	_, err = e.svc.CreateAdhoc(ctx, agents.AdhocRequest{
+		Caller: agents.AdhocPerson(alice), By: "alice", ProjectID: "qits",
+		Name: "mismatch-two", Workspace: a.Workspace.WorkspaceID,
+	})
+	if r := refusal(t, err, 409); r.Code != agents.CodeAdhocOtherHome {
+		t.Fatalf("node ws with lease default: %+v", r)
+	}
+
+	// While a node-placed workspace is placing asynchronously (STOPPED + CommissionedTokenID != nil,
+	// or STOPPED + QueuedAt != nil, or PROVISIONING before ContainerID is written), driveAdhoc must
+	// NOT prematurely mark the agent STOPPED.
+	for name, mutate := range map[string]func(*store.Workspace){
+		"in-flight token before RecordContainer": func(w *store.Workspace) {
+			w.RuntimeStatus = apigen.WorkspaceRuntimeStatusStopped.String()
+			w.ContainerID, w.QueuedAt = nil, nil
+			w.CommissionedTokenID = ptr("tok-in-flight")
+		},
+		"waiting for room": func(w *store.Workspace) {
+			w.RuntimeStatus = apigen.WorkspaceRuntimeStatusStopped.String()
+			w.ContainerID, w.CommissionedTokenID = nil, nil
+			w.QueuedAt = ptr(time.Now())
+		},
+		"provisioning without ContainerID": func(w *store.Workspace) {
+			w.RuntimeStatus = apigen.WorkspaceRuntimeStatusProvisioning.String()
+			w.ContainerID, w.QueuedAt = nil, nil
+			w.CommissionedTokenID = ptr("tok-prov")
+		},
+	} {
+		w, err := e.q.GetWorkspace(ctx, a.Workspace.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mutate(&w)
+		if _, err := e.q.UpdateWorkspace(ctx, updateOf(w)); err != nil {
+			t.Fatal(err)
+		}
+		e.pass()
+		row := e.row(a.AgentID)
+		if row.RunState != apigen.AgentRunStateRunning.String() {
+			t.Fatalf("%s: driveAdhoc prematurely stopped agent: runState=%s", name, row.RunState)
+		}
+	}
+
+	// Once placement fails/stops (no token, no queued_at, STOPPED), driveAdhoc marks the agent STOPPED.
+	w, err := e.q.GetWorkspace(ctx, a.Workspace.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.RuntimeStatus = apigen.WorkspaceRuntimeStatusStopped.String()
+	w.ContainerID, w.CommissionedTokenID, w.QueuedAt = nil, nil, nil
+	if _, err := e.q.UpdateWorkspace(ctx, updateOf(w)); err != nil {
+		t.Fatal(err)
+	}
+	e.pass()
+	if row := e.row(a.AgentID); row.RunState != apigen.AgentRunStateStopped.String() {
+		t.Fatalf("after stop: expected STOPPED, got %s", row.RunState)
+	}
+}

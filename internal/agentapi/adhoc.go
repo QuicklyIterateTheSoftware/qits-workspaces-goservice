@@ -133,19 +133,34 @@ func (a API) listAdhocAgents(ctx context.Context, _ apigen.ListAdhocAgentsCall) 
 }
 
 func (a API) createAdhocAgent(ctx context.Context, call apigen.CreateAdhocAgentCall) (none apigen.CreateAdhocAgentAnswer, _ error) {
-	p, err := a.caller(ctx, startingLeader)
-	if err != nil {
-		return none, err
+	b, bodyErr := calls.Body(bodies, call.Body)
+	nodes := bodyErr == nil && b.Home == apigen.WorkspaceHomeNodes
+	var p agents.AdhocCaller
+	var err error
+	if nodes {
+		sub, leadErr := endingLeader(ctx)
+		if leadErr != nil {
+			return none, leadErr
+		}
+		p = agents.AdhocPerson(sub)
+	} else {
+		p, err = a.caller(ctx, startingLeader)
+		if err != nil {
+			return none, err
+		}
 	}
-	b, err := calls.Body(bodies, call.Body)
-	if err != nil {
-		return none, err
+	if bodyErr != nil {
+		return none, bodyErr
 	}
 	wanted, err := calls.Member[string](bodies, b.Harness, "CreateAdhocAgentRequest", "harness")
 	if err != nil {
 		return none, err
 	}
 	admin := enum.Or(b.Admin)
+	if nodes && admin {
+		return none, &lifecycle.Refusal{Status: http.StatusForbidden, Code: agents.CodeAdhocAdminOnly,
+			Message: "Node-hosted ad-hoc agents cannot be admin agents."}
+	}
 	if err := agents.MayUseAdmin(admin, auth.ClaimsFrom(ctx)); err != nil { // caller checked who asks
 		return none, err
 	}
@@ -162,7 +177,7 @@ func (a API) createAdhocAgent(ctx context.Context, call apigen.CreateAdhocAgentC
 		return none, err
 	}
 	v, err := a.Service.CreateAdhoc(ctx, agents.AdhocRequest{Caller: p, By: principal(ctx), ProjectID: b.ProjectID,
-		Name: b.Name, Workspace: b.WorkspaceID, WorkID: b.WorkID, Harness: harness, Admin: admin})
+		Name: b.Name, Workspace: b.WorkspaceID, WorkID: b.WorkID, Harness: harness, Admin: admin, Home: b.Home.String()})
 	return apigen.CreateAdhocAgent200(v), err
 }
 
@@ -178,7 +193,16 @@ func (a API) getAdhocAgent(ctx context.Context, call apigen.GetAdhocAgentCall) (
 func (a API) startAdhocAgent(ctx context.Context, call apigen.StartAdhocAgentCall) (none apigen.StartAdhocAgentAnswer, _ error) {
 	p, err := a.caller(ctx, startingLeader)
 	if err != nil {
-		return none, err
+		sub := anyPerson(ctx)
+		if sub == "" {
+			return none, err
+		}
+		candidate := agents.AdhocPerson(sub)
+		nodeNonAdmin, checkErr := a.Service.IsNodeNonAdminAdhoc(ctx, candidate, call.ID())
+		if checkErr != nil || !nodeNonAdmin {
+			return none, err
+		}
+		p = candidate
 	}
 	if err := a.mayStart(ctx, p, call.ID()); err != nil {
 		return none, err

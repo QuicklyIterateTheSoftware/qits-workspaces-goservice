@@ -48,6 +48,17 @@ func (s *Service) requireAdhoc(ctx context.Context, id int64) (store.Workspace, 
 	return row, err
 }
 
+// isNodeHome tells whether the workspace's container is placed on a cluster node via nodes-control.
+func isNodeHome(w store.Workspace) bool {
+	return w.Home != nil && *w.Home == apigen.WorkspaceHomeNodes.String()
+}
+
+// isLocalAdhoc tells whether the workspace is an ad-hoc workspace leased on its leader's machine
+// (as opposed to a node-placed ad-hoc workspace managed by nodes-control, qits-6151).
+func isLocalAdhoc(w store.Workspace) bool {
+	return w.Adhoc && !isNodeHome(w)
+}
+
 // CreateAdhocSlot opens a workspace led by leader, a person's qits-idp
 // subject. admin says that its first agent is an admin agent; agents of either
 // kind may join (qits-5390). It does not start: StartAdhoc asks for its lease.
@@ -70,8 +81,30 @@ func (s *Service) CreateAdhocSlot(ctx context.Context, repositoryID, leader stri
 	return row, err
 }
 
+// CreateAdhocSlotOnNodes opens a non-admin ad-hoc workspace led by leader whose container is
+// placed on a cluster node via nodes-control (qits-6151). It does not start: StartAdhoc places it.
+func (s *Service) CreateAdhocSlotOnNodes(ctx context.Context, repositoryID, leader string) (store.Workspace, error) {
+	var row store.Workspace
+	repo, err := s.requireRepository(ctx, repositoryID)
+	if err != nil {
+		return row, err
+	}
+	err = s.tx(ctx, func(q *store.Queries) error {
+		var err error
+		r := refOf(repo, repositoryID)
+		project, name := r.Names()
+		row, err = q.InsertNodeAdhocSlot(ctx, store.InsertNodeAdhocSlotParams{RepositoryID: r.RepositoryID, RepositoryProject: project, RepositoryName: name, Leader: leader, CausationID: causation(ctx)})
+		if err != nil {
+			return err
+		}
+		return s.recordEvent(ctx, q, row.ID, apigen.WorkspaceEventTypeCreated.String())
+	})
+	return row, err
+}
+
 // StartAdhoc makes sure an ad-hoc workspace has a lease its leader can claim
-// or holds already, and answers the row. A start that got none is refused.
+// or a container on nodes-control (or a start under way / waiting), and answers
+// the row. A start that got none is refused.
 func (s *Service) StartAdhoc(ctx context.Context, id int64) (store.Workspace, error) {
 	row, err := s.requireAdhoc(ctx, id)
 	if err != nil {
@@ -86,6 +119,16 @@ func (s *Service) StartAdhoc(ctx context.Context, id int64) (store.Workspace, er
 	}
 	if row, err = s.requireAdhoc(ctx, id); err != nil {
 		return row, err
+	}
+	if isNodeHome(row) {
+		if (row.ContainerID != nil && live(row.RuntimeStatus)) || s.StartsNow(row) || row.CommissionedTokenID != nil || waitsToStart(row) {
+			return row, nil
+		}
+		why := deref(row.RuntimeError)
+		if why == "" {
+			why = "its container could not be started"
+		}
+		return row, unavailable(id, "start", why)
 	}
 	if row.LeaseID == nil || !live(row.RuntimeStatus) {
 		why := deref(row.RuntimeError)
