@@ -127,23 +127,25 @@ const (
 type cliVersion struct{}
 
 type firstRunKey struct {
-	File  string
-	Path  []string
-	Value any
+	File      string
+	Path      []string
+	Value     any
+	KeepFalse bool
 }
 
 var firstRunKeys = []firstRunKey{
-	{firstRunConfig, []string{"hasCompletedOnboarding"}, true},
-	{firstRunConfig, []string{"lastOnboardingVersion"}, cliVersion{}},
-	{firstRunConfig, []string{"remoteDialogSeen"}, true},
-	{firstRunConfig, []string{"fullscreenUpsellSeenCount"}, 3},
-	{firstRunConfig, []string{"passesUpsellSeenCount"}, 3},
-	{firstRunConfig, []string{"hasSeenAutoModeEntryWarning"}, true},
-	{firstRunConfig, []string{"hasSeenTasksHint"}, true},
-	{firstRunConfig, []string{"projects", "/workspace", "hasTrustDialogAccepted"}, true},
-	{firstRunSettings, []string{"skipDangerousModePermissionPrompt"}, true},
-	{firstRunSettings, []string{"tui"}, "fullscreen"},
-	{firstRunSettings, []string{"theme"}, "dark"},
+	{File: firstRunConfig, Path: []string{"hasCompletedOnboarding"}, Value: true},
+	{File: firstRunConfig, Path: []string{"lastOnboardingVersion"}, Value: cliVersion{}},
+	{File: firstRunConfig, Path: []string{"remoteDialogSeen"}, Value: true},
+	{File: firstRunConfig, Path: []string{"fullscreenUpsellSeenCount"}, Value: 3},
+	{File: firstRunConfig, Path: []string{"passesUpsellSeenCount"}, Value: 3},
+	{File: firstRunConfig, Path: []string{"hasSeenAutoModeEntryWarning"}, Value: true},
+	{File: firstRunConfig, Path: []string{"hasSeenTasksHint"}, Value: true},
+	{File: firstRunConfig, Path: []string{"voiceRequestsWhileLocked"}, Value: true, KeepFalse: true},
+	{File: firstRunConfig, Path: []string{"projects", "/workspace", "hasTrustDialogAccepted"}, Value: true},
+	{File: firstRunSettings, Path: []string{"skipDangerousModePermissionPrompt"}, Value: true},
+	{File: firstRunSettings, Path: []string{"tui"}, Value: "fullscreen"},
+	{File: firstRunSettings, Path: []string{"theme"}, Value: "dark"},
 }
 
 // firstRunScript merges the missing keys into both files, then checks that each is there: the runner's
@@ -205,14 +207,14 @@ func firstRunCheck(file string) string {
 func firstRunMerge(file string) string {
 	var parts []string
 	for _, k := range firstRunKeysOf(file) {
-		parts = append(parts, "["+keyPath(k)+", "+literal(k.Value)+"]")
+		parts = append(parts, "["+keyPath(k)+", "+literal(k.Value)+", "+strconv.FormatBool(isFlag(k))+"]")
 	}
-	return "reduce (" + strings.Join(parts, ", ") + ") as [$p, $x]" +
-		" (.; if getpath($p) == null or ($x == true and getpath($p) == false)" +
+	return "reduce (" + strings.Join(parts, ", ") + ") as [$p, $x, $f]" +
+		" (.; if getpath($p) == null or ($f and getpath($p) == false)" +
 		" then setpath($p; $x) else . end)"
 }
 
-func isFlag(k firstRunKey) bool { v, ok := k.Value.(bool); return ok && v }
+func isFlag(k firstRunKey) bool { v, ok := k.Value.(bool); return ok && v && !k.KeepFalse }
 
 func firstRunKeysOf(file string) []firstRunKey {
 	var out []firstRunKey
