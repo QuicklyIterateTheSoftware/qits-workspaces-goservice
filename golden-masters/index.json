@@ -2931,6 +2931,30 @@
           }
         },
         {
+          "operationId": "setAgentHarnessPin",
+          "method": "PUT",
+          "path": "/workspaces/api/agents/{agentId}/harness-pin",
+          "body": {
+            "pinned": true
+          },
+          "status": 200,
+          "file": "an-agent-working-on-a-ticket/setAgentHarnessPin.json",
+          "frozen": {
+            "ids": [
+              "$.agentId"
+            ],
+            "instants": [
+              "$.lastActivityAt",
+              "$.createdAt"
+            ],
+            "strings": [],
+            "numbers": [
+              "$.workspaceRowId"
+            ],
+            "listFilteredTo": null
+          }
+        },
+        {
           "operationId": "stopAgent",
           "method": "POST",
           "path": "/workspaces/api/agents/{agentId}/stop",

@@ -170,7 +170,7 @@ var bodyNames = map[string]string{
 	"ProjectAgents": "agents.ProjectAgents", "ProjectAgent": "agents.ProjectAgent", "ProjectAgentToken": "agents.ProjectAgentToken",
 	// These had no name.
 	"DiscardAgentRequest": "", "PromptAgentRequest": "", "RenewAgentTokenRequest": "", "DeliverTurnRequest": "",
-	"MarkBlockedRequest": "", "MarkEntityRequest": "", "DiscardWorkspaceRequest": "", "SavePromptDraftRequest": "",
+	"MarkBlockedRequest": "", "MarkEntityRequest": "", "DiscardWorkspaceRequest": "", "SavePromptDraftRequest": "", "SetAgentHarnessPinRequest": "",
 }
 
 func shown(wrong *json.UnmarshalTypeError) error {

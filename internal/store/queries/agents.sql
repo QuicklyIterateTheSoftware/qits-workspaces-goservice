@@ -36,7 +36,8 @@ select * from agent_worktree where id = $1 for update;
 -- Writes every column but the id, created_at, causation_id and admin_agent, as a Hibernate flush of a loaded row
 -- does. Read the row with LockAgent first. The readable ids of V0016 and the repository are left alone too, and so is
 -- the end of a session (V0044), which AskEndSession and EndSession write, and the number (V0049) and the asked removal
--- (V0056) of an ad-hoc agent, and whether a turn is open (V0061), which SetAgentTurnOpen writes.
+-- (V0056) of an ad-hoc agent, whether a turn is open (V0061), which SetAgentTurnOpen writes, and
+-- whether the harness is pinned against automatic weekly-quota transitions (V0070), which SetAgentHarnessPinned writes.
 -- A noted token renewal (V0054) is over with every change of the token, and else left alone.
 update agent_worktree set
   workspace_id = @workspace_id,
@@ -104,6 +105,11 @@ where id = @id;
 -- name: SetAgentTurnOpen :exec
 -- Whether the agent's harness is in a turn (V0061). The one writer of turn_open.
 update agent_worktree set turn_open = @turn_open::boolean where id = @id and turn_open <> @turn_open::boolean;
+
+-- name: SetAgentHarnessPinned :one
+-- Whether the agent's harness is pinned against automatic weekly-quota transitions (V0070).
+-- The one writer of harness_pinned.
+update agent_worktree set harness_pinned = @harness_pinned::boolean where id = @id returning *;
 
 -- name: FindActiveAgentByWork :one
 -- The ACTIVE agent of a work item (at most one).

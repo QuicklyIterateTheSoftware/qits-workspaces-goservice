@@ -177,6 +177,7 @@ erDiagram
     text epic_id
     text git_refs
     varchar harness "not null, length 16"
+    boolean harness_pinned "not null"
     text kind "not null"
     timestamptz last_activity_at
     text model
