@@ -53,11 +53,6 @@ func lifecycleService(cfg config.Config, pool *db.Pool, tokens *auth.ClientCrede
 	} else {
 		svc.AgyTermsAccepted = lifecycle.AgyTermsAccepted(asked, log)
 	}
-	if asked, err := toggles.New(lifecycle.ToggleOptions(tokens)); err != nil {
-		log.Warn("qits-toggles cannot be asked; no workspace is filled from the mirror", "error", err)
-	} else {
-		svc.FillFromMirror = lifecycle.FillsFromMirror(asked)
-	}
 	life := lifecycle.New(svc)
 	signInSvc := &signin.Service{
 		Egress:        egressClient,

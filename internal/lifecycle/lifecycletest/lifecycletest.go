@@ -373,10 +373,9 @@ func (e *Env) WithNodes(t testing.TB) *NodesControl {
 	return e.Nodes
 }
 
-// FillFromMirror turns the filling of new workspaces on, with a git mirror on each of the nodes given:
+// FillFromMirror configures mirror filling for new workspaces, with a git mirror on each of the nodes given:
 // the fixture's repository counts as its project's wrapper.
 func (e *Env) FillFromMirror(nodes ...string) {
-	e.Service.FillFromMirror = func(context.Context, int64) bool { return true }
 	e.Service.FillProjects = func(context.Context) ([]workspacefill.Project, error) {
 		return []workspacefill.Project{{ID: PlatformProjectID, Slug: "qits", Wrapper: "qits-qits"}, {ID: ProjectID, Slug: "billing", Wrapper: "invoices"}}, nil
 	}

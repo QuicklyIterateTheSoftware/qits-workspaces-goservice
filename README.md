@@ -658,41 +658,17 @@ Every newly minted agent and workspace-container token omits the `project` claim
 - **Without the claim a delivery desk serves every project**, and its waits and those of a desk session are the project
   `qits`'s (`internal/desk`). Existing old tokens that still carry a `project` claim remain accepted.
 
-## A workspace that is filled from the mirror (qits-5400)
+## A workspace that is filled from the mirror (qits-5400, qits-6179)
 
-With the toggle `workspaces-fill-from-mirror` of qits-toggles on, a new placement on a node mounts a directory of
-that node at `/workspace`, `/srv/qits/workspaces/ws-<id>`, and no volume (`internal/lifecycle/directories.go`).
+Every new placement on a node mounts a directory of that node at `/workspace`,
+`/srv/qits/workspaces/ws-<id>`, and no volume (`internal/lifecycle/directories.go`).
 Every project's wrapper is in it, at `base/<slug>` with its submodules, hard-linked from the node's git mirror.
-The daemon then only fetches.
+The daemon then only fetches. Ad-hoc workspaces are not placed on nodes and are never filled.
 
-- **The toggle** is asked at each new placement (`internal/lifecycle/filltoggle.go`): the first start of a workspace,
-  and the one after a recreate or a delete-container. So a change works at once, without a restart. A workspace that
-  has a volume or a directory keeps it over every stop and start. Default off; and when qits-toggles does not answer
-  within 2 seconds it counts as off, with a WARN. The toggle goes, here and there, once its default is on.
-- **For some workspaces only.** The scheduler makes the workspaces, for whichever agent waits, so there is no person
-  to go by. The service asks for the workspace instead: a USER rule names it as `workspace-<number>`. The number
-  exists only once the workspace does, and that placement was made as before, so recreate it then. Ad-hoc
-  workspaces are not placed on nodes and are never filled.
-
-  ```bash
-  qits toggles show workspaces-fill-from-mirror -o json | jq .version     # the version to send; 0 at first
-  # for workspace 1000400 alone
-  echo '{"version":0,"rules":[{"kind":"USER","value":true,"userSubjects":["workspace-1000400"]},{"kind":"STATIC","value":false}]}' \
-    | qits toggles set-rules workspaces-fill-from-mirror
-  qits workspaces recreate 1000400
-  # for all: {"version":…,"rules":[{"kind":"STATIC","value":true}]}, off: the same with false
-  ```
-
-  The rules take `qits:admin` or `qits:desk-admin`. A slot without a running agent is given to the next one, with the
-  directory it has: so take the workspace of a trial away at its end.
-- **Turn it on only when** the nodes' mirrors are at `/srv/qits/mirror/githost`, nodes-control and its agents
-  mount directories (nodes-32), and the pinned workspace image has a daemon that knows the layout.
-- **Rolling back.** Turning the toggle off is no rollback of the workspaces that have a directory: they keep it. Never
-  roll this service back below the version with migration `V0035` while `workspace_directory` has a row with
-  `ended_at is null`. An older one does not know the table: at the next start it mounts an empty volume in place of
-  the directory. After rolling forward the directory is mounted again and hides the work made in that volume, which
-  nodes-control deletes a week after it lost its container. If it has to be: turn the toggle off, and recreate or
-  end every workspace with a directory first, once its work is pushed.
+- **Rolling back.** Never roll this service back below the version with migration `V0035` while
+  `workspace_directory` has a row with `ended_at is null`. An older one does not know the table: at the next
+  start it mounts an empty volume in place of the directory. After rolling forward the directory is mounted
+  again and hides the work made in that volume, which nodes-control deletes a week after it lost its container.
 - **Filling.** Beside the preparation container a second one runs on the node, as root, with `/srv/qits` as its
   one mount. Its command is `workspacefill` of qits-integrations-golib, told every project of qits-projects that
   has a wrapper. A wrapper without a commit is left out. What it says, such as a submodule the mirror lacks, is in the start's narration.
@@ -707,7 +683,7 @@ The daemon then only fetches.
   Any other failure of the filling fails the start with git's message.
 - **Which workspace.** One whose repository is its project's wrapper; any other keeps the volume. So does a row
   that was placed with one, until its placement ends.
-- **Stop and start** keep the directory and need neither the mirror nor the toggle. When nodes-control has lost
+- **Stop and start** keep the directory and do not need the mirror. When nodes-control has lost
   the container, the next one gets the same directory on the same node.
 - **A renamed node** (qits-5997, `internal/lifecycle/nodenames.go`) keeps its workspaces, their directories and its place in the list. The rows name a
   node by its name, and the table `node_name` has the name of each id. Before each start and every 10 seconds the names are compared with
@@ -766,10 +742,9 @@ A git worktree among them does not work yet, as it and its repository name each 
 workspace: `git -C /workspace/old/<repository> worktree repair /workspace/old/<worktree>`, for a submodule's worktree with the
 submodule as the repository.
 
-**To go back to the old state as a whole**, with the work in the directory pushed or saved:
+**To go back to the old volume** (for a workspace that still uses a volume rather than a filled directory), with its work pushed or saved:
 
-1. Take the workspace out of the toggle's rule, and `qits workspaces recreate 1000400`. It gets an empty volume, and
-   the directory stays for a week. When it runs: `qits workspaces stop 1000400`. **From here to step 3 no agent may be
+1. `qits workspaces recreate 1000400` and, once it runs, `qits workspaces stop 1000400`. **From here to step 3 no agent may be
    sent to the workspace**, by a prompt or a delivery: that starts it.
 2. It has to be on the node of the old volume. On that node, with the id of the container it has now:
 
@@ -877,7 +852,7 @@ In all else it is a standing agent (`isStanding`): a workspace of its own, unles
 session in `/workspace/base`, beside the filled checkouts of every project (its daemon makes a standing agent no
 worktrees; `qits worktree take <item>` makes them from the checkout of the item's project), its Git refs from the items it holds, notices, and one goal for all its items. What
 differs (`isWorker`, `internal/agents/workers.go`): its token is a dispatched agent's without a project claim; its
-workspace is always filled from the mirror, also with the toggle off; `project.yml` neither declares nor retires it.
+workspace is filled from the mirror as every wrapper workspace is; `project.yml` neither declares nor retires it.
 Until qits-5431 its workspace is one of the repository `qits-qits`.
 
 - `POST /workspaces/api/workers` creates one. `prompt`, its first turn, is required. `harness` is

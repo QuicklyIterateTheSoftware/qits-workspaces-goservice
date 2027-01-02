@@ -18,13 +18,13 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
-// The directories of the workspaces (qits-5400). With the toggle FillToggle a new placement
-// gets no volume at /workspace, but a directory of its node that a filling container linked from the
-// node's git mirror before: every project's wrapper with its submodules. nodes-control never deletes a
-// directory, so the table workspace_directory says which there are:
+// The directories of the workspaces (qits-5400, qits-6179). Every new placement gets no volume at
+// /workspace, but a directory of its node that a filling container linked from the node's git mirror
+// before: every project's wrapper with its submodules. nodes-control never deletes a directory, so the
+// table workspace_directory says which there are:
 //
 //	filled    its row is written first; a container has it once used_at is set
-//	stop      keeps it, and the next start needs neither the mirror nor the toggle
+//	stop      keeps it, and the next start does not need the mirror
 //	ended     by recreate, delete-container and the end of the workspace: renamed, deleted after a week
 //
 // A row placed with a volume before keeps that until it ends.
@@ -59,8 +59,8 @@ type workspaceDirectory struct {
 	fill []workspacefill.Project
 }
 
-// directoryFor is the row's directory, nil when it has a volume: it was placed with one before, the
-// toggle is off, or its repository is no project's wrapper, and those are all that is linked. A
+// directoryFor is the row's directory, nil when it has a volume: it was placed with one before,
+// FillProjects is not set, or its repository is no project's wrapper, and those are all that is linked. A
 // directory that was in use pins the row to its node, whatever the row says: without it the workspace would be empty.
 func (s *Service) directoryFor(ctx context.Context, row *store.Workspace, repo RepositoryWithProject) (*workspaceDirectory, error) {
 	used, err := s.q.FindUsedWorkspaceDirectory(ctx, row.ID)
@@ -71,12 +71,8 @@ func (s *Service) directoryFor(ctx context.Context, row *store.Workspace, repo R
 	case !errors.Is(err, pgx.ErrNoRows):
 		return nil, err
 	}
-	// The toggle comes before the projects: with it off, a start does not depend on them.
 	if row.Node != nil || s.FillProjects == nil {
 		return nil, nil
-	}
-	if fills, err := s.fills(ctx, row.ID); err != nil || !fills {
-		return nil, err
 	}
 	projects, err := s.FillProjects(ctx)
 	if err != nil {

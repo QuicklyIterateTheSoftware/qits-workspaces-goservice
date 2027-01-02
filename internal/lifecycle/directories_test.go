@@ -99,10 +99,10 @@ func TestANewWorkspaceIsFilledFromTheMirrorOfItsNode(t *testing.T) {
 	}
 }
 
-// Until it is turned on, and for a repository that is no wrapper, everything is as before.
+// Without FillProjects, and for a repository that is no wrapper, a workspace keeps a volume.
 func TestAWorkspaceThatIsNotFilledKeepsItsVolume(t *testing.T) {
 	for name, change := range map[string]func(e *lt.Env){
-		"off": func(e *lt.Env) { e.Service.FillFromMirror = nil },
+		"no fill projects": func(e *lt.Env) { e.Service.FillProjects = nil },
 		"no wrapper": func(e *lt.Env) {
 			r := e.Repos.Byid[lt.RepoID]
 			r.Name = "billing-service"
@@ -204,7 +204,7 @@ func TestStopAndStartKeepTheDirectoryWithoutTheMirror(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.Nodes.Snapshot(func(n *lt.NodesControl) { n.Mirrors = nil })
-	e.Service.FillFromMirror = nil
+	e.Service.FillProjects = nil
 	if _, err := e.Service.Start(ctx, w.ID); err != nil {
 		t.Fatal(err)
 	}

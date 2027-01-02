@@ -88,9 +88,6 @@ type Service struct {
 	// ProjectID is the UUID of the project with the slug, for the name of the session volume (sessions.go).
 	// With nil each project has its own.
 	ProjectID func(ctx context.Context, slug string) (id string, found bool, err error)
-	// FillFromMirror, when set, tells whether a new placement of the row gets a directory filled from the
-	// node's git mirror (filltoggle.go), instead of a volume its daemon clones into.
-	FillFromMirror func(ctx context.Context, rowID int64) bool
 	// AgyTermsAccepted, when set, tells whether the owner has accepted Antigravity's terms (agytermstoggle.go).
 	AgyTermsAccepted func(ctx context.Context) bool
 	// Egress, when set, supplies shared Claude and Antigravity login status from qits-egress (qits-5829).

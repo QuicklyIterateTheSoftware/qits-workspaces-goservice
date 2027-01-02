@@ -52,15 +52,6 @@ func (s *Service) CreateWorkerSlot(ctx context.Context, repositoryID string, wor
 	})
 }
 
-// fills tells whether a new placement of the row is filled from the mirror: with the toggle on, and a
-// worker's always, since it needs every project.
-func (s *Service) fills(ctx context.Context, rowID int64) (bool, error) {
-	if s.FillFromMirror != nil && s.FillFromMirror(ctx, rowID) {
-		return true, nil
-	}
-	return s.q.IsWorkerWorkspace(ctx, rowID)
-}
-
 // CodeWorkerNotFilled refuses a worker whose workspace would not be filled.
 const CodeWorkerNotFilled = "WORKER_NOT_FILLED"
 

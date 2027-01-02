@@ -1,6 +1,7 @@
 package lifecycle_test
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,10 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/toggles"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 )
+
+type bearer struct{}
+
+func (bearer) Token(context.Context) (string, error) { return "t", nil }
 
 // Nothing but a yes of qits-toggles accepts Antigravity's terms (qits-5626).
 func TestOnlyAYesAcceptsAntigravitysTerms(t *testing.T) {

@@ -10,7 +10,6 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
-	"qits.wohlben.eu/qits-workspaces-goservice/internal/nodescontrol"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
 )
 
@@ -26,11 +25,10 @@ func newWorker(t *testing.T, e *lt.Env) uuid.UUID {
 	return id
 }
 
-// A worker needs every project, so its workspace is filled though the toggle is off for the others.
-func TestAWorkersWorkspaceIsFilledWithoutTheToggle(t *testing.T) {
+// Both a worker's workspace and any other wrapper workspace are filled from the mirror unconditionally.
+func TestAWorkersWorkspaceIsFilledFromTheMirror(t *testing.T) {
 	e := filled(t, lt.NodeLab)
 	e.Nodes.Resources[0].Memory.AvailableBytes = 32 << 30 // for the other workspace too
-	e.Service.FillFromMirror = func(context.Context, int64) bool { return false }
 	w, err := e.Service.CreateWorkerSlot(ctx, lt.RepoID, newWorker(t, e))
 	if err != nil {
 		t.Fatal(err)
@@ -48,10 +46,10 @@ func TestAWorkersWorkspaceIsFilledWithoutTheToggle(t *testing.T) {
 	}
 	other := startedOnNodes(t, e)
 	puts := e.Nodes.WorkspacePuts()
-	wantDir := nodescontrol.Directory{Name: "work-ws-" + lt.Itoa(other.ID), Path: "/workspace"}
-	if len(e.Nodes.FillPuts()) != 1 || len(puts) != 2 || dirMount(t, puts[1].Request.Directories, "/workspace") != wantDir {
-		t.Fatalf("the workspace %d is filled too: %+v", other.ID, puts)
+	if len(e.Nodes.FillPuts()) != 2 || len(puts) != 2 {
+		t.Fatalf("expected both workspaces to be filled: %d fillings, %d puts", len(e.Nodes.FillPuts()), len(puts))
 	}
+	inDirectory(t, puts[1], other.ID)
 }
 
 func TestAnEndedWorkerGetsNoWorkspace(t *testing.T) {

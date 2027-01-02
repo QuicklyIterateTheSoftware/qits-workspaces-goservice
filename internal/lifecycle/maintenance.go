@@ -204,12 +204,12 @@ func (s *Service) otherNodeFor(ctx context.Context, row store.Workspace) (string
 	if err != nil {
 		return "", err
 	}
-	return s.firstWithRoom(ctx, row, room, cands, int64(mb)*mib), nil
+	return s.firstWithRoom(room, cands, int64(mb)*mib), nil
 }
 
 // firstWithRoom is the first node that can take a container of size bytes for the row, "" when none can.
-func (s *Service) firstWithRoom(ctx context.Context, row store.Workspace, room measured, cands []candidate, size int64) string {
-	filled := s.FillFromMirror != nil && s.FillFromMirror(ctx, row.ID)
+func (s *Service) firstWithRoom(room measured, cands []candidate, size int64) string {
+	filled := s.FillProjects != nil
 	for _, c := range room.roomFirst(s, cands, size) {
 		if room.takes(s, c.node.Target, size) && (!filled || s.whyNotFilled(room, c.node) == nil) {
 			return c.node.Target

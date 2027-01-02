@@ -87,7 +87,7 @@ func TestAFilledWorkspaceSharesTheSessionsOfThePlatformsProject(t *testing.T) {
 // volume stays the project's (SharesSessions).
 func TestAWorkspaceWhoseMemoryWouldMixKeepsTheVolumeOfItsProject(t *testing.T) {
 	for name, change := range map[string]func(e *lt.Env){
-		"not filled": func(e *lt.Env) { e.Service.FillFromMirror = nil },
+		"not filled": func(e *lt.Env) { e.Service.FillProjects = nil },
 		"no platform project": func(e *lt.Env) {
 			e.Service.ProjectID = func(context.Context, string) (string, bool, error) { return "", false, nil }
 		},
