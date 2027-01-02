@@ -235,6 +235,14 @@
           "cardinality": "single"
         },
         {
+          "operationId": "setAgentHarnessPin",
+          "method": "PUT",
+          "path": "/workspaces/api/agents/{id}/harness-pin",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
           "operationId": "startAdhocAgent",
           "method": "POST",
           "path": "/workspaces/api/adhoc/agents/{id}/start",
@@ -362,6 +370,14 @@
           "operationId": "restartAgent",
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/restart",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "setAgentHarnessPin",
+          "method": "PUT",
+          "path": "/workspaces/api/agents/{id}/harness-pin",
           "dto": "AgentDto",
           "kind": "schema",
           "cardinality": "single"
@@ -597,6 +613,14 @@
           "method": "POST",
           "path": "/workspaces/api/adhoc/agents/{id}/removal",
           "dto": "AskedAdhocRemoval",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "setAgentHarnessPin",
+          "method": "PUT",
+          "path": "/workspaces/api/agents/{id}/harness-pin",
+          "dto": "AgentDto",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -868,6 +892,14 @@
           "operationId": "restartAgent",
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/restart",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "setAgentHarnessPin",
+          "method": "PUT",
+          "path": "/workspaces/api/agents/{id}/harness-pin",
           "dto": "AgentDto",
           "kind": "schema",
           "cardinality": "single"
@@ -1320,6 +1352,14 @@
           "operationId": "restartAgent",
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/restart",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "setAgentHarnessPin",
+          "method": "PUT",
+          "path": "/workspaces/api/agents/{id}/harness-pin",
           "dto": "AgentDto",
           "kind": "schema",
           "cardinality": "single"
@@ -2286,6 +2326,14 @@
           "operationId": "restartAgent",
           "method": "POST",
           "path": "/workspaces/api/agents/{id}/restart",
+          "dto": "AgentDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "setAgentHarnessPin",
+          "method": "PUT",
+          "path": "/workspaces/api/agents/{id}/harness-pin",
           "dto": "AgentDto",
           "kind": "schema",
           "cardinality": "single"

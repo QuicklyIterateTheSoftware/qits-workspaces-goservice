@@ -8,6 +8,7 @@ import (
 
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproxy"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
 )
@@ -38,6 +39,8 @@ var keeps = map[string]eventstream.Keep{
 	agents.EventStartRefused:          eventstream.KeepDays(30),
 	agents.EventWorkerMemoryRequested: eventstream.KeepDays(30),
 	agents.NameThreadUnattended:       eventstream.KeepDays(30),
+
+	daemonproxy.EventAgentImagePitched: eventstream.KeepDays(30),
 }
 
 // Bus publishes on Inner, each event with the Keep of its name; a name keeps

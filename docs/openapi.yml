@@ -68,7 +68,7 @@ components:
     AgentDto:
       type: object
       required: [agentId, workspaceRowId, entityId, wrapperBranch,
-        branches, state, runState, admin, harness, sessionId, entityTitle, entityStatus,
+        branches, state, runState, admin, harness, harnessPinned, sessionId, entityTitle, entityStatus,
         entityBlocked, activity, waitingSince, waitingOn, waitingOnSince, lastActivityAt,
         createdAt, obsoleteAt, removedAt, startRefusal, startRefusedAt, waits, attention,
         blockedAt, deskAskedAt, phase, phaseSince, phaseDetail, slot]
@@ -118,6 +118,9 @@ components:
           description: "True for an admin agent: its token also holds qits:admin-agent. Only ad-hoc agents can be one, and it never changes. It says nothing about Docker."
         harness:
           $ref: "#/components/schemas/AgentHarness"
+        harnessPinned:
+          type: boolean
+          description: "True when the agent's harness is pinned to opt out of automatic weekly-quota transitions (qits-6209). Manual transitions remain allowed."
         sessionId:
           type: [string, "null"]
         entityTitle:
@@ -2371,6 +2374,16 @@ components:
         serializedPrompt:
           type: [string, "null"]
           description: The prompt that `content` stands for.
+    SetAgentHarnessPinRequest:
+      type: object
+      required:
+      - pinned
+      properties:
+        pinned:
+          # Refused in words when it is missing or null.
+          x-qits-raw: true
+          type: boolean
+          description: "True to pin the agent's harness against automatic weekly-quota transitions; false to unpin."
     SweepBranchesRequest:
       type: object
       properties:
@@ -3089,7 +3102,7 @@ components:
       - ENDED
     Worker:
       type: object
-      required: [id, name, harness, state, createdAt, createdBy, workingAt, endingAt, endingBy, endingReason, heldBecause,
+      required: [id, name, harness, harnessPinned, state, createdAt, createdBy, workingAt, endingAt, endingBy, endingReason, heldBecause,
         leftOver, endedAt, openItems, workspaceId, node, runtimeStatus, connected, runState, activity, waitingSince,
         lastActivityAt, startRefusal, memoryMb, memoryTargetMb, initialMemoryMb, oomKills, lastOomMemoryMb, lastOomAt]
       properties:
@@ -3101,6 +3114,9 @@ components:
           description: "worker-<n>; no two workers ever have one name."
         harness:
           $ref: "#/components/schemas/AgentHarness"
+        harnessPinned:
+          type: boolean
+          description: "True when the worker's harness is pinned to opt out of automatic weekly-quota transitions (qits-6209). Manual transitions remain allowed."
         state:
           $ref: "#/components/schemas/WorkerState"
         createdAt:
@@ -5218,6 +5234,77 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
       summary: Discard
+      tags:
+      - Agent Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+  /workspaces/api/agents/{id}/harness-pin:
+    put:
+      operationId: setAgentHarnessPin
+      summary: Set harness pin
+      description: "Pin or unpin an ACTIVE agent's harness to opt out of automatic weekly-quota transitions (qits-6209). Idempotent when already set to the requested value. Manual transitions remain allowed."
+      parameters:
+      - name: id
+        description: "The agent's id (UUID)."
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetAgentHarnessPinRequest"
+        required: true
+      responses:
+        "200":
+          description: "Updated agent view (idempotent when unchanged)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDto"
+        "400":
+          description: "Invalid JSON or missing/non-boolean `pinned`."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Not Authorized
+        "403":
+          description: "Unauthorized role, project-bound desk acting on another project's agent, non-leader on an ad-hoc agent (`ADHOC_NOT_LEADER`), or non-admin on an admin ad-hoc agent (`ADHOC_ADMIN_ONLY`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "Invalid UUID or agent not found."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "`AGENT_REMOVED` when the agent is removed; `AGENT_NOT_ACTIVE` when the agent is not active (e.g. `OBSOLETE`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "413":
+          description: "The body is too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: "A service this one needs is not there"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
       tags:
       - Agent Controller
       security:

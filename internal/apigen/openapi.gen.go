@@ -95,8 +95,11 @@ type AgentDto struct {
 	RunState      AgentRunState `json:"runState"`
 	// True for an admin agent: its token also holds qits:admin-agent. Only ad-hoc agents can be
 	// one, and it never changes. It says nothing about Docker.
-	Admin          bool                `json:"admin"`
-	Harness        AgentHarness        `json:"harness"`
+	Admin   bool         `json:"admin"`
+	Harness AgentHarness `json:"harness"`
+	// True when the agent's harness is pinned to opt out of automatic weekly-quota transitions
+	// (qits-6209). Manual transitions remain allowed.
+	HarnessPinned  bool                `json:"harnessPinned"`
 	SessionID      *string             `json:"sessionId"`
 	EntityTitle    *string             `json:"entityTitle"`
 	EntityStatus   *string             `json:"entityStatus"`
@@ -196,8 +199,11 @@ type AdhocAgentDto struct {
 	RunState      AgentRunState `json:"runState"`
 	// True for an admin agent: its token also holds qits:admin-agent. Only ad-hoc agents can be
 	// one, and it never changes. It says nothing about Docker.
-	Admin          bool                `json:"admin"`
-	Harness        AgentHarness        `json:"harness"`
+	Admin   bool         `json:"admin"`
+	Harness AgentHarness `json:"harness"`
+	// True when the agent's harness is pinned to opt out of automatic weekly-quota transitions
+	// (qits-6209). Manual transitions remain allowed.
+	HarnessPinned  bool                `json:"harnessPinned"`
 	SessionID      *string             `json:"sessionId"`
 	EntityTitle    *string             `json:"entityTitle"`
 	EntityStatus   *string             `json:"entityStatus"`
@@ -2519,8 +2525,11 @@ type RenewedToken struct {
 	RunState      AgentRunState `json:"runState"`
 	// True for an admin agent: its token also holds qits:admin-agent. Only ad-hoc agents can be
 	// one, and it never changes. It says nothing about Docker.
-	Admin          bool                `json:"admin"`
-	Harness        AgentHarness        `json:"harness"`
+	Admin   bool         `json:"admin"`
+	Harness AgentHarness `json:"harness"`
+	// True when the agent's harness is pinned to opt out of automatic weekly-quota transitions
+	// (qits-6209). Manual transitions remain allowed.
+	HarnessPinned  bool                `json:"harnessPinned"`
 	SessionID      *string             `json:"sessionId"`
 	EntityTitle    *string             `json:"entityTitle"`
 	EntityStatus   *string             `json:"entityStatus"`
@@ -2756,6 +2765,12 @@ type SavePromptDraftRequest struct {
 	Content *string `json:"content"`
 	// The prompt that `content` stands for.
 	SerializedPrompt *string `json:"serializedPrompt"`
+}
+
+// SetAgentHarnessPinRequest is the document's schema.
+type SetAgentHarnessPinRequest struct {
+	// True to pin the agent's harness against automatic weekly-quota transitions; false to unpin.
+	Pinned json.RawMessage `json:"pinned"`
 }
 
 // SweepBranchesRequest is the document's schema.
@@ -3463,11 +3478,14 @@ type Worker struct {
 	// The agent's id: an item is assigned to the worker by it.
 	ID string `json:"id"`
 	// worker-<n>; no two workers ever have one name.
-	Name      string       `json:"name"`
-	Harness   AgentHarness `json:"harness"`
-	State     WorkerState  `json:"state"`
-	CreatedAt time.Time    `json:"createdAt"`
-	CreatedBy string       `json:"createdBy"`
+	Name    string       `json:"name"`
+	Harness AgentHarness `json:"harness"`
+	// True when the worker's harness is pinned to opt out of automatic weekly-quota transitions
+	// (qits-6209). Manual transitions remain allowed.
+	HarnessPinned bool        `json:"harnessPinned"`
+	State         WorkerState `json:"state"`
+	CreatedAt     time.Time   `json:"createdAt"`
+	CreatedBy     string      `json:"createdBy"`
 	// When its harness was first seen to run
 	WorkingAt    *time.Time `json:"workingAt"`
 	EndingAt     *time.Time `json:"endingAt"`
@@ -5365,6 +5383,74 @@ func DiscardAgent413(body APIError) DiscardAgentAnswer {
 // DiscardAgent503 answers 503. A service this one needs is not there
 func DiscardAgent503(body APIError) DiscardAgentAnswer {
 	return DiscardAgentAnswer{apicall.JSON(503, body)}
+}
+
+// OpSetAgentHarnessPin is the operation setAgentHarnessPin.
+var OpSetAgentHarnessPin = apicall.Operation{ID: "setAgentHarnessPin", Pattern: "PUT /workspaces/api/agents/{id}/harness-pin"}
+
+// SetAgentHarnessPinCall is a call of setAgentHarnessPin.
+type SetAgentHarnessPinCall struct{ isSetAgentHarnessPinCall apicall.Call }
+
+// ID is the path parameter id. The agent's id (UUID).
+func (c SetAgentHarnessPinCall) ID() string { return c.isSetAgentHarnessPinCall.Text("path", "id") }
+
+// Body is the call's body, of at most limit bytes.
+func (c SetAgentHarnessPinCall) Body(limit int64) (SetAgentHarnessPinRequest, error) {
+	return apicall.Body[SetAgentHarnessPinRequest](c.isSetAgentHarnessPinCall, limit)
+}
+
+// ContentType is the header of that name.
+func (c SetAgentHarnessPinCall) ContentType() string { return c.isSetAgentHarnessPinCall.ContentType() }
+
+// SetAgentHarnessPinAnswer is an answer of setAgentHarnessPin. Only the functions below make one.
+type SetAgentHarnessPinAnswer struct{ isSetAgentHarnessPinAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a SetAgentHarnessPinAnswer) With(name, value string) SetAgentHarnessPinAnswer {
+	return SetAgentHarnessPinAnswer{a.isSetAgentHarnessPinAnswer.With(name, value)}
+}
+
+// SetAgentHarnessPin200 answers 200. Updated agent view (idempotent when unchanged).
+func SetAgentHarnessPin200(body AgentDto) SetAgentHarnessPinAnswer {
+	return SetAgentHarnessPinAnswer{apicall.JSON(200, body)}
+}
+
+// SetAgentHarnessPin400 answers 400. Invalid JSON or missing/non-boolean `pinned`.
+func SetAgentHarnessPin400(body APIError) SetAgentHarnessPinAnswer {
+	return SetAgentHarnessPinAnswer{apicall.JSON(400, body)}
+}
+
+// SetAgentHarnessPin401 answers 401. Not Authorized
+func SetAgentHarnessPin401() SetAgentHarnessPinAnswer {
+	return SetAgentHarnessPinAnswer{apicall.Empty(401)}
+}
+
+// SetAgentHarnessPin403 answers 403. Unauthorized role, project-bound desk acting on another
+// project's agent, non-leader on an ad-hoc agent (`ADHOC_NOT_LEADER`), or non-admin on an
+// admin ad-hoc agent (`ADHOC_ADMIN_ONLY`).
+func SetAgentHarnessPin403(body APIError) SetAgentHarnessPinAnswer {
+	return SetAgentHarnessPinAnswer{apicall.JSON(403, body)}
+}
+
+// SetAgentHarnessPin404 answers 404. Invalid UUID or agent not found.
+func SetAgentHarnessPin404(body APIError) SetAgentHarnessPinAnswer {
+	return SetAgentHarnessPinAnswer{apicall.JSON(404, body)}
+}
+
+// SetAgentHarnessPin409 answers 409. `AGENT_REMOVED` when the agent is removed;
+// `AGENT_NOT_ACTIVE` when the agent is not active (e.g. `OBSOLETE`).
+func SetAgentHarnessPin409(body APIError) SetAgentHarnessPinAnswer {
+	return SetAgentHarnessPinAnswer{apicall.JSON(409, body)}
+}
+
+// SetAgentHarnessPin413 answers 413. The body is too large
+func SetAgentHarnessPin413(body APIError) SetAgentHarnessPinAnswer {
+	return SetAgentHarnessPinAnswer{apicall.JSON(413, body)}
+}
+
+// SetAgentHarnessPin503 answers 503. A service this one needs is not there
+func SetAgentHarnessPin503(body APIError) SetAgentHarnessPinAnswer {
+	return SetAgentHarnessPinAnswer{apicall.JSON(503, body)}
 }
 
 // OpInterruptAgent is the operation interruptAgent.
@@ -9269,6 +9355,9 @@ type AgentControllerEndpoints interface {
 	// DiscardAgent answers POST /workspaces/api/agents/{id}/discard.
 	// Discard
 	DiscardAgent(ctx context.Context, call DiscardAgentCall) (DiscardAgentAnswer, error)
+	// SetAgentHarnessPin answers PUT /workspaces/api/agents/{id}/harness-pin.
+	// Set harness pin
+	SetAgentHarnessPin(ctx context.Context, call SetAgentHarnessPinCall) (SetAgentHarnessPinAnswer, error)
 	// InterruptAgent answers POST /workspaces/api/agents/{id}/interrupt.
 	// Interrupt the agent's current turn
 	InterruptAgent(ctx context.Context, call InterruptAgentCall) (InterruptAgentAnswer, error)
@@ -9324,6 +9413,10 @@ func RegisterAgentController(mux apicall.Mux, h AgentControllerEndpoints, gate a
 	mux.Handle(OpDiscardAgent.Pattern, gate(OpDiscardAgent, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.DiscardAgent(ctx, DiscardAgentCall{c})
 		return a.isDiscardAgentAnswer, err
+	}, options...)))
+	mux.Handle(OpSetAgentHarnessPin.Pattern, gate(OpSetAgentHarnessPin, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.SetAgentHarnessPin(ctx, SetAgentHarnessPinCall{c})
+		return a.isSetAgentHarnessPinAnswer, err
 	}, options...)))
 	mux.Handle(OpInterruptAgent.Pattern, gate(OpInterruptAgent, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.InterruptAgent(ctx, InterruptAgentCall{c})

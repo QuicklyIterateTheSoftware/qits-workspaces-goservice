@@ -519,6 +519,26 @@ func TestWhetherATurnIsOpen(t *testing.T) {
 	}
 }
 
+// Only SetAgentHarnessPinned writes harness_pinned: UpdateAgent leaves it alone (V0070).
+func TestHarnessPinned(t *testing.T) {
+	q, ctx := store.New(testkit.Database(t)), context.Background()
+	a := newAgent(t, q, "w-pin", 1)
+	if a.HarnessPinned {
+		t.Fatal("new agent should start with harness_pinned = false")
+	}
+	for _, pinned := range []bool{true, true, false} {
+		got, err := q.SetAgentHarnessPinned(ctx, store.SetAgentHarnessPinnedParams{ID: a.ID, HarnessPinned: pinned})
+		must(t, "set harness_pinned", err)
+		if got.HarnessPinned != pinned {
+			t.Fatalf("returned HarnessPinned = %v, want %v", got.HarnessPinned, pinned)
+		}
+		save(t, q, a) // stale snapshot must not overwrite harness_pinned
+		if now, err := q.GetAgent(ctx, a.ID); err != nil || now.HarnessPinned != pinned {
+			t.Fatalf("persisted HarnessPinned = %v, want %v: %v", now.HarnessPinned, pinned, err)
+		}
+	}
+}
+
 func TestSearchAgentsFiltersAndPagination(t *testing.T) {
 	ctx := context.Background()
 	pool := testkit.Database(t)

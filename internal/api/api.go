@@ -92,6 +92,7 @@ var Routes = []Route{
 	op(apigen.OpReportQuota, readersAndSystem...),
 	op(apigen.OpGetAgent, readersAndSystem...),
 	op(apigen.OpDiscardAgent, people...),
+	op(apigen.OpSetAgentHarnessPin, people...),
 	op(apigen.OpPromptAgent, peopleAndSystem...),
 	op(apigen.OpInterruptAgent, peopleAndSystem...),
 	op(apigen.OpStopAgent, peopleAndSystem...),

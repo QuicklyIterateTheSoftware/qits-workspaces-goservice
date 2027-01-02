@@ -255,6 +255,7 @@ type AgentWorktree struct {
 	Effort                   *string
 	NextModel                *string
 	NextEffort               *string
+	HarnessPinned            bool
 }
 
 type BranchDeliveryNotice struct {

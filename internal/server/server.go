@@ -88,6 +88,7 @@ func registerDaemons(mux app.Mux, d *app.Deps, ids *refs.Resolver) {
 	watched := &refusal.Mux{Next: mux, Log: d.Log, Routes: []string{daemonhost.ControlSocketPath,
 		daemonhost.StreamPathPrefix, daemonhost.ContainerPrefix, daemonproxy.AgentPrefix}}
 	proxies := daemonproxy.New(d.Daemons, d.DB, d.Log)
+	proxies.SetBus(d.Bus)
 	tokenCheck := d.TokenCheck
 	if tokenCheck == nil {
 		if v, ok := d.Auth.(*auth.Validator); ok && v != nil {

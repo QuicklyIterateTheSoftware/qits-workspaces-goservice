@@ -42,6 +42,7 @@ func forbidden(msg string) error {
 // The refusal codes.
 const (
 	CodeRemoved          = "AGENT_REMOVED"
+	CodeNotActive        = "AGENT_NOT_ACTIVE"
 	CodeNotStarted       = "AGENT_NOT_STARTED"
 	CodeNotRunning       = "AGENT_NOT_RUNNING"
 	CodeNotInterruptible = "AGENT_NOT_INTERRUPTIBLE"

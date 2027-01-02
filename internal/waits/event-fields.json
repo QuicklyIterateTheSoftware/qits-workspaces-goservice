@@ -57,7 +57,8 @@
     "On 2026-12-30 (nodes-104): NodesChanged is in \"unsent\" as well, before nodes-control-goservice stops to send it. A wait on it from",
     "before is not closed: it still fires while the event is sent, and else times out, 24 hours after its declaration at the latest.",
     "On 2026-12-30 (qits-4989): qits-network-access and the old private edge are retired, so PeerRegistered, PeerRevoked and PrivateEdgeAnnounced are gone.",
-    "On 2027-01-01 (qits-6096): PitchChanged is in \"unsent\": legacy UI Builder pitches are retired in favour of the unified element-picker and F7 pitch workflow."
+    "On 2027-01-01 (qits-6096): PitchChanged is in \"unsent\": legacy UI Builder pitches are retired in favour of the unified element-picker and F7 pitch workflow.",
+    "On 2027-01-02 (qits-6204): qits-workspaces' own AgentImagePitched (agentId, hasHtml, imageId, version)."
   ],
   "unsent": {
     "AgentCleanupDeferred": "The clean-up tries again by itself. To wait until the agent is gone, name AgentRemoved.",
@@ -637,6 +638,9 @@
       "serviceName": "scalar",
       "serviceVersion": "scalar",
       "traceId": "scalar"
+    },
+    "AgentImagePitched": {
+      "agentId": "scalar", "hasHtml": "scalar", "imageId": "scalar", "version": "scalar"
     },
     "AgentPlaced": {
       "agentId": "scalar", "repositoryId": "scalar", "workId": "scalar", "workspaceId": "scalar",

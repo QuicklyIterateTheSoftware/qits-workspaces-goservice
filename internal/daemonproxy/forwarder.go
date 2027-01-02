@@ -7,7 +7,9 @@
 package daemonproxy
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,8 +19,10 @@ import (
 	"net/url"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/app"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
@@ -59,10 +63,27 @@ func hasAny(c *auth.Claims, roles []string) bool {
 	return false
 }
 
+// EventAgentImagePitched is published when a versioned pitch is created for an agent image (qits-6204).
+const EventAgentImagePitched = "AgentImagePitched"
+
+// AgentImagePitched is the payload of EventAgentImagePitched. It carries only non-sensitive
+// identifiers and flags — never the pitch note, HTML, or PNG bytes.
+type AgentImagePitched struct {
+	AgentID string `json:"agentId"`
+	ImageID string `json:"imageId"`
+	Version int    `json:"version"`
+	HasHTML bool   `json:"hasHtml"`
+}
+
+// maxPitchResponseInspectBytes caps how much of a 201 pitch creation response is buffered to read
+// its version and hasHtml fields before forwarding it unchanged to the caller.
+const maxPitchResponseInspectBytes int64 = 64 << 10
+
 // Proxies serves both routes.
 type Proxies struct {
 	host    *daemonhost.Host
 	queries *store.Queries
+	bus     app.Bus
 	log     *slog.Logger
 	tui     tuiState
 }
@@ -75,15 +96,26 @@ func New(host *daemonhost.Host, db store.DBTX, log *slog.Logger) *Proxies {
 	return &Proxies{host: host, queries: store.New(db), log: log}
 }
 
+// SetBus sets the event bus used for best-effort domain event announcements.
+func (p *Proxies) SetBus(bus app.Bus) {
+	p.bus = bus
+}
+
 func respond(w http.ResponseWriter, status int, msg string) {
 	app.JSON(w, status, app.Problem{Message: msg})
 }
 
-// forwardOptions tunes body limits and response hardening for mapped proxy routes.
+type pitchEventTarget struct {
+	agentID string
+	imageID string
+}
+
+// forwardOptions tunes body limits, response hardening, and post-response hooks for mapped proxy routes.
 type forwardOptions struct {
-	maxBodyBytes int64
-	sandboxHTML  bool
-	nosniffAsset bool
+	maxBodyBytes   int64
+	sandboxHTML    bool
+	nosniffAsset   bool
+	onPitchCreated *pitchEventTarget
 }
 
 // limitedBody enforces a streaming byte cap on a proxied request body and records when it trips.
@@ -190,6 +222,9 @@ func (p *Proxies) forwardTo(w http.ResponseWriter, r *http.Request, workspaceID 
 					}
 				}
 			}
+			if opts.onPitchCreated != nil && res.StatusCode == http.StatusCreated {
+				p.announcePitchCreated(r.Context(), res, *opts.onPitchCreated)
+			}
 			return nil
 		},
 		// Streams (a command's log, a terminal) are written as they come. An upgrade is spliced
@@ -276,4 +311,68 @@ func (p *Proxies) refuseInfo(w http.ResponseWriter, r *http.Request, status int,
 	}
 	refusal.RefuseInfo(r, p.log, "the "+what+" proxy: "+msg, "subject", subject, "roles", strings.Join(roles, ","), what, fmt.Sprint(id))
 	respond(w, status, msg)
+}
+
+type restoredBody struct {
+	io.Reader
+	io.Closer
+}
+
+type errReader struct{ err error }
+
+func (e errReader) Read([]byte) (int, error) { return 0, e.err }
+
+// announcePitchCreated inspects a 201 pitch creation response without altering what the caller
+// receives and publishes AgentImagePitched on a best-effort basis. Any read, parse, or publish
+// failure is only logged so the 201 response is never affected.
+func (p *Proxies) announcePitchCreated(ctx context.Context, res *http.Response, target pitchEventTarget) {
+	if p.bus == nil || res.Body == nil {
+		return
+	}
+	origBody := res.Body
+	data, readErr := io.ReadAll(io.LimitReader(origBody, maxPitchResponseInspectBytes+1))
+	if readErr != nil {
+		res.Body = &restoredBody{
+			Reader: io.MultiReader(bytes.NewReader(data), errReader{err: readErr}),
+			Closer: origBody,
+		}
+		p.log.Warn("could not read created pitch response for event",
+			"agent", target.agentID, "image", target.imageID, "error", readErr)
+		return
+	}
+	if int64(len(data)) > maxPitchResponseInspectBytes {
+		res.Body = &restoredBody{
+			Reader: io.MultiReader(bytes.NewReader(data), origBody),
+			Closer: origBody,
+		}
+		p.log.Warn("created pitch response exceeded inspection limit; skipping event",
+			"agent", target.agentID, "image", target.imageID)
+		return
+	}
+	_ = origBody.Close()
+	res.Body = io.NopCloser(bytes.NewReader(data))
+
+	var created struct {
+		Version int  `json:"version"`
+		HasHTML bool `json:"hasHtml"`
+	}
+	if err := json.Unmarshal(data, &created); err != nil || created.Version <= 0 {
+		p.log.Warn("could not parse created pitch response for event",
+			"agent", target.agentID, "image", target.imageID, "version", created.Version, "error", err)
+		return
+	}
+	ev := eventstream.Event{
+		Name:       EventAgentImagePitched,
+		OccurredAt: time.Now().UTC(),
+		Payload: AgentImagePitched{
+			AgentID: target.agentID,
+			ImageID: target.imageID,
+			Version: created.Version,
+			HasHTML: created.HasHTML,
+		},
+	}
+	if _, err := p.bus.Publish(context.WithoutCancel(ctx), ev); err != nil {
+		p.log.Warn("AgentImagePitched event was not published",
+			"agent", target.agentID, "image", target.imageID, "version", created.Version, "error", err)
+	}
 }

@@ -10,6 +10,7 @@
   "runState": "QUEUED",
   "admin": false,
   "harness": "CLAUDE",
+  "harnessPinned": false,
   "sessionId": null,
   "entityTitle": "Remember the last export format",
   "entityStatus": "IMPLEMENTING",

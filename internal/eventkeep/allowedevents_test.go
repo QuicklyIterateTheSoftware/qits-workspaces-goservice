@@ -5,6 +5,7 @@ import (
 
 	"qits.wohlben.eu/qits-eventstream-golib/eventrule"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproxy"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/waits"
 )
@@ -45,5 +46,8 @@ func TestWhatMayGoOnQitsEvents(t *testing.T) {
 			ActedOnBy: "qits-projects, which wakes the delivery desk to grant or deny the worker's memory request",
 			Although:  map[string]string{"Memory": "not a memory measurement: a worker's request for a temporary memory grant on a work item"}},
 		agents.NameThreadUnattended: {Kind: eventrule.Request, ActedOnBy: "qits-release, as no agent could be told of the thread"},
+
+		daemonproxy.EventAgentImagePitched: {Kind: eventrule.Outcome,
+			ActedOnBy: "the web app and @qits/angular in-place pitch viewer, which fetch and display the new pitch version"},
 	})
 }

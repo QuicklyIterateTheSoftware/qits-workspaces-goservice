@@ -87,10 +87,10 @@ func TestBuiltRoutesCheckTheirRoles(t *testing.T) {
 			t.Errorf("%s as an admin: %d %s", r.Key(), code, body)
 		}
 	}
-	if n != 45 {
-		t.Fatalf("%d built routes, want 45", n)
+	if n != 46 {
+		t.Fatalf("%d built routes, want 46", n)
 	}
-	if len(built) != 45 {
+	if len(built) != 46 {
 		t.Fatalf("%d handlers", len(built))
 	}
 }
@@ -105,8 +105,12 @@ func TestTheDeskIsBoundToItsProjectsAgents(t *testing.T) {
 		code, body := s.do(http.MethodPost, "/workspaces/api/agents/"+agentActive+"/"+verb, other, []byte(`{"text":"hi"}`))
 		expect(t, "another project's desk: "+verb, code, body, http.StatusForbidden, ownProjectRefusal)
 	}
+	code, body := s.do(http.MethodPut, "/workspaces/api/agents/"+agentActive+"/harness-pin", other, []byte(`{"pinned":true}`))
+	expect(t, "another project's desk: harness-pin", code, body, http.StatusForbidden, ownProjectRefusal)
 	own := s.desk(projectID)
-	code, body := s.do(http.MethodPost, "/workspaces/api/agents/"+agentActive+"/stop", own, nil)
+	code, body = s.do(http.MethodPut, "/workspaces/api/agents/"+agentActive+"/harness-pin", own, []byte(`{"pinned":true}`))
+	expect(t, "its own project's desk: harness-pin", code, body, http.StatusOK, `"harnessPinned":true`)
+	code, body = s.do(http.MethodPost, "/workspaces/api/agents/"+agentActive+"/stop", own, nil)
 	expect(t, "its own project's desk", code, body, http.StatusOK, `"runState":"STOPPED"`)
 	code, body = s.do(http.MethodPost, "/workspaces/api/agents/00000000-0000-4000-8000-0000000000ee/stop", other, nil)
 	expect(t, "an unknown agent", code, body, http.StatusNotFound, "Agent not found")

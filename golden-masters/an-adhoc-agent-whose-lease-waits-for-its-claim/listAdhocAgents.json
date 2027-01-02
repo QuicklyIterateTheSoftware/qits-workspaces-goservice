@@ -12,6 +12,7 @@
       "runState": "RUNNING",
       "admin": false,
       "harness": "CLAUDE",
+      "harnessPinned": false,
       "sessionId": null,
       "entityTitle": null,
       "entityStatus": null,

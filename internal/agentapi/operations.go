@@ -34,6 +34,11 @@ func (a API) DiscardAgent(ctx context.Context, call apigen.DiscardAgentCall) (ap
 	return calls.Refusals[apigen.DiscardAgentAnswer]{400: apigen.DiscardAgent400, 403: apigen.DiscardAgent403, 404: apigen.DiscardAgent404, 409: apigen.DiscardAgent409, 413: apigen.DiscardAgent413, 503: apigen.DiscardAgent503}.Of(a.discardAgent(ctx, call))
 }
 
+// SetAgentHarnessPin answers PUT /workspaces/api/agents/{id}/harness-pin.
+func (a API) SetAgentHarnessPin(ctx context.Context, call apigen.SetAgentHarnessPinCall) (apigen.SetAgentHarnessPinAnswer, error) {
+	return calls.Refusals[apigen.SetAgentHarnessPinAnswer]{400: apigen.SetAgentHarnessPin400, 403: apigen.SetAgentHarnessPin403, 404: apigen.SetAgentHarnessPin404, 409: apigen.SetAgentHarnessPin409, 413: apigen.SetAgentHarnessPin413, 503: apigen.SetAgentHarnessPin503}.Of(a.setAgentHarnessPin(ctx, call))
+}
+
 // InterruptAgent answers POST /workspaces/api/agents/{id}/interrupt.
 func (a API) InterruptAgent(ctx context.Context, call apigen.InterruptAgentCall) (apigen.InterruptAgentAnswer, error) {
 	return calls.Refusals[apigen.InterruptAgentAnswer]{403: apigen.InterruptAgent403, 404: apigen.InterruptAgent404, 409: apigen.InterruptAgent409, 503: apigen.InterruptAgent503}.Of(a.interruptAgent(ctx, call))

@@ -20,6 +20,7 @@
       "runState": "RUNNING",
       "admin": false,
       "harness": "CLAUDE",
+      "harnessPinned": false,
       "sessionId": null,
       "entityTitle": "Invoice totals are off by one cent",
       "entityStatus": "IMPLEMENTING",
