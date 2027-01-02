@@ -33,6 +33,75 @@ func (q *Queries) ClaimContainerID(ctx context.Context, arg ClaimContainerIDPara
 	return result.RowsAffected(), nil
 }
 
+const findActiveStandbyWorkspace = `-- name: FindActiveStandbyWorkspace :one
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
+from workspace
+where status = 'ACTIVE' and standby
+order by id
+limit 1
+`
+
+// The single ACTIVE warm standby workspace (qits-6193).
+func (q *Queries) FindActiveStandbyWorkspace(ctx context.Context) (Workspace, error) {
+	row := q.db.QueryRow(ctx, findActiveStandbyWorkspace)
+	var i Workspace
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.RepositoryID,
+		&i.Status,
+		&i.RuntimeStatus,
+		&i.RuntimeError,
+		&i.Preamble,
+		&i.Result,
+		&i.CreatedAt,
+		&i.ResolvedAt,
+		&i.CausationID,
+		&i.CommissionedTokenID,
+		&i.CommissionedTokenSubject,
+		&i.CommissionedToken,
+		&i.LeaseID,
+		&i.OomKills,
+		&i.OomScope,
+		&i.QueuedAt,
+		&i.Standing,
+		&i.Adhoc,
+		&i.Leader,
+		&i.Host,
+		&i.DaemonApiToken,
+		&i.ProjectAgents,
+		&i.AdminAgents,
+		&i.RepositoryProject,
+		&i.RepositoryName,
+		&i.RepositoryNamedAt,
+		&i.AgentConfigurationError,
+		&i.RecreateRequestedAt,
+		&i.RecreateRequestedBy,
+		&i.Home,
+		&i.ContainerID,
+		&i.Node,
+		&i.ContainerGeneration,
+		&i.ContainerGoneAt,
+		&i.ContainerOomGeneration,
+		&i.DaemonConnectedAt,
+		&i.RemovedByLeaderAt,
+		&i.ContainerMemoryMb,
+		&i.ContainerMemoryTargetMb,
+		&i.ContainerMemoryWaits,
+		&i.LastOomAt,
+		&i.LastOomMemoryMb,
+		&i.Standby,
+	)
+	return i, err
+}
+
 const findActiveWorkspace = `-- name: FindActiveWorkspace :one
 select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
   created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
@@ -41,7 +110,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where id = $1 and status = 'ACTIVE'
 `
 
@@ -93,6 +162,7 @@ func (q *Queries) FindActiveWorkspace(ctx context.Context, id int64) (Workspace,
 		&i.ContainerMemoryWaits,
 		&i.LastOomAt,
 		&i.LastOomMemoryMb,
+		&i.Standby,
 	)
 	return i, err
 }
@@ -105,7 +175,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace
 where (repository_id = nullif($1::text, '')
        or (repository_project = $2::text and repository_name = $3::text
@@ -176,6 +246,7 @@ func (q *Queries) FindActiveWorkspaceByLabel(ctx context.Context, arg FindActive
 		&i.ContainerMemoryWaits,
 		&i.LastOomAt,
 		&i.LastOomMemoryMb,
+		&i.Standby,
 	)
 	return i, err
 }
@@ -188,7 +259,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace
 where (repository_id = nullif($1::text, '')
        or (repository_project = $2::text and repository_name = $3::text
@@ -253,6 +324,7 @@ func (q *Queries) FindProjectSlot(ctx context.Context, arg FindProjectSlotParams
 		&i.ContainerMemoryWaits,
 		&i.LastOomAt,
 		&i.LastOomMemoryMb,
+		&i.Standby,
 	)
 	return i, err
 }
@@ -265,7 +337,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where lease_id = $1::uuid order by id limit 1
 `
 
@@ -317,6 +389,7 @@ func (q *Queries) FindWorkspaceByLease(ctx context.Context, leaseID uuid.UUID) (
 		&i.ContainerMemoryWaits,
 		&i.LastOomAt,
 		&i.LastOomMemoryMb,
+		&i.Standby,
 	)
 	return i, err
 }
@@ -329,7 +402,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where id = $1
 `
 
@@ -381,6 +454,7 @@ func (q *Queries) GetWorkspace(ctx context.Context, id int64) (Workspace, error)
 		&i.ContainerMemoryWaits,
 		&i.LastOomAt,
 		&i.LastOomMemoryMb,
+		&i.Standby,
 	)
 	return i, err
 }
@@ -401,7 +475,7 @@ returning id, workspace_id, repository_id, status, runtime_status, runtime_error
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 `
 
 type InsertAdhocSlotParams struct {
@@ -469,6 +543,7 @@ func (q *Queries) InsertAdhocSlot(ctx context.Context, arg InsertAdhocSlotParams
 		&i.ContainerMemoryWaits,
 		&i.LastOomAt,
 		&i.LastOomMemoryMb,
+		&i.Standby,
 	)
 	return i, err
 }
@@ -489,7 +564,7 @@ returning id, workspace_id, repository_id, status, runtime_status, runtime_error
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 `
 
 type InsertNodeAdhocSlotParams struct {
@@ -555,6 +630,7 @@ func (q *Queries) InsertNodeAdhocSlot(ctx context.Context, arg InsertNodeAdhocSl
 		&i.ContainerMemoryWaits,
 		&i.LastOomAt,
 		&i.LastOomMemoryMb,
+		&i.Standby,
 	)
 	return i, err
 }
@@ -575,7 +651,7 @@ returning id, workspace_id, repository_id, status, runtime_status, runtime_error
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 `
 
 type InsertProjectSlotParams struct {
@@ -639,6 +715,7 @@ func (q *Queries) InsertProjectSlot(ctx context.Context, arg InsertProjectSlotPa
 		&i.ContainerMemoryWaits,
 		&i.LastOomAt,
 		&i.LastOomMemoryMb,
+		&i.Standby,
 	)
 	return i, err
 }
@@ -660,7 +737,7 @@ returning id, workspace_id, repository_id, status, runtime_status, runtime_error
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 `
 
 type InsertSlotParams struct {
@@ -727,6 +804,86 @@ func (q *Queries) InsertSlot(ctx context.Context, arg InsertSlotParams) (Workspa
 		&i.ContainerMemoryWaits,
 		&i.LastOomAt,
 		&i.LastOomMemoryMb,
+		&i.Standby,
+	)
+	return i, err
+}
+
+const insertStandbySlot = `-- name: InsertStandbySlot :one
+with next as (select nextval(pg_get_serial_sequence('workspace', 'id')) as id)
+insert into workspace (id, workspace_id, repository_id, status, runtime_status, standby, home,
+  repository_project, repository_name, repository_named_at)
+select next.id, 'ws-' || next.id, nullif($1::text, ''), 'ACTIVE', 'STOPPED', true, 'nodes',
+       $2::text, $3::text,
+       case when $3::text is not null then now() end
+from next
+returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
+`
+
+type InsertStandbySlotParams struct {
+	RepositoryID      string
+	RepositoryProject *string
+	RepositoryName    *string
+}
+
+// A warm standby ACTIVE, STOPPED empty workspace placed on a cluster node (qits-6193).
+// uq_workspace_active_standby enforces at most one ACTIVE standby workspace cluster-wide.
+func (q *Queries) InsertStandbySlot(ctx context.Context, arg InsertStandbySlotParams) (Workspace, error) {
+	row := q.db.QueryRow(ctx, insertStandbySlot, arg.RepositoryID, arg.RepositoryProject, arg.RepositoryName)
+	var i Workspace
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.RepositoryID,
+		&i.Status,
+		&i.RuntimeStatus,
+		&i.RuntimeError,
+		&i.Preamble,
+		&i.Result,
+		&i.CreatedAt,
+		&i.ResolvedAt,
+		&i.CausationID,
+		&i.CommissionedTokenID,
+		&i.CommissionedTokenSubject,
+		&i.CommissionedToken,
+		&i.LeaseID,
+		&i.OomKills,
+		&i.OomScope,
+		&i.QueuedAt,
+		&i.Standing,
+		&i.Adhoc,
+		&i.Leader,
+		&i.Host,
+		&i.DaemonApiToken,
+		&i.ProjectAgents,
+		&i.AdminAgents,
+		&i.RepositoryProject,
+		&i.RepositoryName,
+		&i.RepositoryNamedAt,
+		&i.AgentConfigurationError,
+		&i.RecreateRequestedAt,
+		&i.RecreateRequestedBy,
+		&i.Home,
+		&i.ContainerID,
+		&i.Node,
+		&i.ContainerGeneration,
+		&i.ContainerGoneAt,
+		&i.ContainerOomGeneration,
+		&i.DaemonConnectedAt,
+		&i.RemovedByLeaderAt,
+		&i.ContainerMemoryMb,
+		&i.ContainerMemoryTargetMb,
+		&i.ContainerMemoryWaits,
+		&i.LastOomAt,
+		&i.LastOomMemoryMb,
+		&i.Standby,
 	)
 	return i, err
 }
@@ -747,7 +904,7 @@ returning id, workspace_id, repository_id, status, runtime_status, runtime_error
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 `
 
 type InsertStandingSlotParams struct {
@@ -811,6 +968,7 @@ func (q *Queries) InsertStandingSlot(ctx context.Context, arg InsertStandingSlot
 		&i.ContainerMemoryWaits,
 		&i.LastOomAt,
 		&i.LastOomMemoryMb,
+		&i.Standby,
 	)
 	return i, err
 }
@@ -847,7 +1005,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where status = 'ACTIVE' order by id
 `
 
@@ -906,6 +1064,7 @@ func (q *Queries) ListActiveSlots(ctx context.Context) ([]Workspace, error) {
 			&i.ContainerMemoryWaits,
 			&i.LastOomAt,
 			&i.LastOomMemoryMb,
+			&i.Standby,
 		); err != nil {
 			return nil, err
 		}
@@ -925,7 +1084,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where id = any($1::bigint[]) and status = 'ACTIVE' order by id
 `
 
@@ -983,6 +1142,7 @@ func (q *Queries) ListActiveWorkspacesByIDs(ctx context.Context, ids []int64) ([
 			&i.ContainerMemoryWaits,
 			&i.LastOomAt,
 			&i.LastOomMemoryMb,
+			&i.Standby,
 		); err != nil {
 			return nil, err
 		}
@@ -1002,7 +1162,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace
 where (repository_id = nullif($1::text, '')
        or (repository_project = $2::text and repository_name = $3::text
@@ -1071,6 +1231,7 @@ func (q *Queries) ListActiveWorkspacesByRepository(ctx context.Context, arg List
 			&i.ContainerMemoryWaits,
 			&i.LastOomAt,
 			&i.LastOomMemoryMb,
+			&i.Standby,
 		); err != nil {
 			return nil, err
 		}
@@ -1090,7 +1251,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace
 where status = 'ACTIVE' and ($1::text = '' or repository_project = $1::text)
 order by id
@@ -1151,6 +1312,7 @@ func (q *Queries) ListActiveWorkspacesOfProject(ctx context.Context, project str
 			&i.ContainerMemoryWaits,
 			&i.LastOomAt,
 			&i.LastOomMemoryMb,
+			&i.Standby,
 		); err != nil {
 			return nil, err
 		}
@@ -1170,7 +1332,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace
 where status = 'ACTIVE' and lease_id is null and container_id is null and runtime_status in ('RUNNING', 'PROVISIONING')
 order by id
@@ -1232,6 +1394,7 @@ func (q *Queries) ListLeaselessLive(ctx context.Context) ([]Workspace, error) {
 			&i.ContainerMemoryWaits,
 			&i.LastOomAt,
 			&i.LastOomMemoryMb,
+			&i.Standby,
 		); err != nil {
 			return nil, err
 		}
@@ -1251,7 +1414,7 @@ select w.id, w.workspace_id, w.repository_id, w.status, w.runtime_status, w.runt
   w.repository_named_at, w.agent_configuration_error, w.recreate_requested_at, w.recreate_requested_by,
   w.home, w.container_id, w.node, w.container_generation, w.container_gone_at, w.container_oom_generation,
   w.daemon_connected_at, w.removed_by_leader_at, w.container_memory_mb, w.container_memory_target_mb,
-  w.container_memory_waits, w.last_oom_at, w.last_oom_memory_mb
+  w.container_memory_waits, w.last_oom_at, w.last_oom_memory_mb, w.standby
 from workspace w
 where w.status = 'ACTIVE' and w.project_agents and not w.adhoc and w.lease_id is null
   and (w.runtime_status in ('QUEUED', 'PROVISIONING', 'RUNNING') or w.queued_at is not null or w.commissioned_token_id is not null
@@ -1319,6 +1482,7 @@ func (q *Queries) ListWantedProjectWorkspaces(ctx context.Context) ([]Workspace,
 			&i.ContainerMemoryWaits,
 			&i.LastOomAt,
 			&i.LastOomMemoryMb,
+			&i.Standby,
 		); err != nil {
 			return nil, err
 		}
@@ -1338,7 +1502,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where id = any($1::bigint[]) order by id
 `
 
@@ -1397,6 +1561,7 @@ func (q *Queries) ListWorkspacesByIDs(ctx context.Context, ids []int64) ([]Works
 			&i.ContainerMemoryWaits,
 			&i.LastOomAt,
 			&i.LastOomMemoryMb,
+			&i.Standby,
 		); err != nil {
 			return nil, err
 		}
@@ -1416,7 +1581,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace
 where (repository_id = nullif($1::text, '')
        or (repository_project = $2::text and repository_name = $3::text
@@ -1485,6 +1650,7 @@ func (q *Queries) ListWorkspacesByRepository(ctx context.Context, arg ListWorksp
 			&i.ContainerMemoryWaits,
 			&i.LastOomAt,
 			&i.LastOomMemoryMb,
+			&i.Standby,
 		); err != nil {
 			return nil, err
 		}
@@ -1504,7 +1670,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where container_id is not null order by id
 `
 
@@ -1564,6 +1730,7 @@ func (q *Queries) ListWorkspacesWithContainer(ctx context.Context) ([]Workspace,
 			&i.ContainerMemoryWaits,
 			&i.LastOomAt,
 			&i.LastOomMemoryMb,
+			&i.Standby,
 		); err != nil {
 			return nil, err
 		}
@@ -1583,7 +1750,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where lease_id is not null order by id
 `
 
@@ -1642,6 +1809,7 @@ func (q *Queries) ListWorkspacesWithLease(ctx context.Context) ([]Workspace, err
 			&i.ContainerMemoryWaits,
 			&i.LastOomAt,
 			&i.LastOomMemoryMb,
+			&i.Standby,
 		); err != nil {
 			return nil, err
 		}
@@ -1690,7 +1858,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where id = $1 for update
 `
 
@@ -1743,6 +1911,7 @@ func (q *Queries) LockWorkspace(ctx context.Context, id int64) (Workspace, error
 		&i.ContainerMemoryWaits,
 		&i.LastOomAt,
 		&i.LastOomMemoryMb,
+		&i.Standby,
 	)
 	return i, err
 }
@@ -1755,7 +1924,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where container_id = $1::uuid for update
 `
 
@@ -1807,6 +1976,7 @@ func (q *Queries) LockWorkspaceByContainer(ctx context.Context, containerID uuid
 		&i.ContainerMemoryWaits,
 		&i.LastOomAt,
 		&i.LastOomMemoryMb,
+		&i.Standby,
 	)
 	return i, err
 }
@@ -1819,7 +1989,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where lease_id = $1::uuid order by id limit 1 for update
 `
 
@@ -1871,6 +2041,173 @@ func (q *Queries) LockWorkspaceByLease(ctx context.Context, leaseID uuid.UUID) (
 		&i.ContainerMemoryWaits,
 		&i.LastOomAt,
 		&i.LastOomMemoryMb,
+		&i.Standby,
+	)
+	return i, err
+}
+
+const promoteStandbyToAdhoc = `-- name: PromoteStandbyToAdhoc :one
+update workspace set
+  standby = false,
+  adhoc = true,
+  leader = $1::text,
+  home = 'nodes',
+  container_memory_mb = $2::int,
+  container_memory_target_mb = $3::int,
+  created_at = now()
+where id = $4 and status = 'ACTIVE' and standby
+returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
+`
+
+type PromoteStandbyToAdhocParams struct {
+	Leader   string
+	MemoryMb int32
+	TargetMb int32
+	ID       int64
+}
+
+// Atomically promotes a warm standby workspace to a node-hosted ad-hoc workspace (qits-6193).
+// Refreshes created_at so another instance's sweepAdhoc respects orphanSlotGrace while the first
+// ad-hoc agent row is inserted immediately afterwards.
+func (q *Queries) PromoteStandbyToAdhoc(ctx context.Context, arg PromoteStandbyToAdhocParams) (Workspace, error) {
+	row := q.db.QueryRow(ctx, promoteStandbyToAdhoc,
+		arg.Leader,
+		arg.MemoryMb,
+		arg.TargetMb,
+		arg.ID,
+	)
+	var i Workspace
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.RepositoryID,
+		&i.Status,
+		&i.RuntimeStatus,
+		&i.RuntimeError,
+		&i.Preamble,
+		&i.Result,
+		&i.CreatedAt,
+		&i.ResolvedAt,
+		&i.CausationID,
+		&i.CommissionedTokenID,
+		&i.CommissionedTokenSubject,
+		&i.CommissionedToken,
+		&i.LeaseID,
+		&i.OomKills,
+		&i.OomScope,
+		&i.QueuedAt,
+		&i.Standing,
+		&i.Adhoc,
+		&i.Leader,
+		&i.Host,
+		&i.DaemonApiToken,
+		&i.ProjectAgents,
+		&i.AdminAgents,
+		&i.RepositoryProject,
+		&i.RepositoryName,
+		&i.RepositoryNamedAt,
+		&i.AgentConfigurationError,
+		&i.RecreateRequestedAt,
+		&i.RecreateRequestedBy,
+		&i.Home,
+		&i.ContainerID,
+		&i.Node,
+		&i.ContainerGeneration,
+		&i.ContainerGoneAt,
+		&i.ContainerOomGeneration,
+		&i.DaemonConnectedAt,
+		&i.RemovedByLeaderAt,
+		&i.ContainerMemoryMb,
+		&i.ContainerMemoryTargetMb,
+		&i.ContainerMemoryWaits,
+		&i.LastOomAt,
+		&i.LastOomMemoryMb,
+		&i.Standby,
+	)
+	return i, err
+}
+
+const promoteStandbyToStanding = `-- name: PromoteStandbyToStanding :one
+update workspace set
+  standby = false,
+  standing = true,
+  home = 'nodes',
+  container_memory_mb = $1::int,
+  container_memory_target_mb = $2::int
+where id = $3 and status = 'ACTIVE' and standby
+returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
+`
+
+type PromoteStandbyToStandingParams struct {
+	MemoryMb int32
+	TargetMb int32
+	ID       int64
+}
+
+// Atomically promotes a warm standby workspace to a standing/worker workspace (qits-6193).
+func (q *Queries) PromoteStandbyToStanding(ctx context.Context, arg PromoteStandbyToStandingParams) (Workspace, error) {
+	row := q.db.QueryRow(ctx, promoteStandbyToStanding, arg.MemoryMb, arg.TargetMb, arg.ID)
+	var i Workspace
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.RepositoryID,
+		&i.Status,
+		&i.RuntimeStatus,
+		&i.RuntimeError,
+		&i.Preamble,
+		&i.Result,
+		&i.CreatedAt,
+		&i.ResolvedAt,
+		&i.CausationID,
+		&i.CommissionedTokenID,
+		&i.CommissionedTokenSubject,
+		&i.CommissionedToken,
+		&i.LeaseID,
+		&i.OomKills,
+		&i.OomScope,
+		&i.QueuedAt,
+		&i.Standing,
+		&i.Adhoc,
+		&i.Leader,
+		&i.Host,
+		&i.DaemonApiToken,
+		&i.ProjectAgents,
+		&i.AdminAgents,
+		&i.RepositoryProject,
+		&i.RepositoryName,
+		&i.RepositoryNamedAt,
+		&i.AgentConfigurationError,
+		&i.RecreateRequestedAt,
+		&i.RecreateRequestedBy,
+		&i.Home,
+		&i.ContainerID,
+		&i.Node,
+		&i.ContainerGeneration,
+		&i.ContainerGoneAt,
+		&i.ContainerOomGeneration,
+		&i.DaemonConnectedAt,
+		&i.RemovedByLeaderAt,
+		&i.ContainerMemoryMb,
+		&i.ContainerMemoryTargetMb,
+		&i.ContainerMemoryWaits,
+		&i.LastOomAt,
+		&i.LastOomMemoryMb,
+		&i.Standby,
 	)
 	return i, err
 }

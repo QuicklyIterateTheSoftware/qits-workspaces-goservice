@@ -501,6 +501,7 @@ type Workspace struct {
 	ContainerMemoryWaits     *string
 	LastOomAt                *time.Time
 	LastOomMemoryMb          *int32
+	Standby                  bool
 }
 
 type WorkspaceDirectory struct {

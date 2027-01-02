@@ -3019,6 +3019,8 @@ type WorkspaceDto struct {
 	AffectedAgentIds    []string   `json:"affectedAgentIds"`
 	// True for a workspace on a person's own machine. Left out otherwise.
 	Adhoc *bool `json:"adhoc,omitempty"`
+	// True for an unclaimed warm standby workspace in the node pool. Left out otherwise.
+	Standby *bool `json:"standby,omitempty"`
 	// The leading person's qits-idp subject. Ad-hoc workspaces only.
 	Leader string `json:"leader,omitempty"`
 	// The leading person's machine, once it claimed the lease. Ad-hoc workspaces only.

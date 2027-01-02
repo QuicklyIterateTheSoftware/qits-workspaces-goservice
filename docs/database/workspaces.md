@@ -494,6 +494,7 @@ erDiagram
     text result
     varchar runtime_error "length 2000"
     varchar runtime_status "not null, length 32"
+    boolean standby "not null"
     boolean standing "not null"
     varchar status "not null, length 255"
     varchar workspace_id "not null, length 255"

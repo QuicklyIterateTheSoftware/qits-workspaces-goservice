@@ -703,7 +703,7 @@ func (s *Service) releaseRetired(ctx context.Context, a store.AgentWorktree) {
 // returning nil if it needs a new one created.
 func (s *Service) standingSlotFor(ctx context.Context, a store.AgentWorktree) *int64 {
 	if a.StartedWorkspaceID != nil {
-		if w, err := s.activeWorkspace(ctx, *a.StartedWorkspaceID); err == nil && w != nil && w.Standing && w.Repository().Is(a.Repository()) {
+		if w, err := s.activeWorkspace(ctx, *a.StartedWorkspaceID); err == nil && w != nil && w.Standing && !w.Standby && w.Repository().Is(a.Repository()) {
 			if s.standingSlotAvailable(ctx, w.ID, a.ID) {
 				return &w.ID
 			}
@@ -714,7 +714,7 @@ func (s *Service) standingSlotFor(ctx context.Context, a store.AgentWorktree) *i
 		return nil
 	}
 	for _, w := range all {
-		if !w.Standing || w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() {
+		if !w.Standing || w.Standby || w.RuntimeStatus == apigen.WorkspaceRuntimeStatusFailed.String() {
 			continue
 		}
 		if own, err := s.q.IsWorkerWorkspace(ctx, w.ID); err != nil || own {

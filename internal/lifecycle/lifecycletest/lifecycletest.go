@@ -418,6 +418,7 @@ func Settings() config.Lifecycle {
 		CommissionReconcile: time.Hour, ProvisionConnectTimeout: 2 * time.Second, LateDaemonGrace: 5 * time.Minute, AdhocConnectTimeout: 3 * time.Second, AdhocReportGrace: 10 * time.Minute, ProvisionTimeout: 5 * time.Second,
 		ContainerMemoryMb: 6144, ProjectContainerMemoryMb: 3072, WorkerContainerMemoryMb: 6144, ContainerReconcile: 10 * time.Second, PrepareTimeout: 5 * time.Second,
 		FillMemoryMb: 1024, FillTimeout: 5 * time.Second, DirectorySweep: 10 * time.Minute,
+		StandbyContainerMemoryMb: 1024, StandbyReconcile: 30 * time.Second,
 	}
 }
 

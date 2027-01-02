@@ -146,6 +146,10 @@ type Service struct {
 	// unfiled are the reasons why no issue could be filed that this process has said, by trouble (deskwaits.go).
 	unfiled map[int64]map[string]bool
 	wake    chan struct{}
+	// standby serializes warm standby reconciliation and tracks backoff, grace windows and preemption cooldowns (standby.go).
+	standbyLock sync.Mutex
+	standbyWake chan struct{}
+	standby     standbyState
 }
 
 // New is a Service over its parts. A nil Registry, AgentDaemons or Agents
@@ -190,6 +194,8 @@ func New(s *Service) *Service {
 	s.renewals, s.without = map[int64]renewalAttempt{}, map[int64]time.Time{}
 	s.notRenewedFor = map[int64]string{}
 	s.wake = make(chan struct{}, 1)
+	s.standbyWake = make(chan struct{}, 1)
+	s.standby = newStandbyState()
 	return s
 }
 
@@ -341,7 +347,7 @@ func (s *Service) dto(row store.Workspace, repo Repository, latest *DaemonInfo) 
 		TargetName: deref(row.Node), AgentConfigurationError: enum.Or(row.AgentConfigurationError),
 		OomKills: row.OomKills, OomScope: row.OomScope, QueuedAt: row.QueuedAt, RecreateRequestedAt: row.RecreateRequestedAt,
 		Node: enum.Or(row.Node), Home: enum.Of(apigen.ParseWorkspaceHome, deref(row.Home)),
-		Adhoc: enum.Set(row.Adhoc), Leader: enum.Or(row.Leader), Host: enum.Or(row.Host), Admin: row.AdminAgents,
+		Adhoc: enum.Set(row.Adhoc), Standby: enum.Set(row.Standby), Leader: enum.Or(row.Leader), Host: enum.Or(row.Host), Admin: row.AdminAgents,
 		Parent: nil, Branch: nil, Ahead: 0, Behind: 0, ConflictsWithParent: false, Clean: nil, AgentActivity: nil, DaemonConnectedAt: nil, DaemonVersion: nil, DaemonBuildTime: nil, DaemonOutdated: nil, AffectedAgentIds: nil,
 	}
 	if row.RuntimeStatus == apigen.WorkspaceRuntimeStatusRunning.String() {

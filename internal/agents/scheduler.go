@@ -434,7 +434,7 @@ func (s *Service) slotsOf(ctx context.Context, a store.AgentWorktree) []store.Wo
 	}
 	var out []store.Workspace
 	for _, w := range all {
-		if w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() && !w.Standing && !w.Adhoc && !w.ProjectAgents {
+		if w.RuntimeStatus != apigen.WorkspaceRuntimeStatusFailed.String() && !w.Standing && !w.Adhoc && !w.ProjectAgents && !w.Standby {
 			out = append(out, w)
 		}
 	}

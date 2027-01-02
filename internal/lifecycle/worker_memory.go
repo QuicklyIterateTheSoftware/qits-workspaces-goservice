@@ -314,6 +314,9 @@ func (s *Service) ApplyWorkerMemoryGrant(ctx context.Context, workspaceID int64)
 	if err != nil {
 		return WorkerMemoryApplyResult{}, err
 	}
+	if res.WaitingForRoom {
+		s.preemptStandbyOnNode(ctx, c.Node.Target, "worker memory grant for workspace "+row.WorkspaceID)
+	}
 	s.persistWorkerContainerMemory(ctx, row, observed, targetMb)
 	return res, nil
 }
@@ -364,6 +367,7 @@ func (s *Service) reconcileWorkerContainerMemory(ctx context.Context, row store.
 		}
 	case targetMb > c.MemoryMb:
 		delta := int64(targetMb-c.MemoryMb) * mib
+		preempt := false
 		err := s.lockedNode(ctx, c.Node.Target, func(*store.Queries) error {
 			room, err := s.measure(ctx, &row)
 			if err != nil {
@@ -372,6 +376,9 @@ func (s *Service) reconcileWorkerContainerMemory(ctx context.Context, row store.
 			r := room.room(s, c.Node.Target)
 			// A container that runs gets more memory also while its node is in maintenance: nodes-control tells whether there is some.
 			if r.unfit != "" && r.closed == nil || r.forTheDesk(delta) || (r.claim.desks > 0 && !r.fits(delta)) {
+				if r.unfit == "" {
+					preempt = true
+				}
 				s.log().Debug("deferring worker container memory raise: node unfit or reserved for desk",
 					"workspace", row.ID, "container", c.ID, "node", c.Node.Target, "fromMb", c.MemoryMb, "targetMb", targetMb)
 				return nil
@@ -379,6 +386,9 @@ func (s *Service) reconcileWorkerContainerMemory(ctx context.Context, row store.
 			updated, err := s.Containers.PutContainerMemory(ctx, c.ID, targetMb)
 			if err != nil {
 				if nodescontrol.Is(err, nodescontrol.CodeNoSpace) || nodescontrol.Is(err, nodescontrol.CodeNodeUnfit) {
+					if nodescontrol.Is(err, nodescontrol.CodeNoSpace) {
+						preempt = true
+					}
 					s.log().Debug("deferring worker container memory raise: node lacks room",
 						"workspace", row.ID, "container", c.ID, "node", c.Node.Target, "fromMb", c.MemoryMb, "targetMb", targetMb, "error", err)
 					return nil
@@ -390,6 +400,9 @@ func (s *Service) reconcileWorkerContainerMemory(ctx context.Context, row store.
 				"fromMb", c.MemoryMb, "targetMb", targetMb, "inForceMb", updated.EffectiveMemoryMb())
 			return nil
 		})
+		if preempt {
+			s.preemptStandbyOnNode(ctx, c.Node.Target, "worker memory raise for workspace "+row.WorkspaceID)
+		}
 		if err != nil {
 			s.log().Warn("could not raise worker container memory; will retry", "workspace", row.ID, "container", c.ID,
 				"fromMb", c.MemoryMb, "targetMb", targetMb, "error", err)

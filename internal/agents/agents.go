@@ -71,6 +71,7 @@ type Lifecycle interface {
 	// The ad-hoc workspaces' own verbs (qits-4755, qits-6151): the ones beside refuse them.
 	CreateAdhocSlot(ctx context.Context, repositoryID, leader string, admin bool) (store.Workspace, error)
 	CreateAdhocSlotOnNodes(ctx context.Context, repositoryID, leader string) (store.Workspace, error)
+	ClaimStandbyForAdhoc(ctx context.Context, repositoryID, leader string) (store.Workspace, bool, error)
 	StartAdhoc(ctx context.Context, id int64) (store.Workspace, error)
 	StopAdhoc(ctx context.Context, id int64, by string) error
 	DiscardAdhoc(ctx context.Context, id int64, result string, byLeader bool) error

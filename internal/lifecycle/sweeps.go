@@ -128,6 +128,13 @@ func (s *Service) Run(ctx context.Context) {
 			s.runWaiting(ctx)
 		}()
 	}
+	if s.Containers != nil && s.Settings.StandbyReconcile > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.runStandby(ctx)
+		}()
+	}
 	if s.Containers != nil && s.Settings.DirectorySweep > 0 {
 		every(s.Settings.DirectorySweep, s.SweepDirectories)
 	}

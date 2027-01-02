@@ -17,6 +17,11 @@ import (
 // as a standing agent's. The worker's row names it from the same transaction on, and is locked before: a second
 // instance of this service that places the worker at the same time makes none (a start-first deploy has two).
 func (s *Service) CreateWorkerSlot(ctx context.Context, repositoryID string, worker uuid.UUID) (store.Workspace, error) {
+	if w, claimed, err := s.claimStandbyForWorker(ctx, repositoryID, worker); err != nil {
+		return store.Workspace{}, err
+	} else if claimed {
+		return w, nil
+	}
 	return s.createSlot(ctx, repositoryID, "worker", func(q *store.Queries, r store.Repository) (store.Workspace, error) {
 		// Those that shared the last one move along (qits-5553). All are locked in one order, by any instance.
 		moving, err := q.LockWorkersMovingWith(ctx, worker)
@@ -88,7 +93,11 @@ func (s *Service) WorkerRoom(ctx context.Context, repositoryID string) (int, err
 	if err != nil {
 		return 0, err
 	}
-	m, err := s.measure(ctx, nil)
+	var reclaimStandby *store.Workspace
+	if standby, err := s.q.FindActiveStandbyWorkspace(ctx); err == nil && standby.Standby && standby.ContainerID != nil {
+		reclaimStandby = &standby
+	}
+	m, err := s.measure(ctx, reclaimStandby)
 	if err == nil {
 		err = m.mirrorsErr // it tells which nodes have a mirror
 	}
@@ -104,7 +113,11 @@ func (s *Service) WorkerRoom(ctx context.Context, repositoryID string) (int, err
 		} else if r := m.room(s, c.node.Target); r.closed != nil {
 			closed = append(closed, r.unfit)
 		} else if r.unfit == "" && r.room != nil {
-			room += int(max(*r.room, 0) / size)
+			avail := *r.room
+			if reclaimStandby != nil && !m.applies(c.node.Target) && m.ownNode == c.node.Target {
+				avail += m.ownUsed
+			}
+			room += int(max(avail, 0) / size)
 		}
 	}
 	if len(refusals) == len(nodes) {
@@ -119,6 +132,9 @@ func (s *Service) WorkerRoom(ctx context.Context, repositoryID string) (int, err
 // containerMemoryMb is what the row's container may use on a node: a project workspace, the desk's, needs
 // less than one that builds (qits-5402), and a worker's scales with its open items (qits-5866).
 func (s *Service) containerMemoryMb(ctx context.Context, row store.Workspace) (int, error) {
+	if row.Standby {
+		return s.standbyMemoryMb(), nil
+	}
 	if row.ProjectAgents {
 		return s.Settings.ProjectContainerMemoryMb, nil
 	}

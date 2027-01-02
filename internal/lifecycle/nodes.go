@@ -171,6 +171,8 @@ func (s *Service) SetPlacementNodes(ctx context.Context, names []string, by stri
 		return nil, err
 	}
 	s.log().Info("the nodes new workspace placements go to were changed", "nodes", strings.Join(clean, ","), "by", by)
+	s.resetStandbyBackoff()
+	s.wakeStandby()
 	return out, nil
 }
 
@@ -714,10 +716,27 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 	waitsForRoom, fullAsked := false, false
 	for _, c := range cands {
 		node := c.node.Target
+		if row.Standby && s.standbyNodeCooledDown(node) {
+			continue
+		}
 		on := room.applies(node)
 		full := noRoomOn(room, s, node, size)
+		if row.Standby {
+			need := int64(s.standbyRequiredHeadroomMb()) * mib
+			r := room.room(s, node)
+			if r.unfit != "" || r.claim.who != "" || !r.fits(need) {
+				if p := noRoomOn(room, s, node, need); p != nil {
+					refusals = append(refusals, p)
+				}
+				continue
+			}
+			on = false
+		}
 		waitsForRoom = waitsForRoom || on && full != nil
 		if p := full; p != nil && (!on || fullAsked || len(p.Maintenance) > 0 || p.OthersFirst && p.TurnMb == 0) {
+			if !row.Standby && p.Code == nodescontrol.CodeNoSpace && len(p.Maintenance) == 0 {
+				s.preemptStandbyOnNode(ctx, node, "memory pressure for workspace "+row.WorkspaceID)
+			}
 			if process != nil {
 				process.AppendLine(segQueued, "Node "+node+" cannot take it: "+p.Message)
 			}
@@ -738,12 +757,15 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 			like.directory = dir.path
 		}
 		refused := func(p *nodescontrol.Problem) {
-			if p.Code == nodescontrol.CodeNoSpace && !on {
+			if !row.Standby && p.Code == nodescontrol.CodeNoSpace && len(p.Maintenance) == 0 {
+				s.preemptStandbyOnNode(ctx, node, "memory pressure for workspace "+row.WorkspaceID)
+			}
+			if !row.Standby && p.Code == nodescontrol.CodeNoSpace && !on {
 				on = s.mayApply(ctx, node) // switched on since
 			}
 			if len(p.Maintenance) > 0 {
-				p, waitsForRoom = closedBy(p), waitsForRoom || on // nothing to keep a turn for
-			} else if p.Code == nodescontrol.CodeNoSpace && on {
+				p, waitsForRoom = closedBy(p), waitsForRoom || (!row.Standby && on) // nothing to keep a turn for
+			} else if p.Code == nodescontrol.CodeNoSpace && on && !row.Standby {
 				s.noteAsked(row.ID)
 				waitsForRoom, fullAsked = true, fullAsked || full != nil
 				p = toldByShare(p, node, full)
@@ -818,7 +840,10 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 		}
 		if p != nil {
 			// Another start took the room while this one prepared, or comes first.
-			waitsForRoom = waitsForRoom || now
+			if !row.Standby && p.Code == nodescontrol.CodeNoSpace && len(p.Maintenance) == 0 {
+				s.preemptStandbyOnNode(ctx, node, "memory pressure for workspace "+row.WorkspaceID)
+			}
+			waitsForRoom = waitsForRoom || (!row.Standby && now)
 			if process != nil {
 				process.AppendLine(segQueued, "Node "+node+" cannot take it: "+p.Message)
 			}
@@ -852,6 +877,9 @@ func (s *Service) startOnNodes(ctx context.Context, row, current store.Workspace
 	}
 	if placed == nil {
 		giveUp()
+		if row.Standby {
+			waitsForRoom = false
+		}
 		why := whyNoNode(refusals, unknown)
 		if waitsToStart(row) || waitsForRoom {
 			why += waitsOn(refusals)
@@ -947,6 +975,20 @@ func (s *Service) placeOn(ctx context.Context, row store.Workspace, tokenID, nod
 			return err
 		}
 		on = room.applies(node)
+		if row.Standby {
+			need := int64(s.standbyRequiredHeadroomMb()) * mib
+			r := room.room(s, node)
+			if r.unfit != "" || r.claim.who != "" || !r.fits(need) {
+				if p := noRoomOn(room, s, node, need); p != nil {
+					refused = p
+				} else {
+					refused = &nodescontrol.Problem{Status: http.StatusConflict, Code: nodescontrol.CodeNoSpace,
+						Message: "no space available: standby headroom not available on node " + node}
+				}
+				return nil
+			}
+			on = false
+		}
 		p := noRoomOn(room, s, node, size)
 		if p != nil && (!on || len(p.Maintenance) > 0 || p.OthersFirst && p.TurnMb == 0) {
 			refused = p

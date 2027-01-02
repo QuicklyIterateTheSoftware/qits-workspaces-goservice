@@ -472,8 +472,11 @@ func (s *Service) restartGone(ctx context.Context, row store.Workspace, c nodesc
 	forDesk := noSpace && p.OthersFirst
 	closed := noSpace && len(p.Maintenance) > 0 // it waits for the end of that, on every node
 	// Refused for memory where the percentages apply, it waits for it as a start does (allotments.go). Refused for the desk it waits on
-	// every node: without the desk it would run.
-	waits := forDesk || closed || nodescontrol.Is(err, nodescontrol.CodeNoSpace) && s.mayApply(ctx, deref(row.Node))
+	// every node: without the desk it would run. A warm standby never queues.
+	waits := !row.Standby && (forDesk || closed || nodescontrol.Is(err, nodescontrol.CodeNoSpace) && s.mayApply(ctx, deref(row.Node)))
+	if !row.Standby && nodescontrol.Is(err, nodescontrol.CodeNoSpace) && !closed && row.Node != nil {
+		s.preemptStandbyOnNode(ctx, *row.Node, "memory pressure restarting workspace "+row.WorkspaceID)
+	}
 	if waits && !forDesk && !closed {
 		s.noteAsked(row.ID)
 	}

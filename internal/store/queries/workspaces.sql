@@ -19,7 +19,7 @@ returning id, workspace_id, repository_id, status, runtime_status, runtime_error
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb;
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby;
 
 -- name: InsertStandingSlot :one
 -- A dedicated ACTIVE, STOPPED slot for a standing project agent (qits-4213).
@@ -38,7 +38,7 @@ returning id, workspace_id, repository_id, status, runtime_status, runtime_error
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb;
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby;
 
 -- name: InsertProjectSlot :one
 -- The ACTIVE, STOPPED workspace a project's agents share (qits-4851); a repository has one.
@@ -57,7 +57,7 @@ returning id, workspace_id, repository_id, status, runtime_status, runtime_error
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb;
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby;
 
 -- name: FindProjectSlot :one
 -- The ACTIVE workspace the project agents of a repository share.
@@ -68,7 +68,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace
 where (repository_id = nullif(@repository_id::text, '')
        or (repository_project = @repository_project::text and repository_name = @repository_name::text
@@ -94,7 +94,7 @@ returning id, workspace_id, repository_id, status, runtime_status, runtime_error
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb;
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby;
 
 -- name: InsertNodeAdhocSlot :one
 -- An ACTIVE, STOPPED ad-hoc workspace placed on a cluster node via nodes-control (qits-6151).
@@ -113,7 +113,7 @@ returning id, workspace_id, repository_id, status, runtime_status, runtime_error
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb;
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby;
 
 -- name: SetWorkspaceDaemonAPIToken :execrows
 -- A start's fresh secret for an ad-hoc workspace's daemon API. The host is that of the lease to
@@ -134,7 +134,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where id = $1;
 
 -- name: LockWorkspace :one
@@ -146,7 +146,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where id = $1 for update;
 
 -- name: UpdateWorkspace :execrows
@@ -192,7 +192,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where id = any(@ids::bigint[]) order by id;
 
 -- name: FindActiveWorkspace :one
@@ -203,7 +203,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where id = $1 and status = 'ACTIVE';
 
 -- name: ListActiveWorkspacesByIDs :many
@@ -214,7 +214,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where id = any(@ids::bigint[]) and status = 'ACTIVE' order by id;
 
 -- name: ListActiveWorkspacesByRepository :many
@@ -225,7 +225,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace
 where (repository_id = nullif(@repository_id::text, '')
        or (repository_project = @repository_project::text and repository_name = @repository_name::text
@@ -242,7 +242,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace
 where (repository_id = nullif(@repository_id::text, '')
        or (repository_project = @repository_project::text and repository_name = @repository_name::text
@@ -260,7 +260,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where status = 'ACTIVE' order by id;
 
 -- name: ListActiveWorkspacesOfProject :many
@@ -272,7 +272,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace
 where status = 'ACTIVE' and (@project::text = '' or repository_project = @project::text)
 order by id;
@@ -286,7 +286,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace
 where (repository_id = nullif(@repository_id::text, '')
        or (repository_project = @repository_project::text and repository_name = @repository_name::text
@@ -309,7 +309,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where lease_id = @lease_id::uuid order by id limit 1;
 
 -- name: LockWorkspaceByLease :one
@@ -320,7 +320,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where lease_id = @lease_id::uuid order by id limit 1 for update;
 
 -- name: ListWorkspacesWithLease :many
@@ -332,7 +332,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where lease_id is not null order by id;
 
 -- name: ListLeaselessLive :many
@@ -345,7 +345,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace
 where status = 'ACTIVE' and lease_id is null and container_id is null and runtime_status in ('RUNNING', 'PROVISIONING')
 order by id;
@@ -428,7 +428,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where container_id is not null order by id;
 
 -- name: LockWorkspaceByContainer :one
@@ -439,7 +439,7 @@ select id, workspace_id, repository_id, status, runtime_status, runtime_error, p
   repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
   home, container_id, node, container_generation, container_gone_at, container_oom_generation,
   daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
-  container_memory_waits, last_oom_at, last_oom_memory_mb
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
 from workspace where container_id = @container_id::uuid for update;
 
 -- name: SetWorkspaceRuntimeError :execrows
@@ -459,7 +459,7 @@ select w.id, w.workspace_id, w.repository_id, w.status, w.runtime_status, w.runt
   w.repository_named_at, w.agent_configuration_error, w.recreate_requested_at, w.recreate_requested_by,
   w.home, w.container_id, w.node, w.container_generation, w.container_gone_at, w.container_oom_generation,
   w.daemon_connected_at, w.removed_by_leader_at, w.container_memory_mb, w.container_memory_target_mb,
-  w.container_memory_waits, w.last_oom_at, w.last_oom_memory_mb
+  w.container_memory_waits, w.last_oom_at, w.last_oom_memory_mb, w.standby
 from workspace w
 where w.status = 'ACTIVE' and w.project_agents and not w.adhoc and w.lease_id is null
   and (w.runtime_status in ('QUEUED', 'PROVISIONING', 'RUNNING') or w.queued_at is not null or w.commissioned_token_id is not null
@@ -468,3 +468,77 @@ where w.status = 'ACTIVE' and w.project_agents and not w.adhoc and w.lease_id is
       and (a.repository_id = w.repository_id or (a.repository_project = w.repository_project and a.repository_name = w.repository_name
         and (a.repository_id is null or w.repository_id is null)))))
 order by w.id;
+
+-- name: InsertStandbySlot :one
+-- A warm standby ACTIVE, STOPPED empty workspace placed on a cluster node (qits-6193).
+-- uq_workspace_active_standby enforces at most one ACTIVE standby workspace cluster-wide.
+with next as (select nextval(pg_get_serial_sequence('workspace', 'id')) as id)
+insert into workspace (id, workspace_id, repository_id, status, runtime_status, standby, home,
+  repository_project, repository_name, repository_named_at)
+select next.id, 'ws-' || next.id, nullif(sqlc.arg(repository_id)::text, ''), 'ACTIVE', 'STOPPED', true, 'nodes',
+       sqlc.narg(repository_project)::text, sqlc.narg(repository_name)::text,
+       case when sqlc.narg(repository_name)::text is not null then now() end
+from next
+returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby;
+
+-- name: FindActiveStandbyWorkspace :one
+-- The single ACTIVE warm standby workspace (qits-6193).
+select id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby
+from workspace
+where status = 'ACTIVE' and standby
+order by id
+limit 1;
+
+-- name: PromoteStandbyToAdhoc :one
+-- Atomically promotes a warm standby workspace to a node-hosted ad-hoc workspace (qits-6193).
+-- Refreshes created_at so another instance's sweepAdhoc respects orphanSlotGrace while the first
+-- ad-hoc agent row is inserted immediately afterwards.
+update workspace set
+  standby = false,
+  adhoc = true,
+  leader = @leader::text,
+  home = 'nodes',
+  container_memory_mb = @memory_mb::int,
+  container_memory_target_mb = @target_mb::int,
+  created_at = now()
+where id = @id and status = 'ACTIVE' and standby
+returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby;
+
+-- name: PromoteStandbyToStanding :one
+-- Atomically promotes a warm standby workspace to a standing/worker workspace (qits-6193).
+update workspace set
+  standby = false,
+  standing = true,
+  home = 'nodes',
+  container_memory_mb = @memory_mb::int,
+  container_memory_target_mb = @target_mb::int
+where id = @id and status = 'ACTIVE' and standby
+returning id, workspace_id, repository_id, status, runtime_status, runtime_error, preamble, result,
+  created_at, resolved_at, causation_id, commissioned_token_id, commissioned_token_subject,
+  commissioned_token, lease_id, oom_kills, oom_scope, queued_at, standing, adhoc, leader, host,
+  daemon_api_token, project_agents, admin_agents, repository_project, repository_name,
+  repository_named_at, agent_configuration_error, recreate_requested_at, recreate_requested_by,
+  home, container_id, node, container_generation, container_gone_at, container_oom_generation,
+  daemon_connected_at, removed_by_leader_at, container_memory_mb, container_memory_target_mb,
+  container_memory_waits, last_oom_at, last_oom_memory_mb, standby;

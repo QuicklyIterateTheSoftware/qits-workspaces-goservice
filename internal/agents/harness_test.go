@@ -333,6 +333,7 @@ type fakeLife struct {
 	renewErr                               error
 	late                                   bool // what AwaitsLateDaemon answers of a FAILED row
 	applyGrant                             func(context.Context, int64) (lifecycle.WorkerMemoryApplyResult, error)
+	claimStandby                           func(context.Context, string, string) (store.Workspace, bool, error)
 }
 
 // columnsOf are the columns of a repository's store.Repository.Key, as the lifecycle writes them.
@@ -508,6 +509,13 @@ func (f *fakeLife) CreateAdhocSlot(ctx context.Context, repositoryID, leader str
 
 func (f *fakeLife) CreateAdhocSlotOnNodes(ctx context.Context, repositoryID, leader string) (store.Workspace, error) {
 	return f.q.InsertNodeAdhocSlot(ctx, store.InsertNodeAdhocSlotParams{RepositoryID: repositoryID, Leader: leader})
+}
+
+func (f *fakeLife) ClaimStandbyForAdhoc(ctx context.Context, repositoryID, leader string) (store.Workspace, bool, error) {
+	if f.claimStandby != nil {
+		return f.claimStandby(ctx, repositoryID, leader)
+	}
+	return store.Workspace{}, false, nil
 }
 
 // StartAdhoc leaves a live lease or node placement alone, else gives the row a new one.

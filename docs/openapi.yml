@@ -2845,6 +2845,9 @@ components:
         adhoc:
           type: boolean
           description: "True for a workspace on a person's own machine. Left out otherwise."
+        standby:
+          type: boolean
+          description: "True for an unclaimed warm standby workspace in the node pool. Left out otherwise."
         leader:
           type: string
           description: "The leading person's qits-idp subject. Ad-hoc workspaces only."
