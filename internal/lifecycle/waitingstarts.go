@@ -44,7 +44,7 @@ const (
 
 // waitsToStart tells whether a start of the row waits.
 func waitsToStart(w store.Workspace) bool {
-	return w.Status == apigen.WorkspaceStatusActive.String() && !isLocalAdhoc(w) && w.LeaseID == nil && w.QueuedAt != nil && !live(w.RuntimeStatus)
+	return w.Status == apigen.WorkspaceStatusActive.String() && !w.Standby && !isLocalAdhoc(w) && w.LeaseID == nil && w.QueuedAt != nil && !live(w.RuntimeStatus)
 }
 
 // waitingText begins what a row says whose start was not refused yet.
@@ -267,6 +267,11 @@ func (s *Service) tryWaiting(ctx context.Context, rowID int64, listed []nodescon
 		why = "" // asked again although there is no room, which keeps the turn
 	}
 	if why != "" {
+		if cands, _, candErr := s.candidates(ctx, row); candErr == nil && !strings.Contains(why, "is in maintenance") {
+			for _, c := range cands {
+				s.preemptStandbyOnNode(ctx, c.node.Target, "waiting start for workspace "+row.WorkspaceID)
+			}
+		}
 		if old != nil {
 			why += "; its old container on node " + old.Node.Target + " has not ended yet"
 		}

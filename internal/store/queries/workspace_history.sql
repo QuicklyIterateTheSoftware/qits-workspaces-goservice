@@ -13,4 +13,4 @@ returning id, workspace_id, repository_id, status, runtime_status, runtime_error
   repository_name, repository_named_at, agent_configuration_error, recreate_requested_at,
   recreate_requested_by, home, container_id, node, container_generation, container_gone_at,
   container_oom_generation, daemon_connected_at, removed_by_leader_at, container_memory_mb,
-  container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb;
+  container_memory_target_mb, container_memory_waits, last_oom_at, last_oom_memory_mb, standby;

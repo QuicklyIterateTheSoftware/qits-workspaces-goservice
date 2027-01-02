@@ -588,7 +588,7 @@ func (s *Service) releaseStoppedSlots(ctx context.Context) {
 	}
 	var candidates []store.Workspace
 	for _, w := range slots {
-		if w.Standing || w.Adhoc || w.ProjectAgents {
+		if w.Standing || w.Adhoc || w.ProjectAgents || w.Standby {
 			continue
 		}
 		if s.onlyStoppedOrFinishedAgents(ctx, w) {
@@ -689,7 +689,7 @@ func (s *Service) removeEmptyWorkspaces(ctx context.Context) {
 		return
 	}
 	for _, w := range slots {
-		if w.Standing || w.Adhoc || w.ProjectAgents || kept[w.ID] {
+		if w.Standing || w.Adhoc || w.ProjectAgents || w.Standby || kept[w.ID] {
 			continue
 		}
 		all, err := s.q.ListAgentsByWorkspace(ctx, w.ID)
@@ -737,7 +737,7 @@ func (s *Service) cleanUpRetiredStanding(ctx context.Context) {
 	}
 	keep := map[int64]bool{}
 	for _, w := range slots {
-		if !w.Standing || w.Adhoc || w.ProjectAgents {
+		if !w.Standing || w.Adhoc || w.ProjectAgents || w.Standby {
 			continue
 		}
 		if worker, err := s.q.IsWorkerWorkspace(ctx, w.ID); err != nil || worker {

@@ -59,3 +59,16 @@ func ForgetNodeNames(ctx context.Context, s *Service) error {
 	_, err := s.DB.Exec(ctx, "delete from node_name")
 	return err
 }
+
+// SetBegan overrides when this process started, for testing startup grace windows.
+func SetBegan(s *Service, at time.Time) { s.began = at }
+
+// DrainStandbyWake drains the standby wake channel and reports whether a wake was queued.
+func DrainStandbyWake(s *Service) bool {
+	select {
+	case <-s.standbyWake:
+		return true
+	default:
+		return false
+	}
+}

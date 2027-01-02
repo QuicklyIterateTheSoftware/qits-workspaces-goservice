@@ -12,6 +12,7 @@
       "runState": "RUNNING",
       "admin": false,
       "harness": "CLAUDE",
+      "harnessPinned": false,
       "sessionId": null,
       "entityTitle": "Release request for billing-service is stuck",
       "entityStatus": "IMPLEMENTING",

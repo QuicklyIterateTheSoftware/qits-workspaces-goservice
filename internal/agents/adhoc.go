@@ -446,9 +446,15 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 		r.Workspace = itoa(r.Caller.workspace)
 	}
 	fresh := trimSpace(r.Workspace) == ""
+	claimedStandby := false
 	if fresh {
 		if nodes {
-			w, err = s.Lifecycle.CreateAdhocSlotOnNodes(ctx, repository.Key(), r.Caller.Leader)
+			if !r.Admin {
+				w, claimedStandby, err = s.Lifecycle.ClaimStandbyForAdhoc(ctx, repository.Key(), r.Caller.Leader)
+			}
+			if err == nil && !claimedStandby {
+				w, err = s.Lifecycle.CreateAdhocSlotOnNodes(ctx, repository.Key(), r.Caller.Leader)
+			}
 		} else {
 			w, err = s.Lifecycle.CreateAdhocSlot(ctx, repository.Key(), r.Caller.Leader, r.Admin)
 		}
@@ -482,9 +488,11 @@ func (s *Service) CreateAdhoc(ctx context.Context, r AdhocRequest) (AdhocAgent, 
 	if err := s.roomForAnother(ctx, r.Caller, w); err != nil {
 		return AdhocAgent{}, err
 	}
-	if w, err = s.Lifecycle.StartAdhoc(ctx, w.ID); err != nil {
-		undo()
-		return AdhocAgent{}, err
+	if !claimedStandby {
+		if w, err = s.Lifecycle.StartAdhoc(ctx, w.ID); err != nil {
+			undo()
+			return AdhocAgent{}, err
+		}
 	}
 	now := s.now()
 	repoProject, repoName := repository.Names()
@@ -884,7 +892,7 @@ func (s *Service) sweepAdhoc(ctx context.Context) {
 		return
 	}
 	for _, w := range slots {
-		if !w.Adhoc {
+		if !w.Adhoc || w.Standby {
 			continue
 		}
 		live, err := s.q.ListLiveAgentsByWorkspace(ctx, w.ID)

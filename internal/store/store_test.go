@@ -159,7 +159,7 @@ func TestV0068DropsWorkspaceLeaseSchema(t *testing.T) {
 	var beforeTuple string
 	must(t, "tuple before", pool.QueryRow(ctx, `select xmin || ctid::text || pg_relation_filenode('workspace') from workspace where id = $1`, wsID).Scan(&beforeTuple))
 
-	if n, err := db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{}); err != nil || n != 1 {
+	if n, err := db.Migrate(ctx, pool, migrationsUntil(t, "V0069"), db.MigrateOptions{}); err != nil || n != 1 {
 		t.Fatalf("migrate V0068 applied %d: %v", n, err)
 	}
 
@@ -168,6 +168,9 @@ func TestV0068DropsWorkspaceLeaseSchema(t *testing.T) {
 	if beforeTuple != afterTuple {
 		t.Fatalf("workspace row rewritten: before %s, after %s", beforeTuple, afterTuple)
 	}
+
+	_, err = db.Migrate(ctx, pool, migrations.FS, db.MigrateOptions{})
+	must(t, "migrate remaining", err)
 
 	got, err := store.New(pool).GetWorkspace(ctx, wsID)
 	must(t, "get workspace", err)

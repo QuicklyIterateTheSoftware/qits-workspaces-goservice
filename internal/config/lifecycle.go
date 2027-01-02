@@ -131,6 +131,15 @@ type Lifecycle struct {
 	// DirectorySweep is how often ended directories are renamed, and deleted once a week old
 	// (QITS_WORKSPACES_DIRECTORY_SWEEP_INTERVAL, 10m).
 	DirectorySweep time.Duration
+	// StandbyEnabled maintains one warm standby empty workspace on a healthy placement node so
+	// new node-hosted ad-hoc agents and workers can start immediately (QITS_WORKSPACES_STANDBY_ENABLED, default true, qits-6193).
+	StandbyEnabled bool
+	// StandbyContainerMemoryMb is the idle memory limit in MiB for the warm standby container
+	// (QITS_WORKSPACES_STANDBY_CONTAINER_MEMORY_MB, default 1024, range 256..1048576 and <= ContainerMemoryMb).
+	StandbyContainerMemoryMb int
+	// StandbyReconcile is how often the warm standby pool is reconciled
+	// (QITS_WORKSPACES_STANDBY_RECONCILE_INTERVAL, default 30s).
+	StandbyReconcile time.Duration
 }
 
 // goPrefixRule is a prefix QITS_GO_MODULE_PREFIX takes, the rule of
@@ -200,6 +209,16 @@ func loadLifecycle() (Lifecycle, error) {
 		return l, fmt.Errorf("QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_FLOOR_MB (%d) exceeds QITS_WORKSPACES_WORKER_CONTAINER_MEMORY_MB (%d)",
 			l.WorkerContainerMemoryFloorMb, l.WorkerContainerMemoryMb)
 	}
+	if l.StandbyContainerMemoryMb, err = strconv.Atoi(get("QITS_WORKSPACES_STANDBY_CONTAINER_MEMORY_MB", "1024")); err != nil || l.StandbyContainerMemoryMb < 256 || l.StandbyContainerMemoryMb > 1048576 {
+		return l, fmt.Errorf("QITS_WORKSPACES_STANDBY_CONTAINER_MEMORY_MB: not a number of MiB from 256 to 1048576")
+	}
+	if l.StandbyContainerMemoryMb > l.ContainerMemoryMb {
+		return l, fmt.Errorf("QITS_WORKSPACES_STANDBY_CONTAINER_MEMORY_MB (%d) exceeds QITS_WORKSPACES_CONTAINER_MEMORY_MB (%d)",
+			l.StandbyContainerMemoryMb, l.ContainerMemoryMb)
+	}
+	if l.StandbyEnabled, err = onOff("QITS_WORKSPACES_STANDBY_ENABLED", "true"); err != nil {
+		return l, err
+	}
 	if !hostLabel(l.DaemonHost) {
 		return l, fmt.Errorf("QITS_WORKSPACES_DAEMON_HOST: %q is not a host name label", l.DaemonHost)
 	}
@@ -242,6 +261,7 @@ func loadLifecycle() (Lifecycle, error) {
 		{&l.PrepareTimeout, "QITS_WORKSPACES_PREPARE_TIMEOUT", 2 * time.Minute},
 		{&l.FillTimeout, "QITS_WORKSPACES_FILL_TIMEOUT", 8 * time.Minute},
 		{&l.DirectorySweep, "QITS_WORKSPACES_DIRECTORY_SWEEP_INTERVAL", 10 * time.Minute},
+		{&l.StandbyReconcile, "QITS_WORKSPACES_STANDBY_RECONCILE_INTERVAL", 30 * time.Second},
 		{&l.LoginIssuesConfirm, "QITS_WORKSPACES_LOGIN_ISSUES_CONFIRM", 10 * time.Minute},
 		{&l.LoginIssuesExpiryWarning, "QITS_WORKSPACES_LOGIN_ISSUES_EXPIRY_WARNING", 72 * time.Hour},
 	} {

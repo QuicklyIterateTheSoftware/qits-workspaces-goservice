@@ -250,7 +250,7 @@ func (s *Service) noteOfPassed(ctx context.Context, now time.Time) (waiting map[
 	}
 	waiting = map[int64]store.Workspace{}
 	for _, w := range slots {
-		if !waitsToStart(w) || w.ProjectAgents {
+		if !waitsToStart(w) || w.ProjectAgents || w.Standby {
 			continue
 		}
 		waiting[w.ID] = w

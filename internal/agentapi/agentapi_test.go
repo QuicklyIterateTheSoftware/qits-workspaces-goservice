@@ -354,6 +354,9 @@ func (f *fakeLife) CreateAdhocSlot(ctx context.Context, repositoryID, leader str
 func (f *fakeLife) CreateAdhocSlotOnNodes(ctx context.Context, repositoryID, leader string) (store.Workspace, error) {
 	return f.q.InsertNodeAdhocSlot(ctx, store.InsertNodeAdhocSlotParams{RepositoryID: repositoryID, Leader: leader})
 }
+func (f *fakeLife) ClaimStandbyForAdhoc(context.Context, string, string) (store.Workspace, bool, error) {
+	return store.Workspace{}, false, nil
+}
 func (f *fakeLife) StopAdhoc(ctx context.Context, id int64, _ string) error {
 	return f.end(ctx, id, apigen.WorkspaceStatusActive.String())
 }

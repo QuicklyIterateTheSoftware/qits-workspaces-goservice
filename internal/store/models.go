@@ -251,6 +251,7 @@ type AgentWorktree struct {
 	Effort                   *string
 	NextModel                *string
 	NextEffort               *string
+	HarnessPinned            bool
 }
 
 type BranchDeliveryNotice struct {
@@ -501,6 +502,7 @@ type Workspace struct {
 	ContainerMemoryWaits     *string
 	LastOomAt                *time.Time
 	LastOomMemoryMb          *int32
+	Standby                  bool
 }
 
 type WorkspaceDirectory struct {

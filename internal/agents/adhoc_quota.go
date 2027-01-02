@@ -93,6 +93,9 @@ func (s *Service) sweepAdhocQuota(ctx context.Context) {
 }
 
 func (s *Service) sweepAdhocQuotaAgent(ctx context.Context, a store.AgentWorktree, quotas []store.ProviderQuota, now time.Time) error {
+	if a.HarnessPinned {
+		return nil
+	}
 	if a.RunState != apigen.AgentRunStateRunning.String() || a.WorkspaceID == nil ||
 		a.PendingText != nil || a.SaidID != nil || waitsForQuota(a) || removalGoesOn(a) {
 		return nil

@@ -39,7 +39,7 @@ func laterColumns(t *testing.T, pool *db.Pool) {
 	t.Helper()
 	for _, file := range []string{"V0046__provider_quota.sql", "V0048__adhoc_removal.sql", "V0049__adhoc_number.sql", "V0053__adhoc_started_by.sql",
 		"V0054__token_renewal.sql", "V0055__next_harness.sql", "V0056__adhoc_removal_asked.sql", "V0057__worker_memory.sql", "V0061__agent_turn_open.sql",
-		"V0067__agent_model_effort.sql"} {
+		"V0067__agent_model_effort.sql", "V0069__workspace_standby.sql", "V0070__agent_harness_pinned.sql"} {
 		raw, err := fs.ReadFile(migrations.FS, file)
 		must(t, "read", err)
 		_, err = pool.Exec(context.Background(), string(raw))

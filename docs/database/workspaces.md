@@ -177,6 +177,7 @@ erDiagram
     text epic_id
     text git_refs
     varchar harness "not null, length 16"
+    boolean harness_pinned "not null"
     text kind "not null"
     timestamptz last_activity_at
     text model
@@ -494,6 +495,7 @@ erDiagram
     text result
     varchar runtime_error "length 2000"
     varchar runtime_status "not null, length 32"
+    boolean standby "not null"
     boolean standing "not null"
     varchar status "not null, length 255"
     varchar workspace_id "not null, length 255"

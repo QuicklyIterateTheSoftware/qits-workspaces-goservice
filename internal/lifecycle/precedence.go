@@ -116,7 +116,7 @@ func (m *measured) readFirst(ctx context.Context, s *Service, row *store.Workspa
 	if err != nil {
 		return err
 	}
-	slots = slices.DeleteFunc(slots, func(w store.Workspace) bool { return !waitsToStart(w) || w.ProjectAgents })
+	slots = slices.DeleteFunc(slots, func(w store.Workspace) bool { return !waitsToStart(w) || w.ProjectAgents || w.Standby })
 	slices.SortStableFunc(slots, longestWaiting)
 	taken := map[string]bool{}
 	for _, w := range slots {

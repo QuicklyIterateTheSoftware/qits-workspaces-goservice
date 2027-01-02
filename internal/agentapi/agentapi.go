@@ -289,6 +289,26 @@ func (a API) discardAgent(ctx context.Context, call apigen.DiscardAgentCall) (no
 	return apigen.DiscardAgent200(v), err
 }
 
+func (a API) setAgentHarnessPin(ctx context.Context, call apigen.SetAgentHarnessPinCall) (none apigen.SetAgentHarnessPinAnswer, _ error) {
+	id, err := a.boundAgent(ctx, call.ID())
+	if err != nil {
+		return none, err
+	}
+	b, err := calls.Body(bodies, call.Body)
+	if err != nil {
+		return none, err
+	}
+	pinned, err := calls.Member[bool](bodies, b.Pinned, "SetAgentHarnessPinRequest", "pinned")
+	if err != nil {
+		return none, err
+	}
+	if pinned == nil {
+		return none, badRequest("pinned must not be null")
+	}
+	v, err := a.Service.SetHarnessPinned(ctx, id, *pinned, auth.ClaimsFrom(ctx), principal(ctx))
+	return apigen.SetAgentHarnessPin200(v), err
+}
+
 func (a API) promptAgent(ctx context.Context, call apigen.PromptAgentCall) (none apigen.PromptAgentAnswer, _ error) {
 	id, err := a.boundAgent(ctx, call.ID())
 	if err != nil {
