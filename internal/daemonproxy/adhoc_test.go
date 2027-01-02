@@ -145,3 +145,42 @@ func TestNoCookieReachesOrLeavesAPersonsMachine(t *testing.T) {
 		}
 	}
 }
+
+// A node-placed ad-hoc workspace (home="nodes", daemon_api_token IS NULL) opens container and
+// agent audio proxies for its leader's browser session using the service's daemon API token
+// while refusing other people (qits-6194).
+func TestANodePlacedAdhocAgentOpensAudioAndContainerForItsLeader(t *testing.T) {
+	f := start(t)
+	w, err := store.New(f.env.Deps.DB).InsertNodeAdhocSlot(context.Background(), store.InsertNodeAdhocSlotParams{RepositoryID: "repo-1", Leader: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(`update workspace set commissioned_token_id = 'token', commissioned_token_subject = $2 where id = $1`,
+		w.ID, "tok-workspace-node")
+	f.subjects[w.ID] = "tok-workspace-node"
+	f.connect(w.ID)
+	agent := f.adhocAgent(w.ID, "cyan-panda", "tok-agent-panda")
+	browserAlice := f.env.Idp.MintWith(t, map[string]any{"sub": "alice", "credential_type": "session"}, "qits:admin")
+	browserBob := f.env.Idp.MintWith(t, map[string]any{"sub": "bob", "credential_type": "session"}, "qits:admin")
+
+	container := fmt.Sprintf("/workspaces/container/%d/detection", w.ID)
+	if a := f.do("GET", container, browserAlice, ""); a.status != 200 || a.echo["auth"] != "Bearer qits-workspace-daemon" {
+		t.Fatalf("leader container: %d %s", a.status, a.body)
+	}
+	if a := f.do("GET", container, browserBob, ""); a.status != 403 {
+		t.Fatalf("other user container: %d %s", a.status, a.body)
+	}
+
+	audioPath := fmt.Sprintf("/workspaces/agent/%s/audio", agent)
+	wantAudioURI := fmt.Sprintf("/workspaces/container/%d/audio/agent-worktrees/%s", w.ID, agent)
+	conn, status, body := f.dial(audioPath, browserAlice)
+	if conn == nil {
+		t.Fatalf("leader audio: %d %s", status, body)
+	}
+	if got := read(t, conn); got != wantAudioURI {
+		t.Fatalf("leader audio: daemon saw %s, want %s", got, wantAudioURI)
+	}
+	if _, status, _ := f.dial(audioPath, browserBob); status != 403 {
+		t.Fatalf("other user audio: %d, want 403", status)
+	}
+}

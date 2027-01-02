@@ -81,3 +81,52 @@ func TestAnAdhocDialBackNeedsItsToken(t *testing.T) {
 		}
 	}
 }
+
+// A node-placed ad-hoc workspace (home="nodes", qits-6151) runs on a cluster node with the
+// service's daemon API token rather than a per-workspace daemon_api_token, and still binds
+// dial-back to its commissioned workspace token (qits-6194).
+func TestANodePlacedAdhocDaemonUsesTheServicesSecret(t *testing.T) {
+	env := testkit.Start(t)
+	ctx := context.Background()
+	w, err := store.New(env.Deps.DB).InsertNodeAdhocSlot(ctx, store.InsertNodeAdhocSlotParams{RepositoryID: "repo-1", Leader: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.Deps.DB.Exec(ctx,
+		"update workspace set commissioned_token_id = 't', commissioned_token_subject = 'tok-workspace-node' where id = $1", w.ID); err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	d := daemon(env, w.ID, env.Idp.MintSubject(t, "tok-workspace-node", "qits:agent"))
+	d.DialBackBearer = env.Idp.MintSubject(t, "tok-workspace-node", "qits:agent")
+	d.API = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte("{}"))
+	})
+	d.Connect(t)
+	d.Next(t)
+	if _, err := env.Deps.Daemons.Client.Do(ctx, w.ID, daemonhost.Request{Method: "GET", Path: "x"}); err != nil {
+		t.Fatalf("node-placed ad-hoc call failed: %v", err)
+	}
+	if len(seen) != 1 || seen[0] != "Bearer "+env.Deps.Config.DaemonAPIToken {
+		t.Fatalf("the daemon saw %q, want service token", seen)
+	}
+	d.Close()
+	eventually(t, "disconnected", func() bool { return !env.Deps.Daemons.Registry.Live(w.ID) })
+
+	// Dial-back still requires the workspace's bound token.
+	d2 := daemon(env, w.ID, env.Idp.MintSubject(t, "tok-workspace-node", "qits:agent"))
+	d2.NoDialBack = true
+	d2.Connect(t)
+	d2.Next(t)
+	for bearer, want := range map[string]int{
+		"": 404,
+		env.Idp.MintSubject(t, "tok-workspace-other", "qits:agent"): 404,
+		env.Idp.MintSubject(t, "tok-workspace-node", "qits:agent"):  101,
+	} {
+		path, _ := openStream(t, env, w.ID, d2)
+		if got := dialStream(t, env, path, bearer); got != want {
+			t.Errorf("dial-back %d, want %d", got, want)
+		}
+	}
+}
