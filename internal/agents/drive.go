@@ -154,11 +154,17 @@ func (s *Service) noteFacts(id uuid.UUID) {
 // into the same line, and the harness takes both as one command. The times are in memory only: after
 // a restart of this service the agent is attached to again, which counts as new facts.
 func (s *Service) unsettledFor(a store.AgentWorktree, now time.Time) time.Duration {
+	if s.Settings.SettleBeforeTurn <= 0 {
+		return 0
+	}
 	last := s.activity.idleAt(a)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if at := s.factsAt[a.ID]; at.After(last) {
 		last = at
+	}
+	if last.IsZero() {
+		return 0
 	}
 	return last.Add(s.Settings.SettleBeforeTurn).Sub(now)
 }

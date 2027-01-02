@@ -85,3 +85,25 @@ func TestATurnWaitsUntilTheDaemonCannotTypeARename(t *testing.T) {
 		})
 	}
 }
+
+// With SettleBeforeTurn == 0, a turn goes out immediately even when the service clock precedes the
+// agent's recorded idleAt (for example, after a clock skew or truncated test clock).
+func TestZeroSettleDeliversImmediatelyWhenClockPrecedesIdleAt(t *testing.T) {
+	e := newEnv(t, func(a *config.Agents) { a.SettleBeforeTurn = 0 })
+	id, slot := e.placed("w-settle-zero", "go")
+	e.frame(slot, id, apigen.AgentActivityStateIdle.String(), "Stop", ptr(true))
+
+	idleAt := time.Now().UTC().Add(time.Second)
+	e.svc.IdleSince(e.row(id), idleAt)
+	now := idleAt.Add(-2 * time.Millisecond)
+	e.svc.SetClock(func() time.Time { return now })
+
+	if d, err := e.svc.DeliverToWork(context.Background(), "w-settle-zero", "more", false); err != nil || !d.Delivered {
+		t.Fatalf("%+v %v", d, err)
+	}
+	e.pass()
+
+	if turns := e.daemon.turns(); !slices.Equal(turns, []string{"<q.n>more</q.n>"}) || e.row(id).PendingText != nil {
+		t.Fatalf("turns %v, still waiting %v", turns, e.row(id).PendingText)
+	}
+}

@@ -532,8 +532,11 @@ func TestAdhocTransitionWaitsForTranscriptToSettleBeforeCapturingHandover(t *tes
 	r := newResolving(t)
 	r.check.Store(resolvedCheck)
 
-	now := time.Now().UTC().Truncate(time.Second)
-	r.svc.SetClock(func() time.Time { return now })
+	now := time.Now().UTC().Add(time.Second).Truncate(time.Second)
+	setClock := func(at time.Time) {
+		r.svc.SetClock(func() time.Time { return at })
+	}
+	setClock(now)
 	r.svc.HandoverSettle = 5 * time.Second
 
 	ts, err := transcripthost.NewStore(t.TempDir())
@@ -559,6 +562,9 @@ func TestAdhocTransitionWaitsForTranscriptToSettleBeforeCapturingHandover(t *tes
 		t.Fatal(err)
 	}
 	r.pass()
+	if turns := r.daemon.turns(); len(turns) != 1 || r.row(r.a.AgentID).PendingText != nil {
+		t.Fatalf("after first pass: turns=%d PendingText=%v, want handover prompt delivered", len(turns), r.row(r.a.AgentID).PendingText)
+	}
 	r.works()
 	r.ends()
 
@@ -571,6 +577,7 @@ func TestAdhocTransitionWaitsForTranscriptToSettleBeforeCapturingHandover(t *tes
 
 	// At t=4s, TranscriptShipper flushes the final structured handover chunk!
 	now = now.Add(4 * time.Second)
+	setClock(now)
 	const finalHandover = "## Handover\n1. Task: qits-6034\n2. Branch: external/fox-done"
 	finalLine := `{"type":"assistant","timestamp":"2026-12-30T18:06:03Z","message":{"content":[{"type":"text","text":"` +
 		strings.ReplaceAll(finalHandover, "\n", `\n`) + `"}]}}` + "\n"
@@ -585,6 +592,7 @@ func TestAdhocTransitionWaitsForTranscriptToSettleBeforeCapturingHandover(t *tes
 
 	// At t=6s (past both minWait=5s and quietWait=1.5s after last chunk), capture completes!
 	now = now.Add(2 * time.Second)
+	setClock(now)
 	r.pass()
 
 	oldView, err := r.svc.Get(context.Background(), oldID)
