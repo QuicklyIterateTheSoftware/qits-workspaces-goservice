@@ -5484,7 +5484,25 @@
             ],
             "numbers": [],
             "listFilteredTo": null
-          }
+          },
+          "publishes": [
+            "AgentImagePitched"
+          ],
+          "events": [
+            {
+              "name": "AgentImagePitched",
+              "file": "a-workspace-slot-whose-daemon-holds-an-agent-image/createAgentImagePitch.AgentImagePitched.json",
+              "frozen": {
+                "ids": [
+                  "$.agentId"
+                ],
+                "instants": [],
+                "strings": [
+                  "$.imageId"
+                ]
+              }
+            }
+          ]
         }
       ]
     },

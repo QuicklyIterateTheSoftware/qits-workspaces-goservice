@@ -3,10 +3,15 @@ package daemonproxy_test
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"testing"
+
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproxy"
 )
 
 // Exactly those who may open the agent's terminal may paste an image into it.
@@ -736,4 +741,182 @@ func TestImageHtmlAndPitchBodySizeCaps(t *testing.T) {
 	if got := sendStream("POST", "images/"+sampleID+"/pitches", 1024, true); got != 200 {
 		t.Errorf("POST pitches within cap: %d, want 200", got)
 	}
+}
+
+// POST /workspaces/agent/{agentId}/images/{imageId}/pitches publishes AgentImagePitched on
+// 201 Created with only {agentId, imageId, version, hasHtml}, emits nothing on non-201 responses,
+// and never lets a publish failure or unexpected response body break the 201 response.
+func TestPitchCreationPublishesAgentImagePitched(t *testing.T) {
+	const sampleID = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b.png"
+
+	t.Run("201 emits exact minimal payload for HTML and PNG-only pitches", func(t *testing.T) {
+		f := start(t)
+		ws := f.slot("")
+		var daemonBody string
+		f.connectWith(ws, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, daemonBody)
+		}))
+		agent := f.agent(ws, "RUNNING", "c-1", "")
+		path := fmt.Sprintf("/workspaces/agent/%s/images/%s/pitches", agent, sampleID)
+
+		for _, tc := range []struct {
+			name        string
+			respBody    string
+			wantVersion int
+			wantHasHTML bool
+		}{
+			{
+				name:        "html pitch",
+				respBody:    `{"version":1,"note":"private note","hasHtml":true,"width":320,"height":180,"imageSize":67,"htmlBytes":19,"createdAt":"2027-01-02T10:00:00Z","imagePath":"/var/tmp/secret/v1.png","htmlPath":"/var/tmp/secret/v1.html"}`,
+				wantVersion: 1,
+				wantHasHTML: true,
+			},
+			{
+				name:        "png-only pitch",
+				respBody:    `{"version":2,"note":"another private note","hasHtml":false,"width":640,"height":480,"imageSize":128,"createdAt":"2027-01-02T10:01:00Z","imagePath":"/var/tmp/secret/v2.png"}`,
+				wantVersion: 2,
+				wantHasHTML: false,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f.env.Bus.Take()
+				daemonBody = tc.respBody
+				a := f.do("POST", path, f.system(), `{"html":"<div>v</div>"}`)
+				if a.status != http.StatusCreated || a.body != tc.respBody {
+					t.Fatalf("status=%d body=%q, want 201 %q", a.status, a.body, tc.respBody)
+				}
+				if got := a.header.Get("Content-Type"); got != "application/json" {
+					t.Errorf("Content-Type=%q, want application/json", got)
+				}
+				events := f.env.Bus.Take()
+				if len(events) != 1 {
+					t.Fatalf("published %d events (%+v), want 1", len(events), events)
+				}
+				ev := events[0]
+				if ev.Name != daemonproxy.EventAgentImagePitched {
+					t.Fatalf("event name=%q, want %q", ev.Name, daemonproxy.EventAgentImagePitched)
+				}
+				raw, err := json.Marshal(ev.Payload)
+				if err != nil {
+					t.Fatalf("marshal payload: %v", err)
+				}
+				var got map[string]any
+				if err := json.Unmarshal(raw, &got); err != nil {
+					t.Fatalf("unmarshal payload: %v", err)
+				}
+				want := map[string]any{
+					"agentId": agent.String(),
+					"imageId": sampleID,
+					"version": float64(tc.wantVersion),
+					"hasHtml": tc.wantHasHTML,
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("payload=%s, want exact %v", raw, want)
+				}
+			})
+		}
+	})
+
+	t.Run("non-201 responses emit no event", func(t *testing.T) {
+		f := start(t)
+		ws := f.slot("")
+		var status int
+		var respBody string
+		f.connectWith(ws, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, respBody)
+		}))
+		agent := f.agent(ws, "RUNNING", "c-1", "")
+		path := fmt.Sprintf("/workspaces/agent/%s/images/%s/pitches", agent, sampleID)
+
+		for _, tc := range []struct {
+			status int
+			body   string
+		}{
+			{http.StatusOK, `{"version":1,"hasHtml":true}`},
+			{http.StatusBadRequest, `{"message":"invalid html"}`},
+			{http.StatusNotFound, `{"message":"no such image"}`},
+			{http.StatusConflict, `{"message":"This image already has 50 pitches"}`},
+			{http.StatusInternalServerError, `{"message":"internal error"}`},
+		} {
+			f.env.Bus.Take()
+			status, respBody = tc.status, tc.body
+			a := f.do("POST", path, f.system(), `{"html":"<div>v</div>"}`)
+			if a.status != tc.status || a.body != tc.body {
+				t.Errorf("status %d: got %d %q", tc.status, a.status, a.body)
+			}
+			if events := f.env.Bus.Take(); len(events) != 0 {
+				t.Errorf("status %d emitted %d events (%+v), want 0", tc.status, len(events), events)
+			}
+		}
+	})
+
+	t.Run("other image routes emit no AgentImagePitched event", func(t *testing.T) {
+		f := start(t)
+		ws := f.slot("")
+		f.connectWith(ws, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodPost {
+				w.WriteHeader(http.StatusCreated)
+				_, _ = io.WriteString(w, `{"id":"`+sampleID+`","version":1,"hasHtml":true}`)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, `{"ok":true}`)
+		}))
+		agent := f.agent(ws, "RUNNING", "c-1", "")
+		f.env.Bus.Take()
+		_ = f.do("POST", fmt.Sprintf("/workspaces/agent/%s/images", agent), f.system(), "png")
+		_ = f.do("PUT", fmt.Sprintf("/workspaces/agent/%s/images/%s/html", agent, sampleID), f.system(), `{"html":"<div>orig</div>"}`)
+		_ = f.do("GET", fmt.Sprintf("/workspaces/agent/%s/images/%s/pitches/1/html", agent, sampleID), f.system(), "")
+		if events := f.env.Bus.Take(); len(events) != 0 {
+			t.Errorf("non-pitch routes emitted %+v, want 0", events)
+		}
+	})
+
+	t.Run("publish failure does not break 201 response", func(t *testing.T) {
+		f := start(t)
+		ws := f.slot("")
+		const respBody = `{"version":3,"hasHtml":true,"imageSize":67,"createdAt":"2027-01-02T10:02:00Z","imagePath":"/v3.png"}`
+		f.connectWith(ws, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, respBody)
+		}))
+		agent := f.agent(ws, "RUNNING", "c-1", "")
+		f.env.Bus.Refuse(errors.New("events bus unavailable"))
+		defer f.env.Bus.Refuse(nil)
+
+		a := f.do("POST", fmt.Sprintf("/workspaces/agent/%s/images/%s/pitches", agent, sampleID), f.system(), `{"html":"<div>v3</div>"}`)
+		if a.status != http.StatusCreated || a.body != respBody {
+			t.Fatalf("status=%d body=%q, want 201 %q", a.status, a.body, respBody)
+		}
+		if events := f.env.Bus.Take(); len(events) != 0 {
+			t.Errorf("refused bus recorded %+v, want 0", events)
+		}
+	})
+
+	t.Run("malformed 201 body does not break response and emits no event", func(t *testing.T) {
+		f := start(t)
+		ws := f.slot("")
+		const respBody = `not-json`
+		f.connectWith(ws, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, respBody)
+		}))
+		agent := f.agent(ws, "RUNNING", "c-1", "")
+		f.env.Bus.Take()
+
+		a := f.do("POST", fmt.Sprintf("/workspaces/agent/%s/images/%s/pitches", agent, sampleID), f.system(), `{"html":"<div>v</div>"}`)
+		if a.status != http.StatusCreated || a.body != respBody {
+			t.Fatalf("status=%d body=%q, want 201 %q", a.status, a.body, respBody)
+		}
+		if events := f.env.Bus.Take(); len(events) != 0 {
+			t.Errorf("malformed body emitted %+v, want 0", events)
+		}
+	})
 }

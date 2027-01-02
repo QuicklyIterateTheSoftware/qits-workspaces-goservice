@@ -306,6 +306,12 @@ func (p *Proxies) place(w http.ResponseWriter, r *http.Request, agent store.Agen
 	case kindImagePitches:
 		path = base + "agent-worktrees/" + agent.ID.String() + "/" + sub
 		opts.maxBodyBytes = maxImagePitchBodyBytes
+		if parts := strings.Split(strings.TrimPrefix(sub, "images/"), "/"); len(parts) == 2 {
+			opts.onPitchCreated = &pitchEventTarget{
+				agentID: agent.ID.String(),
+				imageID: parts[0],
+			}
+		}
 	case kindImagePitchImage:
 		path = base + "agent-worktrees/" + agent.ID.String() + "/" + sub
 		opts.nosniffAsset = true
