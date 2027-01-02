@@ -103,7 +103,7 @@ func TestAgyHandoverPromptIncludesCancelGoalInstruction(t *testing.T) {
 	r.setAgent(r.a.AgentID, func(a *store.AgentWorktree) { a.Harness = apigen.AgentHarnessAgy.String() })
 
 	// Ad-hoc transition handover prompt on AGY includes cancel-goal instruction.
-	if _, err := r.svc.TransitionAdhoc(context.Background(), agents.AdhocPerson(alice), "fox", ptr(apigen.AgentHarnessClaude.String()), "switching", "alice"); err != nil {
+	if _, err := r.svc.TransitionAdhoc(context.Background(), agents.AdhocPerson(alice), nil, "fox", agents.HarnessTransitionTarget(apigen.AgentHarnessClaude.String()), "switching", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	r.pass()

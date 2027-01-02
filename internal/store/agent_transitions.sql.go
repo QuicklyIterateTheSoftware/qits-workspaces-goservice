@@ -86,7 +86,7 @@ func (q *Queries) FailAgentTransition(ctx context.Context, arg FailAgentTransiti
 }
 
 const getAgentTransition = `-- name: GetAgentTransition :one
-select source_agent_id, target_harness, requested_by, reason, automatic, status, prompt, requested_at, heard_at, idle_at, seen_at, claimed_at, handover_text, handover_at, replacement_agent_id, failure_reason, completed_at from agent_transition where source_agent_id = $1
+select source_agent_id, target_harness, requested_by, reason, automatic, status, prompt, requested_at, heard_at, idle_at, seen_at, claimed_at, handover_text, handover_at, replacement_agent_id, failure_reason, completed_at, target_admin, target_id, target_label, target_kind from agent_transition where source_agent_id = $1
 `
 
 func (q *Queries) GetAgentTransition(ctx context.Context, sourceAgentID uuid.UUID) (AgentTransition, error) {
@@ -110,12 +110,16 @@ func (q *Queries) GetAgentTransition(ctx context.Context, sourceAgentID uuid.UUI
 		&i.ReplacementAgentID,
 		&i.FailureReason,
 		&i.CompletedAt,
+		&i.TargetAdmin,
+		&i.TargetID,
+		&i.TargetLabel,
+		&i.TargetKind,
 	)
 	return i, err
 }
 
 const listActiveAgentTransitions = `-- name: ListActiveAgentTransitions :many
-select source_agent_id, target_harness, requested_by, reason, automatic, status, prompt, requested_at, heard_at, idle_at, seen_at, claimed_at, handover_text, handover_at, replacement_agent_id, failure_reason, completed_at from agent_transition
+select source_agent_id, target_harness, requested_by, reason, automatic, status, prompt, requested_at, heard_at, idle_at, seen_at, claimed_at, handover_text, handover_at, replacement_agent_id, failure_reason, completed_at, target_admin, target_id, target_label, target_kind from agent_transition
 where status in ('HANDOVER', 'REPLACING')
 order by requested_at, source_agent_id
 `
@@ -147,6 +151,10 @@ func (q *Queries) ListActiveAgentTransitions(ctx context.Context) ([]AgentTransi
 			&i.ReplacementAgentID,
 			&i.FailureReason,
 			&i.CompletedAt,
+			&i.TargetAdmin,
+			&i.TargetID,
+			&i.TargetLabel,
+			&i.TargetKind,
 		); err != nil {
 			return nil, err
 		}
@@ -159,7 +167,7 @@ func (q *Queries) ListActiveAgentTransitions(ctx context.Context) ([]AgentTransi
 }
 
 const listAgentTransitionsByAgents = `-- name: ListAgentTransitionsByAgents :many
-select source_agent_id, target_harness, requested_by, reason, automatic, status, prompt, requested_at, heard_at, idle_at, seen_at, claimed_at, handover_text, handover_at, replacement_agent_id, failure_reason, completed_at from agent_transition where source_agent_id = any($1::uuid[])
+select source_agent_id, target_harness, requested_by, reason, automatic, status, prompt, requested_at, heard_at, idle_at, seen_at, claimed_at, handover_text, handover_at, replacement_agent_id, failure_reason, completed_at, target_admin, target_id, target_label, target_kind from agent_transition where source_agent_id = any($1::uuid[])
 `
 
 func (q *Queries) ListAgentTransitionsByAgents(ctx context.Context, agentIds []uuid.UUID) ([]AgentTransition, error) {
@@ -189,6 +197,10 @@ func (q *Queries) ListAgentTransitionsByAgents(ctx context.Context, agentIds []u
 			&i.ReplacementAgentID,
 			&i.FailureReason,
 			&i.CompletedAt,
+			&i.TargetAdmin,
+			&i.TargetID,
+			&i.TargetLabel,
+			&i.TargetKind,
 		); err != nil {
 			return nil, err
 		}
@@ -201,7 +213,7 @@ func (q *Queries) ListAgentTransitionsByAgents(ctx context.Context, agentIds []u
 }
 
 const lockAgentTransition = `-- name: LockAgentTransition :one
-select source_agent_id, target_harness, requested_by, reason, automatic, status, prompt, requested_at, heard_at, idle_at, seen_at, claimed_at, handover_text, handover_at, replacement_agent_id, failure_reason, completed_at from agent_transition where source_agent_id = $1 for update
+select source_agent_id, target_harness, requested_by, reason, automatic, status, prompt, requested_at, heard_at, idle_at, seen_at, claimed_at, handover_text, handover_at, replacement_agent_id, failure_reason, completed_at, target_admin, target_id, target_label, target_kind from agent_transition where source_agent_id = $1 for update
 `
 
 func (q *Queries) LockAgentTransition(ctx context.Context, sourceAgentID uuid.UUID) (AgentTransition, error) {
@@ -225,6 +237,10 @@ func (q *Queries) LockAgentTransition(ctx context.Context, sourceAgentID uuid.UU
 		&i.ReplacementAgentID,
 		&i.FailureReason,
 		&i.CompletedAt,
+		&i.TargetAdmin,
+		&i.TargetID,
+		&i.TargetLabel,
+		&i.TargetKind,
 	)
 	return i, err
 }
@@ -307,14 +323,20 @@ func (q *Queries) SetAgentTransitionTurn(ctx context.Context, arg SetAgentTransi
 const upsertAgentTransition = `-- name: UpsertAgentTransition :one
 
 insert into agent_transition (
-  source_agent_id, target_harness, requested_by, reason, automatic, status,
+  source_agent_id, target_harness, target_admin, target_id, target_label, target_kind,
+  requested_by, reason, automatic, status,
   prompt, requested_at, seen_at
 ) values (
-  $1, $2, $3, $4, $5, 'HANDOVER',
-  $6, $7, $8
+  $1, $2, $3, $4, $5, $6,
+  $7, $8, $9, 'HANDOVER',
+  $10, $11, $12
 )
 on conflict (source_agent_id) do update set
   target_harness = excluded.target_harness,
+  target_admin = excluded.target_admin,
+  target_id = excluded.target_id,
+  target_label = excluded.target_label,
+  target_kind = excluded.target_kind,
   requested_by = excluded.requested_by,
   reason = excluded.reason,
   automatic = excluded.automatic,
@@ -331,12 +353,16 @@ on conflict (source_agent_id) do update set
   failure_reason = null,
   completed_at = null
 where agent_transition.status in ('CANCELLED', 'FAILED')
-returning source_agent_id, target_harness, requested_by, reason, automatic, status, prompt, requested_at, heard_at, idle_at, seen_at, claimed_at, handover_text, handover_at, replacement_agent_id, failure_reason, completed_at
+returning source_agent_id, target_harness, requested_by, reason, automatic, status, prompt, requested_at, heard_at, idle_at, seen_at, claimed_at, handover_text, handover_at, replacement_agent_id, failure_reason, completed_at, target_admin, target_id, target_label, target_kind
 `
 
 type UpsertAgentTransitionParams struct {
 	SourceAgentID uuid.UUID
 	TargetHarness *string
+	TargetAdmin   *bool
+	TargetID      *string
+	TargetLabel   *string
+	TargetKind    *string
 	RequestedBy   string
 	Reason        *string
 	Automatic     bool
@@ -351,6 +377,10 @@ func (q *Queries) UpsertAgentTransition(ctx context.Context, arg UpsertAgentTran
 	row := q.db.QueryRow(ctx, upsertAgentTransition,
 		arg.SourceAgentID,
 		arg.TargetHarness,
+		arg.TargetAdmin,
+		arg.TargetID,
+		arg.TargetLabel,
+		arg.TargetKind,
 		arg.RequestedBy,
 		arg.Reason,
 		arg.Automatic,
@@ -377,6 +407,10 @@ func (q *Queries) UpsertAgentTransition(ctx context.Context, arg UpsertAgentTran
 		&i.ReplacementAgentID,
 		&i.FailureReason,
 		&i.CompletedAt,
+		&i.TargetAdmin,
+		&i.TargetID,
+		&i.TargetLabel,
+		&i.TargetKind,
 	)
 	return i, err
 }

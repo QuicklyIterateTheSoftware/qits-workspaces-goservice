@@ -1,0 +1,16 @@
+{
+  "targets": [
+    {
+      "id": "harness:AGY",
+      "label": "Antigravity",
+      "kind": "HARNESS",
+      "description": "Switch coding-agent harness to Antigravity"
+    },
+    {
+      "id": "bearer:ADMIN",
+      "label": "Admin",
+      "kind": "BEARER",
+      "description": "Switch bearer permissions to Admin (qits:admin-agent)"
+    }
+  ]
+}

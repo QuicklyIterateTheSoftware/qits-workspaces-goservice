@@ -3,14 +3,20 @@
 -- name: UpsertAgentTransition :one
 -- Begins a new handover transition for an ad-hoc agent, replacing any earlier CANCELLED or FAILED row.
 insert into agent_transition (
-  source_agent_id, target_harness, requested_by, reason, automatic, status,
+  source_agent_id, target_harness, target_admin, target_id, target_label, target_kind,
+  requested_by, reason, automatic, status,
   prompt, requested_at, seen_at
 ) values (
-  @source_agent_id, @target_harness, @requested_by, @reason, @automatic, 'HANDOVER',
+  @source_agent_id, @target_harness, @target_admin, @target_id, @target_label, @target_kind,
+  @requested_by, @reason, @automatic, 'HANDOVER',
   @prompt, @requested_at, @seen_at
 )
 on conflict (source_agent_id) do update set
   target_harness = excluded.target_harness,
+  target_admin = excluded.target_admin,
+  target_id = excluded.target_id,
+  target_label = excluded.target_label,
+  target_kind = excluded.target_kind,
   requested_by = excluded.requested_by,
   reason = excluded.reason,
   automatic = excluded.automatic,

@@ -3,12 +3,14 @@ package agents
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
@@ -30,22 +32,176 @@ import (
 const (
 	// CodeAdhocSameHarness refuses a transition whose target harness equals the agent's current harness.
 	CodeAdhocSameHarness = "ADHOC_SAME_HARNESS"
+	// CodeAdhocSameBearer refuses a transition whose target bearer equals the agent's current bearer.
+	CodeAdhocSameBearer = "ADHOC_SAME_BEARER"
 	// CodeAdhocCannotTransition refuses a transition when the agent is stopped, waits for quota, or is already closing.
 	CodeAdhocCannotTransition = "ADHOC_CANNOT_TRANSITION"
 )
 
 const (
 	beingTransitionedText = "The agent's transition has already reached replacement; it cannot be cancelled now."
-	transitionCalledOff   = "The harness transition is called off: you stay. Discard nothing more for it, and go on as before."
+	transitionCalledOff   = "The transition is called off: you stay. Discard nothing more for it, and go on as before."
+
+	transitionTargetBearerAdmin  = "bearer:ADMIN"
+	transitionTargetBearerNormal = "bearer:NORMAL"
 )
 
+var canonicalAdhocHarnesses = []apigen.AgentHarness{
+	apigen.AgentHarnessClaude,
+	apigen.AgentHarnessAgy,
+}
+
+// TransitionTargetRequest describes the caller's requested transition target.
+// The zero value requests a handover-only decommission (no replacement agent).
+type TransitionTargetRequest struct {
+	Kind    apigen.TransitionTargetKind
+	Harness string
+	Admin   bool
+}
+
+// IsDecommission reports whether the request asks for handover-only decommission without replacement.
+func (r TransitionTargetRequest) IsDecommission() bool {
+	return r.Kind.IsZero()
+}
+
+// HarnessTransitionTarget builds a TransitionTargetRequest switching to harness.
+func HarnessTransitionTarget(harness string) TransitionTargetRequest {
+	return TransitionTargetRequest{
+		Kind:    apigen.TransitionTargetKindHarness,
+		Harness: harness,
+	}
+}
+
+// BearerTransitionTarget builds a TransitionTargetRequest switching bearer permissions to admin or normal.
+func BearerTransitionTarget(admin bool) TransitionTargetRequest {
+	return TransitionTargetRequest{
+		Kind:  apigen.TransitionTargetKindBearer,
+		Admin: admin,
+	}
+}
+
+// ParseTransitionTarget parses an opaque target id from GET .../transition/targets.
+func ParseTransitionTarget(raw string) (TransitionTargetRequest, error) {
+	raw = strings.TrimSpace(raw)
+	if h, ok := strings.CutPrefix(raw, "harness:"); ok {
+		parsed, err := apigen.ParseAgentHarness(h)
+		if err != nil {
+			return TransitionTargetRequest{}, errors.New("Unknown transition target: " + cut(raw, 40))
+		}
+		return HarnessTransitionTarget(parsed.String()), nil
+	}
+	switch raw {
+	case transitionTargetBearerAdmin:
+		return BearerTransitionTarget(true), nil
+	case transitionTargetBearerNormal:
+		return BearerTransitionTarget(false), nil
+	default:
+		return TransitionTargetRequest{}, errors.New("Unknown transition target: " + cut(raw, 40))
+	}
+}
+
+func harnessTargetID(harness string) string {
+	return "harness:" + harness
+}
+
+func harnessTargetLabel(harness string) string {
+	switch harness {
+	case apigen.AgentHarnessClaude.String():
+		return "Claude Code"
+	case apigen.AgentHarnessAgy.String():
+		return "Antigravity"
+	default:
+		return harness
+	}
+}
+
+func harnessTargetDescription(harness string) string {
+	return "Switch coding-agent harness to " + harnessTargetLabel(harness)
+}
+
+func bearerTargetID(admin bool) string {
+	if admin {
+		return transitionTargetBearerAdmin
+	}
+	return transitionTargetBearerNormal
+}
+
+func bearerTargetLabel(admin bool) string {
+	if admin {
+		return "Admin"
+	}
+	return "Normal"
+}
+
+func bearerTargetDescription(admin bool) string {
+	if admin {
+		return "Switch bearer permissions to Admin (qits:admin-agent)"
+	}
+	return "Switch bearer permissions to Normal (qits:agent)"
+}
+
+type resolvedTransitionTarget struct {
+	TargetHarness *string
+	TargetAdmin   *bool
+	TargetID      *string
+	TargetLabel   *string
+	TargetKind    *string
+}
+
+func resolvedHarnessTarget(harness string, admin bool) resolvedTransitionTarget {
+	return resolvedTransitionTarget{
+		TargetHarness: ptr(harness),
+		TargetAdmin:   ptr(admin),
+		TargetID:      ptr(harnessTargetID(harness)),
+		TargetLabel:   ptr(harnessTargetLabel(harness)),
+		TargetKind:    ptr(apigen.TransitionTargetKindHarness.String()),
+	}
+}
+
+func resolvedBearerTarget(currentHarness string, targetAdmin bool) resolvedTransitionTarget {
+	return resolvedTransitionTarget{
+		TargetHarness: ptr(currentHarness),
+		TargetAdmin:   ptr(targetAdmin),
+		TargetID:      ptr(bearerTargetID(targetAdmin)),
+		TargetLabel:   ptr(bearerTargetLabel(targetAdmin)),
+		TargetKind:    ptr(apigen.TransitionTargetKindBearer.String()),
+	}
+}
+
+func harnessAvailableOnDaemon(caps []apigen.HarnessCapabilities, harness string) bool {
+	if len(caps) == 0 {
+		return true
+	}
+	for _, c := range caps {
+		if c.Harness.String() == harness {
+			return c.Authenticated && !c.ProbeFailed
+		}
+	}
+	return false
+}
+
 // adhocHandoverPrompt instructs the ad-hoc agent to push/clean its worktrees and emit a structured handover.
-func adhocHandoverPrompt(branch string, targetHarness *string, harness, reason string) string {
+func adhocHandoverPrompt(branch string, targetHarness *string, targetAdmin *bool, currentHarness string, currentAdmin bool, reason string) string {
 	var b strings.Builder
 	if targetHarness != nil && *targetHarness != "" {
-		b.WriteString("You are transitioning to a new agent on ")
-		b.WriteString(*targetHarness)
-		b.WriteString(" in this same workspace.")
+		switch {
+		case *targetHarness != currentHarness:
+			b.WriteString("You are transitioning to a new agent on ")
+			b.WriteString(*targetHarness)
+			b.WriteString(" in this same workspace.")
+		case targetAdmin != nil && *targetAdmin != currentAdmin:
+			if *targetAdmin {
+				b.WriteString("You are transitioning to a new Admin agent (qits:admin-agent) on ")
+			} else {
+				b.WriteString("You are transitioning to a new Normal agent (qits:agent) on ")
+			}
+			b.WriteString(*targetHarness)
+			b.WriteString(" in this same workspace.")
+		default:
+			b.WriteString("You are transitioning to a new agent on ")
+			b.WriteString(*targetHarness)
+			b.WriteString(" in this same workspace.")
+		}
 	} else {
 		b.WriteString("You are being handed over and decommissioned (no replacement harness is available right now).")
 	}
@@ -62,15 +218,23 @@ func adhocHandoverPrompt(branch string, targetHarness *string, harness, reason s
 	} else {
 		b.WriteString(" Your final response will be preserved for your leader.")
 	}
-	if harness == apigen.AgentHarnessAgy.String() {
+	if currentHarness == apigen.AgentHarnessAgy.String() {
 		b.WriteString(agyCancelGoalHint)
 	}
 	return b.String()
 }
 
 // adhocReplacementHandover builds the PendingText seeded into a replacement ad-hoc agent.
-func adhocReplacementHandover(oldName string, oldID uuid.UUID, oldHarness, oldSessionID, handover string) string {
-	header := "You are replacing ad-hoc agent " + oldName + " (" + oldHarness + ", id " + oldID.String() + ") in this workspace."
+func adhocReplacementHandover(oldName string, oldID uuid.UUID, oldHarness string, oldAdmin, targetAdmin bool, oldSessionID, handover string) string {
+	bearerNote := ""
+	if oldAdmin != targetAdmin {
+		if targetAdmin {
+			bearerNote = ", bearer change: Normal -> Admin"
+		} else {
+			bearerNote = ", bearer change: Admin -> Normal"
+		}
+	}
+	header := "You are replacing ad-hoc agent " + oldName + " (" + oldHarness + ", id " + oldID.String() + bearerNote + ") in this workspace."
 	transcriptHint := ""
 	if oldSessionID != "" {
 		transcriptHint = " If you need more context, read its full transcript with `qits agents transcript " + oldID.String() + " " + oldSessionID + "`."
@@ -103,6 +267,24 @@ func transitionView(tr *store.AgentTransition) *apigen.AgentTransition {
 	if tr.TargetHarness != nil {
 		v.TargetHarness = enum.Of(apigen.ParseAgentHarness, *tr.TargetHarness)
 	}
+	if tr.TargetID != nil && *tr.TargetID != "" {
+		v.TargetID = *tr.TargetID
+	} else if tr.TargetHarness != nil && *tr.TargetHarness != "" {
+		v.TargetID = harnessTargetID(*tr.TargetHarness)
+	}
+	if tr.TargetLabel != nil && *tr.TargetLabel != "" {
+		v.TargetLabel = *tr.TargetLabel
+	} else if tr.TargetHarness != nil && *tr.TargetHarness != "" {
+		v.TargetLabel = harnessTargetLabel(*tr.TargetHarness)
+	}
+	if tr.TargetKind != nil && *tr.TargetKind != "" {
+		v.TargetKind = enum.Of(apigen.ParseTransitionTargetKind, *tr.TargetKind)
+	} else if tr.TargetHarness != nil && *tr.TargetHarness != "" {
+		v.TargetKind = apigen.TransitionTargetKindHarness
+	}
+	if tr.TargetAdmin != nil {
+		v.TargetAdmin = ptr(*tr.TargetAdmin)
+	}
 	if tr.ReplacementAgentID != nil {
 		v.ReplacementAgentID = tr.ReplacementAgentID.String()
 	}
@@ -131,9 +313,84 @@ func claimedForTransitionTx(ctx context.Context, q *store.Queries, id uuid.UUID)
 	return tr.Status == apigen.AgentTransitionStatusReplacing.String() || tr.ClaimedAt != nil && transitionActive(tr), nil
 }
 
-// TransitionAdhoc starts a harness transition (when targetHarness != nil) or a handover-only
-// decommission (when targetHarness == nil) for an ad-hoc agent.
-func (s *Service) TransitionAdhoc(ctx context.Context, caller AdhocCaller, ref string, targetHarness *string, reason, by string) (AdhocAgent, error) {
+// ListAdhocTransitionTargets returns the ordered list of currently valid harness and bearer
+// transition targets for an ad-hoc agent, or an empty slice when non-transitionable.
+func (s *Service) ListAdhocTransitionTargets(ctx context.Context, caller AdhocCaller, claims *auth.Claims, ref string) ([]apigen.AgentTransitionTarget, error) {
+	a, w, err := s.ownAdhoc(ctx, caller, ref)
+	if err != nil {
+		return nil, err
+	}
+	empty := []apigen.AgentTransitionTarget{}
+	if caller.agent == a.ID {
+		return empty, nil
+	}
+	if a.RunState != apigen.AgentRunStateRunning.String() || !liveRuntime(w) || cannotResolve(a) != "" {
+		return empty, nil
+	}
+	if claimedForRemoval(a) || removalGoesOn(a) {
+		return empty, nil
+	}
+	if tr, err := s.q.GetAgentTransition(ctx, a.ID); err == nil && transitionActive(tr) {
+		return empty, nil
+	} else if err != nil && !isNoRows(err) {
+		return nil, err
+	}
+	if a.AdminAgent && MayUseAdmin(true, claims) != nil {
+		return empty, nil
+	}
+
+	var caps []apigen.HarnessCapabilities
+	if s.daemonLive(w.ID) {
+		if got, ok := s.availableHarnessesOn(ctx, w.ID); ok && len(got) > 0 {
+			caps = got
+		}
+	}
+
+	targets := make([]apigen.AgentTransitionTarget, 0, len(canonicalAdhocHarnesses)+1)
+	for _, h := range canonicalAdhocHarnesses {
+		name := h.String()
+		if name == a.Harness {
+			continue
+		}
+		if h == apigen.AgentHarnessAgy && s.AgyTermsAccepted != nil && !s.AgyTermsAccepted(ctx) {
+			continue
+		}
+		if !harnessAvailableOnDaemon(caps, name) {
+			continue
+		}
+		targets = append(targets, apigen.AgentTransitionTarget{
+			ID:          harnessTargetID(name),
+			Label:       harnessTargetLabel(name),
+			Kind:        apigen.TransitionTargetKindHarness,
+			Description: harnessTargetDescription(name),
+		})
+	}
+
+	if !isNodeHome(w) {
+		if !a.AdminAgent {
+			if !caller.isAgent() && claims != nil && claims.HasRole(auth.RoleAdmin) {
+				targets = append(targets, apigen.AgentTransitionTarget{
+					ID:          bearerTargetID(true),
+					Label:       bearerTargetLabel(true),
+					Kind:        apigen.TransitionTargetKindBearer,
+					Description: bearerTargetDescription(true),
+				})
+			}
+		} else {
+			targets = append(targets, apigen.AgentTransitionTarget{
+				ID:          bearerTargetID(false),
+				Label:       bearerTargetLabel(false),
+				Kind:        apigen.TransitionTargetKindBearer,
+				Description: bearerTargetDescription(false),
+			})
+		}
+	}
+	return targets, nil
+}
+
+// TransitionAdhoc starts a harness or bearer transition (when req is non-empty) or a handover-only
+// decommission (when req.IsDecommission()) for an ad-hoc agent.
+func (s *Service) TransitionAdhoc(ctx context.Context, caller AdhocCaller, claims *auth.Claims, ref string, req TransitionTargetRequest, reason, by string) (AdhocAgent, error) {
 	s.adhocLock.Lock()
 	defer s.adhocLock.Unlock()
 	a, w, err := s.ownAdhoc(ctx, caller, ref)
@@ -143,26 +400,72 @@ func (s *Service) TransitionAdhoc(ctx context.Context, caller AdhocCaller, ref s
 	if err := notItself(caller, a, "transition"); err != nil {
 		return AdhocAgent{}, err
 	}
-	if targetHarness != nil {
+	var target resolvedTransitionTarget
+	if !req.IsDecommission() {
+		switch req.Kind {
+		case apigen.TransitionTargetKindHarness:
+			h, err := apigen.ParseAgentHarness(req.Harness)
+			if err != nil {
+				return AdhocAgent{}, &lifecycle.Refusal{Status: http.StatusBadRequest, Code: "INVALID_ARGUMENT", Message: "Unknown harness: " + cut(req.Harness, 40)}
+			}
+			target = resolvedHarnessTarget(h.String(), a.AdminAgent)
+		case apigen.TransitionTargetKindBearer:
+			target = resolvedBearerTarget(a.Harness, req.Admin)
+		default:
+			return AdhocAgent{}, &lifecycle.Refusal{Status: http.StatusBadRequest, Code: "INVALID_ARGUMENT", Message: "Unknown transition target kind."}
+		}
+		if err := MayUseAdmin(a.AdminAgent, claims); err != nil {
+			return AdhocAgent{}, err
+		}
+		if isNodeHome(w) && target.TargetAdmin != nil && *target.TargetAdmin {
+			return AdhocAgent{}, &lifecycle.Refusal{
+				Status:  http.StatusForbidden,
+				Code:    CodeAdhocAdminOnly,
+				Message: "Node-hosted ad-hoc agents cannot be admin agents.",
+			}
+		}
+		if !a.AdminAgent && target.TargetAdmin != nil && *target.TargetAdmin {
+			if caller.isAgent() || claims == nil || !claims.HasRole(auth.RoleAdmin) {
+				return AdhocAgent{}, &lifecycle.Refusal{
+					Status:  http.StatusForbidden,
+					Code:    CodeAdhocAdminOnly,
+					Message: "Only a person with qits:admin may escalate an ad-hoc agent to an admin agent.",
+				}
+			}
+		}
 		if err := needsNoLease(caller, w); err != nil {
 			return AdhocAgent{}, err
 		}
 	}
-	if err := s.startAdhocTransition(ctx, a, w, targetHarness, reason, by, false); err != nil {
+	if err := s.startAdhocTransition(ctx, a, w, target, reason, by, false); err != nil {
 		return AdhocAgent{}, err
 	}
 	return s.adhocByID(ctx, a.ID)
 }
 
 // startAdhocTransition validates and initiates a transition on a running ad-hoc agent. Caller holds adhocLock.
-func (s *Service) startAdhocTransition(ctx context.Context, a store.AgentWorktree, w store.Workspace, targetHarness *string, reason, by string, automatic bool) error {
+func (s *Service) startAdhocTransition(ctx context.Context, a store.AgentWorktree, w store.Workspace, target resolvedTransitionTarget, reason, by string, automatic bool) error {
 	if claimedForRemoval(a) {
 		return conflict(CodeRemoved, beingRemovedText)
 	}
 	if removalGoesOn(a) {
 		return conflict(CodeAdhocCannotTransition, "The agent is already resolving a removal.")
 	}
-	if targetHarness != nil && *targetHarness == a.Harness {
+	if target.TargetKind != nil {
+		switch *target.TargetKind {
+		case apigen.TransitionTargetKindHarness.String():
+			if target.TargetHarness != nil && *target.TargetHarness == a.Harness && (target.TargetAdmin == nil || *target.TargetAdmin == a.AdminAgent) {
+				return conflict(CodeAdhocSameHarness, "The agent already runs on "+a.Harness+".")
+			}
+		case apigen.TransitionTargetKindBearer.String():
+			if target.TargetAdmin != nil && *target.TargetAdmin == a.AdminAgent {
+				if a.AdminAgent {
+					return conflict(CodeAdhocSameBearer, "The agent already runs as an admin agent.")
+				}
+				return conflict(CodeAdhocSameBearer, "The agent already runs as a normal agent.")
+			}
+		}
+	} else if target.TargetHarness != nil && *target.TargetHarness == a.Harness && (target.TargetAdmin == nil || *target.TargetAdmin == a.AdminAgent) {
 		return conflict(CodeAdhocSameHarness, "The agent already runs on "+a.Harness+".")
 	}
 	if a.RunState != apigen.AgentRunStateRunning.String() || !liveRuntime(w) {
@@ -171,7 +474,17 @@ func (s *Service) startAdhocTransition(ctx context.Context, a store.AgentWorktre
 	if why := cannotResolve(a); why != "" {
 		return conflict(CodeAdhocCannotTransition, "The agent cannot transition right now: "+why+".")
 	}
-	prompt := notify.WrapNotification(adhocHandoverPrompt(deref(a.WrapperBranch), targetHarness, a.Harness, reason))
+	if target.TargetHarness != nil && *target.TargetHarness != a.Harness {
+		if *target.TargetHarness == apigen.AgentHarnessAgy.String() && s.AgyTermsAccepted != nil && !s.AgyTermsAccepted(ctx) {
+			return conflict(CodeAdhocCannotTransition, "Antigravity terms have not been accepted.")
+		}
+		if s.daemonLive(w.ID) {
+			if caps, ok := s.availableHarnessesOn(ctx, w.ID); ok && len(caps) > 0 && !harnessAvailableOnDaemon(caps, *target.TargetHarness) {
+				return conflict(CodeAdhocCannotTransition, "Target harness "+*target.TargetHarness+" is not available on this workspace's daemon.")
+			}
+		}
+	}
+	prompt := notify.WrapNotification(adhocHandoverPrompt(deref(a.WrapperBranch), target.TargetHarness, target.TargetAdmin, a.Harness, a.AdminAgent, reason))
 	now := s.now().Truncate(time.Microsecond)
 	if err := s.tx(ctx, func(q *store.Queries) error {
 		row, err := lockedLive(ctx, q, a.ID)
@@ -197,7 +510,11 @@ func (s *Service) startAdhocTransition(ctx context.Context, a store.AgentWorktre
 		}
 		_, err = q.UpsertAgentTransition(ctx, store.UpsertAgentTransitionParams{
 			SourceAgentID: row.ID,
-			TargetHarness: targetHarness,
+			TargetHarness: target.TargetHarness,
+			TargetAdmin:   target.TargetAdmin,
+			TargetID:      target.TargetID,
+			TargetLabel:   target.TargetLabel,
+			TargetKind:    target.TargetKind,
 			RequestedBy:   by,
 			Reason:        trimmed(&reason),
 			Automatic:     automatic,
@@ -211,8 +528,10 @@ func (s *Service) startAdhocTransition(ctx context.Context, a store.AgentWorktre
 	}
 	s.clearTransitionState(a.ID)
 	action := "asked for a handover-only decommission"
-	if targetHarness != nil {
-		action = "asked to transition to " + *targetHarness
+	if target.TargetID != nil && *target.TargetID != "" {
+		action = "asked to transition to " + *target.TargetID
+	} else if target.TargetHarness != nil {
+		action = "asked to transition to " + *target.TargetHarness
 	}
 	s.audit(a, action, by, a.RunState, a.RunState)
 	s.settled(ctx, a)
@@ -587,7 +906,11 @@ func (s *Service) finishTransition(ctx context.Context, a store.AgentWorktree, t
 		if !liveRuntime(*w) {
 			return s.failTransition(ctx, a.ID, "its workspace is no longer running")
 		}
-		repl, err := s.spawnAdhocReplacement(ctx, a, *w, *tr.TargetHarness, deref(tr.HandoverText), tr.RequestedBy)
+		targetAdmin := a.AdminAgent
+		if tr.TargetAdmin != nil {
+			targetAdmin = *tr.TargetAdmin
+		}
+		repl, err := s.spawnAdhocReplacement(ctx, a, *w, *tr.TargetHarness, targetAdmin, deref(tr.HandoverText), tr.RequestedBy)
 		if err != nil {
 			return s.failTransition(ctx, a.ID, "could not create replacement ad-hoc agent: "+err.Error())
 		}
@@ -634,7 +957,9 @@ func (s *Service) finishTransition(ctx context.Context, a store.AgentWorktree, t
 		}
 	}
 	detail := "handed over and decommissioned"
-	if tr.TargetHarness != nil {
+	if tr.TargetID != nil && *tr.TargetID != "" {
+		detail = "transitioned to " + *tr.TargetID
+	} else if tr.TargetHarness != nil {
 		detail = "transitioned to " + *tr.TargetHarness
 	}
 	s.markRemovedWhen(ctx, a.ID, RemovedDiscarded, stopped, detail, tr.RequestedBy, nil)
@@ -651,14 +976,21 @@ func (s *Service) finishTransition(ctx context.Context, a store.AgentWorktree, t
 	}
 	s.clearTransitionState(a.ID)
 	s.log().Info("an ad-hoc agent transition completed", "agent", a.ID, "targetHarness", deref(tr.TargetHarness),
-		"replacement", tr.ReplacementAgentID, "handoverBytes", len(deref(tr.HandoverText)))
+		"targetId", deref(tr.TargetID), "replacement", tr.ReplacementAgentID, "handoverBytes", len(deref(tr.HandoverText)))
 	s.Kick()
 	return nil
 }
 
 // spawnAdhocReplacement creates the replacement ad-hoc agent in the same running workspace,
-// preserving projectSlug, admin, work item / open standing claims, and seeding PendingText with handover.
-func (s *Service) spawnAdhocReplacement(ctx context.Context, old store.AgentWorktree, w store.Workspace, targetHarness, handover, by string) (store.AgentWorktree, error) {
+// preserving projectSlug, work item / open standing claims, applying targetAdmin, and seeding PendingText with handover.
+func (s *Service) spawnAdhocReplacement(ctx context.Context, old store.AgentWorktree, w store.Workspace, targetHarness string, targetAdmin bool, handover, by string) (store.AgentWorktree, error) {
+	if isNodeHome(w) && targetAdmin {
+		return store.AgentWorktree{}, &lifecycle.Refusal{
+			Status:  http.StatusForbidden,
+			Code:    CodeAdhocAdminOnly,
+			Message: "Node-hosted ad-hoc agents cannot be admin agents.",
+		}
+	}
 	projSlug := deref(old.ProjectSlug)
 	var declared []StandingAgentDecl
 	if s.Projects != nil && projSlug != "" {
@@ -674,7 +1006,7 @@ func (s *Service) spawnAdhocReplacement(ctx context.Context, old store.AgentWork
 	if err != nil {
 		return store.AgentWorktree{}, err
 	}
-	seed := notify.WrapNotification(adhocReplacementHandover(deref(old.AgentName), old.ID, old.Harness, deref(old.SessionID), handover))
+	seed := notify.WrapNotification(adhocReplacementHandover(deref(old.AgentName), old.ID, old.Harness, old.AdminAgent, targetAdmin, deref(old.SessionID), handover))
 	now := s.now().Truncate(time.Microsecond)
 	in := store.InsertAdhocAgentParams{
 		ID:                uuid.Must(uuid.NewV7()),
@@ -692,7 +1024,7 @@ func (s *Service) spawnAdhocReplacement(ctx context.Context, old store.AgentWork
 		CreatedAt:         now,
 		PlacedAt:          &now,
 		CausationID:       causation(ctx),
-		AdminAgent:        old.AdminAgent,
+		AdminAgent:        targetAdmin,
 		Numbered:          old.AdhocNumber != nil,
 		StartedBy:         old.StartedBy,
 	}

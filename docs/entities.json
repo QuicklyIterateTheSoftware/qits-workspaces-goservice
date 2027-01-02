@@ -505,6 +505,18 @@
           "kind": "declared",
           "via": null,
           "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AgentTransitionTarget",
+          "kind": "declared",
+          "via": null,
+          "site": null
+        },
+        {
+          "type": "qits.wohlben.eu/qits-workspaces-goservice/internal/apigen.AgentTransitionTargets",
+          "kind": "declared",
+          "via": null,
+          "site": null
         }
       ],
       "operations": [
@@ -545,6 +557,14 @@
           "method": "GET",
           "path": "/workspaces/api/adhoc/agents",
           "dto": "AdhocAgentList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAdhocTransitionTargets",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents/{id}/transition/targets",
+          "dto": "AgentTransitionTargets",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -1133,6 +1153,14 @@
           "method": "GET",
           "path": "/workspaces/api/adhoc/agents",
           "dto": "AdhocAgentList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAdhocTransitionTargets",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents/{id}/transition/targets",
+          "dto": "AgentTransitionTargets",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -2083,6 +2111,14 @@
           "method": "GET",
           "path": "/workspaces/api/adhoc/agents",
           "dto": "AdhocAgentList",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listAdhocTransitionTargets",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents/{id}/transition/targets",
+          "dto": "AgentTransitionTargets",
           "kind": "schema",
           "cardinality": "single"
         },

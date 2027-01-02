@@ -129,6 +129,11 @@ func (a API) KeepAdhocAgent(ctx context.Context, call apigen.KeepAdhocAgentCall)
 	return calls.Refusals[apigen.KeepAdhocAgentAnswer]{403: apigen.KeepAdhocAgent403, 404: apigen.KeepAdhocAgent404, 409: apigen.KeepAdhocAgent409}.Of(a.keepAdhocAgent(ctx, call))
 }
 
+// ListAdhocTransitionTargets answers GET /workspaces/api/adhoc/agents/{id}/transition/targets.
+func (a API) ListAdhocTransitionTargets(ctx context.Context, call apigen.ListAdhocTransitionTargetsCall) (apigen.ListAdhocTransitionTargetsAnswer, error) {
+	return calls.Refusals[apigen.ListAdhocTransitionTargetsAnswer]{403: apigen.ListAdhocTransitionTargets403, 404: apigen.ListAdhocTransitionTargets404, 409: apigen.ListAdhocTransitionTargets409}.Of(a.listAdhocTransitionTargets(ctx, call))
+}
+
 // TransitionAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/transition.
 func (a API) TransitionAdhocAgent(ctx context.Context, call apigen.TransitionAdhocAgentCall) (apigen.TransitionAdhocAgentAnswer, error) {
 	return calls.Refusals[apigen.TransitionAdhocAgentAnswer]{400: apigen.TransitionAdhocAgent400, 403: apigen.TransitionAdhocAgent403, 404: apigen.TransitionAdhocAgent404, 409: apigen.TransitionAdhocAgent409, 413: apigen.TransitionAdhocAgent413}.Of(a.transitionAdhocAgent(ctx, call))

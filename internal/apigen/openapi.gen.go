@@ -464,6 +464,63 @@ type AgentRemoval struct {
 	KeptBecause string `json:"keptBecause,omitempty"`
 }
 
+// TransitionTargetKind is the document's schema.
+type TransitionTargetKind struct{ isTransitionTargetKind string }
+
+// The values of TransitionTargetKind. There are no others: the zero TransitionTargetKind is no value, and is not written.
+var (
+	TransitionTargetKindHarness = TransitionTargetKind{"HARNESS"}
+	TransitionTargetKindBearer  = TransitionTargetKind{"BEARER"}
+)
+
+// ParseTransitionTargetKind is the TransitionTargetKind that s names, or an *apicall.EnumError.
+func ParseTransitionTargetKind(s string) (TransitionTargetKind, error) {
+	switch s {
+	case "HARNESS":
+		return TransitionTargetKindHarness, nil
+	case "BEARER":
+		return TransitionTargetKindBearer, nil
+	}
+	return TransitionTargetKind{}, &apicall.EnumError{Enum: "TransitionTargetKind", Value: s}
+}
+
+// String is the value as the document writes it, "" for the zero TransitionTargetKind.
+func (e TransitionTargetKind) String() string { return e.isTransitionTargetKind }
+
+// IsZero reports whether e is no value.
+func (e TransitionTargetKind) IsZero() bool { return e == TransitionTargetKind{} }
+
+// MarshalText refuses the zero TransitionTargetKind.
+func (e TransitionTargetKind) MarshalText() ([]byte, error) {
+	if e.IsZero() {
+		return nil, &apicall.EnumError{Enum: "TransitionTargetKind"}
+	}
+	return []byte(e.isTransitionTargetKind), nil
+}
+
+// UnmarshalText refuses a value the document lacks.
+func (e *TransitionTargetKind) UnmarshalText(text []byte) (err error) {
+	*e, err = ParseTransitionTargetKind(string(text))
+	return err
+}
+
+// AgentTransitionTarget: One valid transition target for an agent, returned by the backend.
+type AgentTransitionTarget struct {
+	// Opaque, deterministic target identifier submitted verbatim as target on POST .../transition
+	// (for example harness:CLAUDE, harness:AGY, bearer:ADMIN, bearer:NORMAL).
+	ID string `json:"id"`
+	// Human-readable display label (for example Claude Code, Antigravity, Admin, Normal).
+	Label string               `json:"label"`
+	Kind  TransitionTargetKind `json:"kind"`
+	// Concise help text describing the transition.
+	Description string `json:"description,omitempty"`
+}
+
+// AgentTransitionTargets: Ordered list of currently valid transition targets for an agent.
+type AgentTransitionTargets struct {
+	Targets []AgentTransitionTarget `json:"targets"`
+}
+
 // AgentTransitionStatus is the document's schema.
 type AgentTransitionStatus struct{ isAgentTransitionStatus string }
 
@@ -513,14 +570,26 @@ func (e *AgentTransitionStatus) UnmarshalText(text []byte) (err error) {
 	return err
 }
 
-// AgentTransition: A harness transition or handover-only decommission of an ad-hoc agent.
-// Left out when none was asked for.
+// AgentTransition: A harness or bearer transition, or a handover-only decommission of an
+// ad-hoc agent. Left out when none was asked for.
 type AgentTransition struct {
 	// The target harness of the replacement agent. Left out for a handover-only decommission.
-	TargetHarness AgentHarness          `json:"targetHarness,omitzero"`
-	Status        AgentTransitionStatus `json:"status"`
-	RequestedAt   Instant               `json:"requestedAt"`
-	RequestedBy   string                `json:"requestedBy"`
+	TargetHarness AgentHarness `json:"targetHarness,omitzero"`
+	// The selected transition target identifier (for example harness:AGY, bearer:ADMIN). Left out
+	// for a handover-only decommission.
+	TargetID string `json:"targetId,omitempty"`
+	// Human-readable display label of the selected transition target (for example Antigravity,
+	// Admin, Normal). Left out for a handover-only decommission.
+	TargetLabel string `json:"targetLabel,omitempty"`
+	// Whether the transition switches HARNESS or BEARER. Left out for a handover-only
+	// decommission.
+	TargetKind TransitionTargetKind `json:"targetKind,omitzero"`
+	// Whether the replacement agent will hold qits:admin-agent. Left out for a handover-only
+	// decommission.
+	TargetAdmin *bool                 `json:"targetAdmin,omitempty"`
+	Status      AgentTransitionStatus `json:"status"`
+	RequestedAt Instant               `json:"requestedAt"`
+	RequestedBy string                `json:"requestedBy"`
 	// Why the transition was asked for. Left out when none was given.
 	Reason string `json:"reason,omitempty"`
 	// True when started by the automatic weekly-quota sweep.
@@ -535,9 +604,13 @@ type AgentTransition struct {
 	CompletedAt   *Instant `json:"completedAt,omitempty"`
 }
 
-// TransitionAdhocAgentRequest: Starts a harness transition (when harness is set) or a
-// handover-only decommission (when harness is omitted or null).
+// TransitionAdhocAgentRequest: Starts a transition to the chosen target (or deprecated
+// harness alias) or a handover-only decommission (when neither target nor harness is set).
 type TransitionAdhocAgentRequest struct {
+	// Target identifier from GET .../transition/targets (preferred over harness).
+	Target string `json:"target,omitempty"`
+	// Deprecated backward-compatibility alias for target: harness:<HARNESS>. Supplying both
+	// target and non-null harness is refused with 400.
 	Harness *AgentHarness `json:"harness"`
 	// Optional reason for the transition or handover.
 	Reason string `json:"reason,omitempty"`
@@ -4009,6 +4082,54 @@ func KeepAdhocAgent409(body APIError) KeepAdhocAgentAnswer {
 	return KeepAdhocAgentAnswer{apicall.JSON(409, body)}
 }
 
+// OpListAdhocTransitionTargets is the operation listAdhocTransitionTargets.
+var OpListAdhocTransitionTargets = apicall.Operation{ID: "listAdhocTransitionTargets", Pattern: "GET /workspaces/api/adhoc/agents/{id}/transition/targets"}
+
+// ListAdhocTransitionTargetsCall is a call of listAdhocTransitionTargets.
+type ListAdhocTransitionTargetsCall struct{ isListAdhocTransitionTargetsCall apicall.Call }
+
+// ID is the path parameter id. The agent, by its id or its name.
+func (c ListAdhocTransitionTargetsCall) ID() string {
+	return c.isListAdhocTransitionTargetsCall.Text("path", "id")
+}
+
+// ListAdhocTransitionTargetsAnswer is an answer of listAdhocTransitionTargets. Only the functions below make one.
+type ListAdhocTransitionTargetsAnswer struct{ isListAdhocTransitionTargetsAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListAdhocTransitionTargetsAnswer) With(name, value string) ListAdhocTransitionTargetsAnswer {
+	return ListAdhocTransitionTargetsAnswer{a.isListAdhocTransitionTargetsAnswer.With(name, value)}
+}
+
+// ListAdhocTransitionTargets200 answers 200. The ordered list of currently valid transition
+// targets (empty when non-transitionable).
+func ListAdhocTransitionTargets200(body AgentTransitionTargets) ListAdhocTransitionTargetsAnswer {
+	return ListAdhocTransitionTargetsAnswer{apicall.JSON(200, body)}
+}
+
+// ListAdhocTransitionTargets401 answers 401. Not Authorized
+func ListAdhocTransitionTargets401() ListAdhocTransitionTargetsAnswer {
+	return ListAdhocTransitionTargetsAnswer{apicall.Empty(401)}
+}
+
+// ListAdhocTransitionTargets403 answers 403. ADHOC_PERSON_ONLY: neither a person's own
+// sign-in nor an admin agent. ADHOC_NOT_LEADER: another person leads it.
+// ADHOC_OTHER_WORKSPACE: an admin agent asks for one outside its own workspace.
+func ListAdhocTransitionTargets403(body APIError) ListAdhocTransitionTargetsAnswer {
+	return ListAdhocTransitionTargetsAnswer{apicall.JSON(403, body)}
+}
+
+// ListAdhocTransitionTargets404 answers 404. No such ad-hoc agent.
+func ListAdhocTransitionTargets404(body APIError) ListAdhocTransitionTargetsAnswer {
+	return ListAdhocTransitionTargetsAnswer{apicall.JSON(404, body)}
+}
+
+// ListAdhocTransitionTargets409 answers 409. ADHOC_NAME_AMBIGUOUS: the name names several
+// agents.
+func ListAdhocTransitionTargets409(body APIError) ListAdhocTransitionTargetsAnswer {
+	return ListAdhocTransitionTargetsAnswer{apicall.JSON(409, body)}
+}
+
 // OpTransitionAdhocAgent is the operation transitionAdhocAgent.
 var OpTransitionAdhocAgent = apicall.Operation{ID: "transitionAdhocAgent", Pattern: "POST /workspaces/api/adhoc/agents/{id}/transition"}
 
@@ -4042,7 +4163,8 @@ func TransitionAdhocAgent200(body AdhocAgentDto) TransitionAdhocAgentAnswer {
 	return TransitionAdhocAgentAnswer{apicall.JSON(200, body)}
 }
 
-// TransitionAdhocAgent400 answers 400. Invalid harness.
+// TransitionAdhocAgent400 answers 400. Invalid target or harness, or both target and harness
+// were supplied.
 func TransitionAdhocAgent400(body APIError) TransitionAdhocAgentAnswer {
 	return TransitionAdhocAgentAnswer{apicall.JSON(400, body)}
 }
@@ -4054,8 +4176,9 @@ func TransitionAdhocAgent404(body APIError) TransitionAdhocAgentAnswer {
 
 // TransitionAdhocAgent403 answers 403. ADHOC_PERSON_ONLY: neither a person's own sign-in nor
 // an admin agent. ADHOC_NOT_LEADER: another person leads it. ADHOC_OTHER_WORKSPACE: an admin
-// agent asks for one outside its own workspace. ADHOC_ADMIN_ONLY: an admin agent, and its
-// leader no longer has qits:admin.
+// agent asks for one outside its own workspace. ADHOC_ADMIN_ONLY: admin agent whose leader
+// lost qits:admin, node-hosted admin target, or non-admin/agent caller escalating to
+// bearer:ADMIN.
 func TransitionAdhocAgent403(body APIError) TransitionAdhocAgentAnswer {
 	return TransitionAdhocAgentAnswer{apicall.JSON(403, body)}
 }
@@ -4066,9 +4189,11 @@ func TransitionAdhocAgent401() TransitionAdhocAgentAnswer {
 }
 
 // TransitionAdhocAgent409 answers 409. ADHOC_SAME_HARNESS: target harness matches the agent's
-// current harness. ADHOC_CANNOT_TRANSITION: agent is stopped, waits for quota, is already
-// removing or transitioning, or its workspace is not running. ADHOC_ITSELF: an admin agent
-// asks for itself. AGENT_REMOVED: the agent is being removed.
+// current harness. ADHOC_SAME_BEARER: target bearer matches the agent's current bearer.
+// ADHOC_CANNOT_TRANSITION: agent is stopped, waits for quota, is already removing or
+// transitioning, its workspace is not running, or the target harness is unavailable.
+// ADHOC_ITSELF: an admin agent asks for itself. ADHOC_WORKSPACE_STOPPED: admin agent in a
+// stopped workspace. AGENT_REMOVED: the agent is being removed.
 func TransitionAdhocAgent409(body APIError) TransitionAdhocAgentAnswer {
 	return TransitionAdhocAgentAnswer{apicall.JSON(409, body)}
 }
@@ -8992,8 +9117,12 @@ type AdhocControllerEndpoints interface {
 	// KeepAdhocAgent answers DELETE /workspaces/api/adhoc/agents/{id}/removal.
 	// Call off the removal of an ad-hoc agent
 	KeepAdhocAgent(ctx context.Context, call KeepAdhocAgentCall) (KeepAdhocAgentAnswer, error)
+	// ListAdhocTransitionTargets answers GET /workspaces/api/adhoc/agents/{id}/transition/targets.
+	// List valid transition targets for an ad-hoc agent
+	ListAdhocTransitionTargets(ctx context.Context, call ListAdhocTransitionTargetsCall) (ListAdhocTransitionTargetsAnswer, error)
 	// TransitionAdhocAgent answers POST /workspaces/api/adhoc/agents/{id}/transition.
-	// Transition an ad-hoc agent to another harness, or run a handover-only decommission
+	// Transition an ad-hoc agent to another harness or bearer, or run a handover-only
+	// decommission
 	TransitionAdhocAgent(ctx context.Context, call TransitionAdhocAgentCall) (TransitionAdhocAgentAnswer, error)
 	// CancelAdhocTransition answers DELETE /workspaces/api/adhoc/agents/{id}/transition.
 	// Cancel an in-progress ad-hoc agent transition
@@ -9044,6 +9173,10 @@ func RegisterAdhocController(mux apicall.Mux, h AdhocControllerEndpoints, gate a
 	mux.Handle(OpKeepAdhocAgent.Pattern, gate(OpKeepAdhocAgent, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.KeepAdhocAgent(ctx, KeepAdhocAgentCall{c})
 		return a.isKeepAdhocAgentAnswer, err
+	}, options...)))
+	mux.Handle(OpListAdhocTransitionTargets.Pattern, gate(OpListAdhocTransitionTargets, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListAdhocTransitionTargets(ctx, ListAdhocTransitionTargetsCall{c})
+		return a.isListAdhocTransitionTargetsAnswer, err
 	}, options...)))
 	mux.Handle(OpTransitionAdhocAgent.Pattern, gate(OpTransitionAdhocAgent, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.TransitionAdhocAgent(ctx, TransitionAdhocAgentCall{c})

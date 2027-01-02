@@ -24,7 +24,7 @@ var entityDocs = entitydocs.Options{
 	OpenAPI: contracts.OpenAPIFile,
 	Tables: map[string]entitydocs.Marking{
 		"workspace": entitydocs.Domain("createAdhocAgent", "getAdhocAgent", "listAdhocAgents", "startAdhocAgent", "stopAdhocAgent", "removeAdhocAgent", "resolveAdhocRemoval", "keepAdhocAgent",
-			"transitionAdhocAgent", "cancelAdhocTransition",
+			"listAdhocTransitionTargets", "transitionAdhocAgent", "cancelAdhocTransition",
 			"cancelAgentWait", "cancelDeskWait",
 			"createAgentWait", "createDeskWait", "deleteWorkspaceContainer", "discardAgent",
 			"ensureWorkspaceContainer", "getAgent", "getAgentActiveProcess",
@@ -40,7 +40,7 @@ var entityDocs = entitydocs.Options{
 		"adhoc_lease":     entitydocs.Domain("claimAdhocLease", "reportAdhocLease", "listRemovedAdhocLeases").Through(apigen.AdhocLease{}, apigen.ClaimedLeaseSpec{}, apigen.RemovedAdhocLease{}),
 		"workspace_event": entitydocs.Domain("getWorkspaceHistory", "updateWorkspaceHistory").Through(readapi.HistoryDetail{}, readapi.HistoryEvent{}),
 		"agent_worktree": entitydocs.Domain("createAdhocAgent", "getAdhocAgent", "listAdhocAgents", "startAdhocAgent", "stopAdhocAgent", "removeAdhocAgent", "resolveAdhocRemoval", "keepAdhocAgent",
-			"transitionAdhocAgent", "cancelAdhocTransition",
+			"listAdhocTransitionTargets", "transitionAdhocAgent", "cancelAdhocTransition",
 			"cancelAgentWait", "cancelDeskWait",
 			"cancelProjectAgentWait", "createAgentWait", "createDeskWait",
 			"createProjectAgentWait", "deliverAgentTurn", "discardAgent", "getAgent", "getMe",
@@ -121,11 +121,11 @@ var entityDocs = entitydocs.Options{
 		"login_issue_sighting": entitydocs.Technical("When a qits-egress harness login outage was first sighted, " +
 			"persisted across restarts for the confirmation window (qits-5829); bookkeeping no API hands out"),
 		"agent_transition": entitydocs.Domain(
-			"transitionAdhocAgent", "cancelAdhocTransition",
+			"listAdhocTransitionTargets", "transitionAdhocAgent", "cancelAdhocTransition",
 			"getAdhocAgent", "listAdhocAgents", "startAdhocAgent", "stopAdhocAgent",
 			"removeAdhocAgent", "resolveAdhocRemoval", "keepAdhocAgent",
 			"getAgent", "listAgents", "listWorkspaceAgents",
-		).Through(apigen.AgentTransition{}, agents.AdhocAgent{}, agents.Agent{}),
+		).Through(apigen.AgentTransition{}, apigen.AgentTransitionTargets{}, apigen.AgentTransitionTarget{}, agents.AdhocAgent{}, agents.Agent{}),
 	},
 }
 

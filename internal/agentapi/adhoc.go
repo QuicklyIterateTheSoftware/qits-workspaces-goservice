@@ -282,6 +282,21 @@ func (a API) keepAdhocAgent(ctx context.Context, call apigen.KeepAdhocAgentCall)
 	return apigen.KeepAdhocAgent200(v), err
 }
 
+func (a API) listAdhocTransitionTargets(ctx context.Context, call apigen.ListAdhocTransitionTargetsCall) (none apigen.ListAdhocTransitionTargetsAnswer, _ error) {
+	p, err := a.caller(ctx, endingLeader)
+	if err != nil {
+		return none, err
+	}
+	targets, err := a.Service.ListAdhocTransitionTargets(ctx, p, auth.ClaimsFrom(ctx), call.ID())
+	if err != nil {
+		return none, err
+	}
+	if targets == nil {
+		targets = []apigen.AgentTransitionTarget{}
+	}
+	return apigen.ListAdhocTransitionTargets200(apigen.AgentTransitionTargets{Targets: targets}), nil
+}
+
 func (a API) transitionAdhocAgent(ctx context.Context, call apigen.TransitionAdhocAgentCall) (none apigen.TransitionAdhocAgentAnswer, _ error) {
 	p, err := a.caller(ctx, endingLeader)
 	if err != nil {
@@ -291,25 +306,31 @@ func (a API) transitionAdhocAgent(ctx context.Context, call apigen.TransitionAdh
 	if err != nil {
 		return none, err
 	}
-	var target *string
+	var target agents.TransitionTargetRequest
 	var reason string
 	if b != nil {
 		reason = b.Reason
-		if b.Harness != nil && !b.Harness.IsZero() {
+		rawTarget := strings.TrimSpace(b.Target)
+		hasHarness := b.Harness != nil && !b.Harness.IsZero()
+		if rawTarget != "" && hasHarness {
+			return none, badRequest("Specify either target or harness, not both.")
+		}
+		if rawTarget != "" {
+			parsed, err := agents.ParseTransitionTarget(rawTarget)
+			if err != nil {
+				return none, badRequest(err.Error())
+			}
+			target = parsed
+		} else if hasHarness {
 			raw := b.Harness.String()
 			h, err := harnessOf(&raw)
 			if err != nil {
 				return none, err
 			}
-			target = &h
+			target = agents.HarnessTransitionTarget(h)
 		}
 	}
-	if target != nil {
-		if err := a.mayStart(ctx, p, call.ID()); err != nil {
-			return none, err
-		}
-	}
-	v, err := a.Service.TransitionAdhoc(ctx, p, call.ID(), target, reason, principal(ctx))
+	v, err := a.Service.TransitionAdhoc(ctx, p, auth.ClaimsFrom(ctx), call.ID(), target, reason, principal(ctx))
 	return apigen.TransitionAdhocAgent200(v), err
 }
 

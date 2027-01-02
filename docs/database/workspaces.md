@@ -88,7 +88,11 @@ erDiagram
     text requested_by "not null"
     timestamptz seen_at
     text status "not null"
+    boolean target_admin
     text target_harness
+    text target_id
+    text target_kind
+    text target_label
   }
   %% agent_usage: qits.wohlben.eu/qits-workspaces-goservice/internal/store.AgentUsage (service)
   agent_usage {

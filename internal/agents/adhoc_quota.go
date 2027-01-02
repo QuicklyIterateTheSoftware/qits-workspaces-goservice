@@ -123,7 +123,11 @@ func (s *Service) sweepAdhocQuotaAgent(ctx context.Context, a store.AgentWorktre
 	alt := s.pickAlternativeAdhocHarness(ctx, w.ID, a.Harness, quotas, now)
 	reason := fmt.Sprintf("automatic weekly quota handover (%.0f%% used on %s, resets at %s)",
 		over.UsedPercent, a.Harness, over.ResetsAt.UTC().Format(time.RFC3339))
-	return s.startAdhocTransition(ctx, a, *w, alt, reason, quotaSweepRequestedBy, true)
+	var target resolvedTransitionTarget
+	if alt != nil {
+		target = resolvedHarnessTarget(*alt, a.AdminAgent)
+	}
+	return s.startAdhocTransition(ctx, a, *w, target, reason, quotaSweepRequestedBy, true)
 }
 
 func (s *Service) quotaGroupForAgent(ctx context.Context, a store.AgentWorktree) (string, bool) {

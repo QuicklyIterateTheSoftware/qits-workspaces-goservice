@@ -3805,6 +3805,20 @@
             ],
             "listFilteredTo": null
           }
+        },
+        {
+          "operationId": "listAdhocTransitionTargets",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents/{agentId}/transition/targets",
+          "status": 200,
+          "file": "a-running-adhoc-agent/listAdhocTransitionTargets.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
+            "listFilteredTo": null
+          }
         }
       ]
     },
@@ -4002,6 +4016,20 @@
               "$.workspaceRowId",
               "$.workspace.id"
             ],
+            "listFilteredTo": null
+          }
+        },
+        {
+          "operationId": "listAdhocTransitionTargets",
+          "method": "GET",
+          "path": "/workspaces/api/adhoc/agents/{agentId}/transition/targets",
+          "status": 200,
+          "file": "a-stopped-adhoc-agent/listAdhocTransitionTargets.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "numbers": [],
             "listFilteredTo": null
           }
         }

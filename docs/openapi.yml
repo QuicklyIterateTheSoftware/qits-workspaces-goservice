@@ -474,17 +474,59 @@ components:
         keptBecause:
           type: string
           description: "Why the agent stayed, in words: the removal is over. Left out while it goes on."
+    TransitionTargetKind:
+      type: string
+      enum:
+      - HARNESS
+      - BEARER
+    AgentTransitionTarget:
+      type: object
+      description: "One valid transition target for an agent, returned by the backend."
+      required: [id, label, kind]
+      properties:
+        id:
+          type: string
+          description: "Opaque, deterministic target identifier submitted verbatim as target on POST .../transition (for example harness:CLAUDE, harness:AGY, bearer:ADMIN, bearer:NORMAL)."
+        label:
+          type: string
+          description: "Human-readable display label (for example Claude Code, Antigravity, Admin, Normal)."
+        kind:
+          $ref: "#/components/schemas/TransitionTargetKind"
+        description:
+          type: string
+          description: "Concise help text describing the transition."
+    AgentTransitionTargets:
+      type: object
+      description: "Ordered list of currently valid transition targets for an agent."
+      required: [targets]
+      properties:
+        targets:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentTransitionTarget"
     AgentTransitionStatus:
       type: string
       enum: [HANDOVER, REPLACING, COMPLETED, FAILED, CANCELLED]
     AgentTransition:
       type: object
-      description: "A harness transition or handover-only decommission of an ad-hoc agent. Left out when none was asked for."
+      description: "A harness or bearer transition, or a handover-only decommission of an ad-hoc agent. Left out when none was asked for."
       required: [status, requestedAt, requestedBy, automatic]
       properties:
         targetHarness:
           $ref: "#/components/schemas/AgentHarness"
           description: "The target harness of the replacement agent. Left out for a handover-only decommission."
+        targetId:
+          type: string
+          description: "The selected transition target identifier (for example harness:AGY, bearer:ADMIN). Left out for a handover-only decommission."
+        targetLabel:
+          type: string
+          description: "Human-readable display label of the selected transition target (for example Antigravity, Admin, Normal). Left out for a handover-only decommission."
+        targetKind:
+          $ref: "#/components/schemas/TransitionTargetKind"
+          description: "Whether the transition switches HARNESS or BEARER. Left out for a handover-only decommission."
+        targetAdmin:
+          type: boolean
+          description: "Whether the replacement agent will hold qits:admin-agent. Left out for a handover-only decommission."
         status:
           $ref: "#/components/schemas/AgentTransitionStatus"
         requestedAt:
@@ -512,12 +554,17 @@ components:
           $ref: "#/components/schemas/Instant"
     TransitionAdhocAgentRequest:
       type: object
-      description: "Starts a harness transition (when harness is set) or a handover-only decommission (when harness is omitted or null)."
+      description: "Starts a transition to the chosen target (or deprecated harness alias) or a handover-only decommission (when neither target nor harness is set)."
       properties:
+        target:
+          type: string
+          description: "Target identifier from GET .../transition/targets (preferred over harness)."
         harness:
+          deprecated: true
           oneOf:
           - $ref: "#/components/schemas/AgentHarness"
           - type: "null"
+          description: "Deprecated backward-compatibility alias for target: harness:<HARNESS>. Supplying both target and non-null harness is refused with 400."
         reason:
           type: string
           description: "Optional reason for the transition or handover."
@@ -3786,10 +3833,57 @@ paths:
         - qits:admin-agent
         - qits:desk-admin
         - qits:desk
+  /workspaces/api/adhoc/agents/{id}/transition/targets:
+    get:
+      summary: List valid transition targets for an ad-hoc agent
+      description: "Returns the ordered list of currently valid harness and bearer transition targets for the ad-hoc agent, or an empty list when the agent cannot currently transition. Only a person, signed in with the qits CLI or in the browser, and only for the agents they lead. An admin agent may do it too, in the ad-hoc workspace it runs in itself."
+      operationId: listAdhocTransitionTargets
+      parameters:
+      - name: id
+        description: "The agent, by its id or its name."
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "The ordered list of currently valid transition targets (empty when non-transitionable)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentTransitionTargets"
+        "401":
+          description: Not Authorized
+        "403":
+          description: "ADHOC_PERSON_ONLY: neither a person's own sign-in nor an admin agent. ADHOC_NOT_LEADER: another person leads it. ADHOC_OTHER_WORKSPACE: an admin agent asks for one outside its own workspace."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: "No such ad-hoc agent."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: "ADHOC_NAME_AMBIGUOUS: the name names several agents."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+      tags:
+      - Adhoc Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
   /workspaces/api/adhoc/agents/{id}/transition:
     post:
-      summary: Transition an ad-hoc agent to another harness, or run a handover-only decommission
-      description: "Asks the ad-hoc agent to push/clean its worktrees and output a structured handover. Once its turn ends cleanly, the handover is persisted in Postgres. When harness is set, a replacement ad-hoc agent on that harness is spawned in the same running workspace with the handover seeded in its initial prompt, and the old agent is then removed. When harness is omitted or null, the handover is preserved and the old agent is removed without replacement. Only a person, signed in with the qits CLI or in the browser, and only for the agents they lead. An admin agent may do it too, in the ad-hoc workspace it runs in itself."
+      summary: Transition an ad-hoc agent to another harness or bearer, or run a handover-only decommission
+      description: "Asks the ad-hoc agent to push/clean its worktrees and output a structured handover. Once its turn ends cleanly, the handover is persisted in Postgres. When target (or deprecated harness) is set, a replacement ad-hoc agent with the resolved harness and bearer is spawned in the same running workspace with the handover seeded in its initial prompt, and the old agent is then removed. When neither target nor harness is set, the handover is preserved and the old agent is removed without replacement. Only a person, signed in with the qits CLI or in the browser, and only for the agents they lead. An admin agent may do it too, in the ad-hoc workspace it runs in itself."
       operationId: transitionAdhocAgent
       parameters:
       - name: id
@@ -3812,7 +3906,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/AdhocAgentDto"
         "400":
-          description: "Invalid harness."
+          description: "Invalid target or harness, or both target and harness were supplied."
           content:
             application/json:
               schema:
@@ -3824,7 +3918,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
         "403":
-          description: "ADHOC_PERSON_ONLY: neither a person's own sign-in nor an admin agent. ADHOC_NOT_LEADER: another person leads it. ADHOC_OTHER_WORKSPACE: an admin agent asks for one outside its own workspace. ADHOC_ADMIN_ONLY: an admin agent, and its leader no longer has qits:admin."
+          description: "ADHOC_PERSON_ONLY: neither a person's own sign-in nor an admin agent. ADHOC_NOT_LEADER: another person leads it. ADHOC_OTHER_WORKSPACE: an admin agent asks for one outside its own workspace. ADHOC_ADMIN_ONLY: admin agent whose leader lost qits:admin, node-hosted admin target, or non-admin/agent caller escalating to bearer:ADMIN."
           content:
             application/json:
               schema:
@@ -3832,7 +3926,7 @@ paths:
         "401":
           description: Not Authorized
         "409":
-          description: "ADHOC_SAME_HARNESS: target harness matches the agent's current harness. ADHOC_CANNOT_TRANSITION: agent is stopped, waits for quota, is already removing or transitioning, or its workspace is not running. ADHOC_ITSELF: an admin agent asks for itself. AGENT_REMOVED: the agent is being removed."
+          description: "ADHOC_SAME_HARNESS: target harness matches the agent's current harness. ADHOC_SAME_BEARER: target bearer matches the agent's current bearer. ADHOC_CANNOT_TRANSITION: agent is stopped, waits for quota, is already removing or transitioning, its workspace is not running, or the target harness is unavailable. ADHOC_ITSELF: an admin agent asks for itself. ADHOC_WORKSPACE_STOPPED: admin agent in a stopped workspace. AGENT_REMOVED: the agent is being removed."
           content:
             application/json:
               schema:

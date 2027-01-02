@@ -21,3 +21,6 @@ words:
   - enum: AgentHarness
     word: KIMI
     reason: KIMI is retired (qits-5829); historical DB rows and ck_agent_worktree_harness stay intact while read paths map legacy KIMI rows so it is never answered on the wire
+technicalIds:
+  - field: AgentTransition.targetId
+    reason: opaque deterministic transition target key (harness:<H> or bearer:<B>) paired with targetLabel rather than a database UUID (qits-6212)

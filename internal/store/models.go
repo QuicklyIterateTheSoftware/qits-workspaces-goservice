@@ -93,6 +93,10 @@ type AgentTransition struct {
 	ReplacementAgentID *uuid.UUID
 	FailureReason      *string
 	CompletedAt        *time.Time
+	TargetAdmin        *bool
+	TargetID           *string
+	TargetLabel        *string
+	TargetKind         *string
 }
 
 type AgentUsage struct {
