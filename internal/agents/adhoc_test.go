@@ -2,12 +2,15 @@ package agents_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,10 +18,14 @@ import (
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/agents"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/config"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonhost/daemontest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/daemonproto"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/enum"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle"
+	lt "qits.wohlben.eu/qits-workspaces-goservice/internal/lifecycle/lifecycletest"
 	"qits.wohlben.eu/qits-workspaces-goservice/internal/store"
+	"qits.wohlben.eu/qits-workspaces-goservice/internal/testkit"
 )
 
 const (
@@ -1190,5 +1197,153 @@ func TestNodePlacedAdhocAgent(t *testing.T) {
 	e.pass()
 	if row := e.row(a.AgentID); row.RunState != apigen.AgentRunStateStopped.String() {
 		t.Fatalf("after stop: expected STOPPED, got %s", row.RunState)
+	}
+}
+
+// A node-placed ad-hoc agent (home="nodes", daemon_api_token IS NULL) launches its harness over a
+// real daemonhost reverse tunnel once the workspace connects and is RUNNING, transitioning phase
+// from PROVISIONING/STARTING to READY with sessionId and commandId recorded (qits-6194).
+func TestNodePlacedAdhocAgentStartsThroughReadyPhase(t *testing.T) {
+	srv := testkit.Start(t)
+	ctx := context.Background()
+	q := store.New(srv.Deps.DB)
+	projects := newProjects()
+	projects.decls = []agents.ProjectDecl{{Slug: "qits"}}
+	projects.repos = []lifecycle.Repository{{ID: repoID, Name: "qits-qits"}}
+	projects.assigned = map[string][]agents.WorkItem{}
+	repos := &lt.Repos{Byid: map[string]lifecycle.RepositoryWithProject{
+		repoID: {ID: repoID, Name: "qits-qits", ProjectID: projectID, ProjectSlug: "qits", MainBranch: "main"},
+	}}
+	settings := config.AgentDefaults()
+	settings.SweepInterval = time.Hour
+	settings.ActivitySweepInterval = time.Hour
+	settings.StandingReconcileInterval = time.Hour
+	settings.SettleBeforeTurn = 0
+	svc := agents.New(&agents.Service{
+		Settings:     settings,
+		Domain:       "example.test",
+		DB:           srv.Deps.DB,
+		Lifecycle:    &fakeLife{q: q, room: 100},
+		Repositories: repos,
+		Projects:     projects,
+		Daemon:       agents.DaemonHost{Host: srv.Deps.Daemons},
+		Tokens:       &fakeTokens{},
+		Bus:          srv.Bus,
+	})
+	srv.Deps.Daemons.Registry.Listen(svc.Listener())
+	runCtx, cancel := context.WithCancel(ctx)
+	svc.Run(runCtx)
+	t.Cleanup(func() {
+		cancel()
+		svc.Wait()
+	})
+	if !svc.AwaitIdle(10 * time.Second) {
+		t.Fatal("scheduler never went idle")
+	}
+
+	created, err := svc.CreateAdhoc(ctx, agents.AdhocRequest{
+		Caller: agents.AdhocPerson(alice), By: "alice", ProjectID: "qits",
+		Name: "cyan-panda", Harness: apigen.AgentHarnessClaude.String(),
+		Home: apigen.WorkspaceHomeNodes.String(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.MustParse(created.AgentID)
+	if view, err := svc.Get(ctx, id); err != nil || phase(view) != apigen.AgentPhaseProvisioning.String() {
+		t.Fatalf("before daemon connects: phase=%q err=%v", phase(view), err)
+	}
+
+	// Simulate lifecycle minting the workspace token (without a per-workspace daemon_api_token,
+	// matching node-placed composeSpec) and the workspace daemon connecting over /workspaces/daemon/{id}.
+	const wsSubject = "tok-workspace-node-adhoc"
+	if _, err := srv.Deps.DB.Exec(ctx,
+		"update workspace set commissioned_token_id = 'tok-ws', commissioned_token_subject = $2 where id = $1",
+		created.Workspace.ID, wsSubject); err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	var startReqs []agents.StartRequest
+	var startAuth []string
+	d := &daemontest.Daemon{
+		Base:           srv.URL,
+		WorkspaceID:    strconv.FormatInt(created.Workspace.ID, 10),
+		Bearer:         srv.Idp.MintSubject(t, wsSubject, "qits:agent"),
+		DialBackBearer: srv.Idp.MintSubject(t, wsSubject, "qits:agent"),
+		API: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/"+daemonhost.AgentWorktrees) {
+				var req agents.StartRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				mu.Lock()
+				startReqs = append(startReqs, req)
+				startAuth = append(startAuth, r.Header.Get("Authorization"))
+				mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"commandId":"cmd-node-1","sessionId":"sess-node-1","launched":true,"resumed":false}`))
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}),
+	}
+	if code := d.Connect(t); code != 101 {
+		t.Fatalf("daemon connect: %d", code)
+	}
+	d.Next(t) // ack
+	if !svc.AwaitIdle(10 * time.Second) {
+		t.Fatal("scheduler never went idle after connect")
+	}
+
+	// Workspace finishes provisioning and becomes RUNNING; scheduler pass must launch the harness.
+	w, err := q.GetWorkspace(ctx, created.Workspace.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.RuntimeStatus = apigen.WorkspaceRuntimeStatusRunning.String()
+	if _, err := q.UpdateWorkspace(ctx, updateOf(w)); err != nil {
+		t.Fatal(err)
+	}
+	// Before the pass runs, the view is in STARTING (workspace RUNNING + daemon connected, not yet started).
+	if view, err := svc.Get(ctx, id); err != nil || phase(view) != apigen.AgentPhaseStarting.String() {
+		t.Fatalf("before launch pass: phase=%q err=%v", phase(view), err)
+	}
+
+	svc.Reconcile(ctx)
+	if !svc.AwaitIdle(10 * time.Second) {
+		t.Fatal("scheduler never went idle after reconcile")
+	}
+
+	mu.Lock()
+	reqs := append([]agents.StartRequest(nil), startReqs...)
+	auths := append([]string(nil), startAuth...)
+	mu.Unlock()
+	if len(reqs) != 1 {
+		t.Fatalf("expected 1 harness launch over tunnel, got %d", len(reqs))
+	}
+	if auths[0] != "Bearer "+srv.Deps.Config.DaemonAPIToken {
+		t.Fatalf("daemon auth=%q, want service token", auths[0])
+	}
+	if !reqs[0].Adhoc || reqs[0].AgentID != created.AgentID || reqs[0].Harness != apigen.AgentHarnessClaude.String() {
+		t.Fatalf("unexpected start request: %+v", reqs[0])
+	}
+
+	ready, err := svc.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ready.RunState.String() != apigen.AgentRunStateRunning.String() ||
+		phase(ready) != apigen.AgentPhaseReady.String() ||
+		ready.SessionID == nil || *ready.SessionID != "sess-node-1" {
+		t.Fatalf("after launch: runState=%s phase=%q sessionId=%v", ready.RunState, phase(ready), ready.SessionID)
+	}
+	adhocView, err := svc.AdhocAgent(ctx, agents.AdhocPerson(alice), created.AgentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if adhocView.CommandID == nil || *adhocView.CommandID != "cmd-node-1" || !adhocView.Workspace.DaemonConnected {
+		t.Fatalf("adhoc view after launch: commandId=%v connected=%v", adhocView.CommandID, adhocView.Workspace.DaemonConnected)
 	}
 }

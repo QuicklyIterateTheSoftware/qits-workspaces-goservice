@@ -91,12 +91,20 @@ func BoundSubjectOf(w store.Workspace) string {
 	return *w.CommissionedTokenSubject
 }
 
+// isLocalAdhoc reports whether w is an ad-hoc workspace leased on a person's own machine rather
+// than placed on a cluster node via nodes-control (qits-6151).
+func isLocalAdhoc(w store.Workspace) bool {
+	return w.Adhoc && (w.Home == nil || *w.Home != apigen.WorkspaceHomeNodes.String())
+}
+
 // dialBack reads who may dial back for a workspace's streams, and the bearer its daemon wants. A
 // workspace with no row or no token is nonce-only, as in Java.
 //
-// An ad-hoc workspace's daemon runs on a person's machine (qits-4755): it is only called while the
-// row holds its token, and only with that workspace's own secret. A row that cannot be read may be
-// one, so it opens no tunnel: the service's token must not go there.
+// A local-leased ad-hoc workspace's daemon runs on a person's machine (qits-4755): it is only
+// called while the row holds its token, and only with that workspace's own secret. A row that
+// cannot be read may be one, so it opens no tunnel: the service's token must not go there. A
+// node-placed ad-hoc workspace (home="nodes", qits-6151) runs on a cluster node with the service's
+// daemon API token, like any other node-placed workspace.
 func (h *Host) dialBack(ctx context.Context, workspaceID int64) (DialBack, error) {
 	w, err := h.queries.GetWorkspace(ctx, workspaceID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -109,7 +117,7 @@ func (h *Host) dialBack(ctx context.Context, workspaceID int64) (DialBack, error
 	if w.Status == apigen.WorkspaceStatusActive.String() {
 		subject = BoundSubjectOf(w)
 	}
-	if w.Adhoc {
+	if isLocalAdhoc(w) {
 		own := daemonproto.V(w.DaemonApiToken)
 		if subject == "" || own == "" {
 			return DialBack{}, ErrNoTunnel
